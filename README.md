@@ -2,6 +2,10 @@
 
 **Just Open**  [https://alex-shur.github.io/quant-terminal-browser/](https://alex-shur.github.io/quant-terminal-browser/)
 
+For use MOEX connection install Chromium-GOST 
+- [Chromium-GOST на Github](https://github.com/deemru/Chromium-Gost)
+- [Chromium-GOST](https://cryptopro.ru/products/chromium-gost)
+
 **English** · [Русский](README.ru.md)  
 
 Quant Terminal Browser runs on static hosting. The entire site is in `public/`. You can use it without an application server, a terminal account, a build step or a dependency install. The first chart opens `MOEX:SBER` with 3,000 hourly candles. Change the history length in **Settings**.
