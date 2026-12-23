@@ -1,6 +1,10 @@
 # Quant Terminal Browser
 
 **Терминал**  [https://alex-shur.github.io/quant-terminal-browser/](https://alex-shur.github.io/quant-terminal-browser/)
+Для корректной работы с MOEX установить браузер 
+- [Chromium-GOST на Github](https://github.com/deemru/Chromium-Gost)
+- [Chromium-GOST](https://cryptopro.ru/products/chromium-gost)
+- или поставьте сертификат Минцифры в браузер, но лучше Chromium-GOST
 
 [English](README.md) · **Русский**
 
