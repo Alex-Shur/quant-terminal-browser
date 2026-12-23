@@ -1,5 +1,7 @@
 # Quant Terminal Browser
 
+**Терминал**  [https://alex-shur.github.io/quant-terminal-browser/](https://alex-shur.github.io/quant-terminal-browser/)
+
 [English](README.md) · **Русский**
 
 Браузерная версия терминала для статического хостинга. Весь сайт находится в `public/` и работает без серверной части, аккаунта, сборки и установки зависимостей. При первом открытии загружается часовой график `MOEX:SBER` на 3 000 свечей. Изменить объём истории можно в настройках.
