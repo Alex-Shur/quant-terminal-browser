@@ -1,0 +1,208 @@
+/* The guide stays visible at the end of the instrument strip, even when tabs scroll. */
+#instrumentTabs > #howToBtn {
+  width: auto;
+  margin-left: auto;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+#howToBtn svg { width: 16px; height: 16px; color: var(--highlight); }
+#instrumentTabs > #howToBtn:hover { color: var(--text); background: var(--hover); }
+
+.modal:has(.guide) {
+  padding: 0;
+  place-items: center;
+}
+.modal-card:has(.guide) {
+  width: min(1110px, 96vw);
+  height: min(920px, 92dvh);
+  max-height: 92dvh;
+}
+.modal-body:has(.guide) {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.guide-languages {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin: 0 12px 0 auto;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--input);
+}
+.guide-languages button {
+  min-width: 38px;
+  min-height: 26px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 4px;
+}
+.guide-languages button:hover { color: var(--text); background: var(--hover); }
+.guide-languages button[aria-pressed="true"] { color: var(--highlight); background: var(--accent-soft); }
+.modal-head:has(.guide-languages) { padding-block: 8px; gap: 6px; }
+.guide {
+  height: 100%;
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.guide-tools {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.guide-tools label {
+  flex: 1;
+  min-width: 0;
+  background: var(--input);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0 9px;
+  color: var(--muted);
+}
+.guide-tools label:focus-within { border-color: var(--accent); }
+.guide-tools input {
+  border: none;
+  background: transparent;
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  color: var(--text);
+  outline: none;
+}
+.guide-tools .btn { height: 32px; padding: 0 8px; }
+.guide-tools a { margin-left: 9px; text-decoration: none; }
+.guide-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.guide-count:not(:empty) { padding: 0 6px; }
+.guide select { display: none; }
+.guide nav,
+.guide article {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--scroll) transparent;
+}
+.guide nav {
+  padding: 12px 9px;
+  border-right: 1px solid var(--border);
+}
+.guide nav button {
+  display: block;
+  width: 100%;
+  border: none;
+  border-radius: 6px;
+  padding: 8px 11px;
+  color: var(--muted);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.guide nav button:first-child { font-weight: 600; }
+.guide nav button:hover { color: var(--text); background: var(--hover); }
+.guide nav [aria-current] { color: var(--highlight); background: var(--accent-soft); }
+.guide article {
+  position: relative;
+  padding: 22px clamp(18px, 4vw, 54px) 55px;
+  scroll-padding-block: 20px;
+  background: var(--bg);
+  font-size: max(15px, var(--font));
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.guide article:focus-visible { outline-offset: -2px; }
+.guide h1, .guide h2, .guide h3 { line-height: 1.28; letter-spacing: -0.02em; }
+.guide h1 { margin: 0 0 12px; font-size: 1.85em; }
+.guide h2 {
+  margin: 32px 0 12px;
+  padding-top: 23px;
+  border-top: 1px solid var(--border);
+  font-size: 1.4em;
+}
+.guide h3 { font-size: 1.12em; margin: 24px 0 10px; }
+.guide p { margin: 0 0 12px; }
+.guide li + li { margin-top: 6px; }
+.guide ul, .guide ol { margin: 10px 0 16px; padding-left: 1.6em; }
+.guide li::marker, .guide article a { color: var(--highlight); }
+.guide article a { text-underline-offset: 3px; }
+.guide blockquote {
+  border-left: 3px solid var(--accent);
+  margin: 14px 0;
+  padding: 12px 14px;
+  background: var(--accent-soft);
+  border-radius: 0 6px 6px 0;
+}
+.guide blockquote p:last-child { margin-bottom: 0; }
+.guide code { font: 0.9em var(--mono); background: var(--panel-2); padding: 1px 4px; border-radius: 4px; }
+.guide pre {
+  padding: 14px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+  font-size: 0.94em;
+  line-height: 1.5;
+}
+.guide pre code { background: none; padding: 0; }
+.guide table {
+  width: 100%;
+  margin: 12px 0 18px;
+  border-collapse: collapse;
+  font-size: 0.93em;
+  line-height: 1.5;
+}
+.guide th, .guide td {
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  padding: 8px 11px;
+}
+.guide th { background: var(--panel-2); }
+.guide tbody tr:nth-child(even) { background: var(--panel); }
+.guide mark { color: #141a22; background: #ffe59a; border-radius: 2px; }
+.guide mark.current { background: #ff9f3f; outline: 1px solid #ff9f3f; }
+
+@media (max-width: 760px) {
+  .guide { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+  .guide nav { display: none; }
+  .guide select { display: block; min-width: 0; margin: 8px 10px; }
+  .guide article { font-size: 14px; padding: 16px 14px 36px; }
+  .guide-tools { padding: 8px; gap: 3px; }
+  .guide-tools .btn { padding: 0 6px; }
+  .guide-tools a { margin-left: 0; }
+  .guide-tools a span { display: none; }
+  .guide-count { font-size: 11px; }
+  .guide-count:not(:empty) { padding: 0 3px; }
+  .guide th, .guide td { padding: 6px; }
+  .guide table { display: block; overflow-x: auto; }
+  .guide th { min-width: 92px; }
+}
+@media (max-width: 480px) {
+  .modal-head:has(.guide-languages) { font-size: 13px; padding-inline: 10px; }
+  .guide-languages { margin-right: 2px; }
+  .guide-languages button { min-width: 34px; min-height: 30px; }
+  .guide-tools label { gap: 5px; padding: 0 6px; }
+  .guide-tools input::placeholder { font-size: 12px; }
+  #instrumentTabs > #howToBtn { padding: 0 6px; }
+  #howToBtn svg { display: none; }
+}

@@ -1,0 +1,115 @@
+{
+  "layout": "1",
+  "panes": [
+    {
+      "symbol": "MOEX:SBERP",
+      "tf": "1h",
+      "type": "candles",
+      "indicators": [
+        {
+          "uid": "imx9gdfu30",
+          "id": "ema",
+          "params": {
+            "length": 21
+          }
+        },
+        {
+          "uid": "imx9gdfu31",
+          "id": "rsi",
+          "params": {},
+          "hidden": false
+        }
+      ],
+      "compare": [],
+      "log": false
+    }
+  ],
+  "watchlists": {
+    "Main": [
+      "BINANCE:BTCUSDT",
+      "BINANCE:ETHUSDT",
+      "BINANCE:SOLUSDT",
+      "US:AAPL",
+      "US:NVDA",
+      "US:SPY",
+      "US:QQQ",
+      "FX:EURUSD"
+    ],
+    "MOEX": [
+      "MOEX:SBER",
+      "MOEX:SBERP"
+    ]
+  },
+  "activeWatchlist": "MOEX",
+  "drawings": {
+    "BINANCE:BTCUSDT": [
+      {
+        "id": "imx9gxeyn3",
+        "type": "trend",
+        "points": [
+          {
+            "time": 1786579200,
+            "price": 62908.72602295746
+          },
+          {
+            "time": 1794873600,
+            "price": 86879.01164369259
+          }
+        ]
+      }
+    ],
+    "MOEX:SBER": []
+  },
+  "settings": {
+    "theme": "dark",
+    "volume": true,
+    "bars": 3000,
+    "utc": false,
+    "stayInDrawMode": false,
+    "syncCrosshair": false,
+    "syncSymbol": false,
+    "zone": "Local",
+    "language": "en",
+    "quick": [
+      "1m",
+      "5m",
+      "15m",
+      "1h",
+      "4h",
+      "1D"
+    ]
+  },
+  "paper": {
+    "initial": 100000,
+    "cash": 99999,
+    "feePct": 0.05,
+    "positions": {},
+    "orders": [],
+    "history": [
+      {
+        "time": 1797989697659,
+        "symbol": "MOEX:SBER",
+        "side": "sell",
+        "qty": 3.6840554081933394,
+        "price": 271.44,
+        "fee": 0.5,
+        "realized": -0.5,
+        "note": ""
+      },
+      {
+        "time": 1797989693810,
+        "symbol": "MOEX:SBER",
+        "side": "buy",
+        "qty": 3.6840554081933394,
+        "price": 271.44,
+        "fee": 0.5,
+        "realized": -0.5,
+        "note": ""
+      }
+    ]
+  },
+  "strategies": {},
+  "active": 0,
+  "watchlistShowAll": false,
+  "screeners": {}
+}

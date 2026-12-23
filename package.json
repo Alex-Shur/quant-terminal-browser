@@ -1,0 +1,19 @@
+{
+  "name": "quant-terminal-browser",
+  "version": "1.0.0",
+  "description": "Static browser-based Quant Terminal with direct market feeds and local storage.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node scripts/preview.js --open",
+    "serve": "node scripts/preview.js",
+    "preview:moex": "node scripts/preview.js --moex-proxy",
+    "test": "node --test test/indicators.test.js test/reference.test.js test/providers.test.js test/moex.test.js test/feeds.test.js test/series.test.js test/backtest.test.js test/server.test.js test/imports.test.js test/ptq.test.js test/quant.test.js test/market-info.test.js test/drawings.test.js test/resize.test.js test/watchlist.test.js test/look.test.js test/ui.test.js test/browser.test.js",
+    "test:ui": "node scripts/test-ui.js",
+    "test:sources": "node scripts/test-browser-sources.js"
+  },
+  "license": "MIT"
+}

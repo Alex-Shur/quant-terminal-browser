@@ -1,0 +1,91 @@
+:root,
+[data-theme="dark"] {
+  --bg: #10141c;
+  --panel: #191f2a;
+  --panel-2: #252d3b;
+  --border: #303846;
+  --text: #e2e8f0;
+  --muted: #99a9c1;
+  --accent: #3b82f6;
+  --highlight: #82b5ff;
+  --accent-soft: rgba(41, 98, 255, 0.18);
+  --up: #16b99a;
+  --down: #f05260;
+  --hover: #252d3b;
+  --grid: rgba(139, 158, 193, 0.115);
+  --input: #131722;
+  --shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+  --scroll: #363a45;
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --bg: #ffffff;
+  --panel: #f8f9fd;
+  --panel-2: #eef0f6;
+  --border: #e0e3eb;
+  --text: #131722;
+  --muted: #6a6d78;
+  --accent: #2962ff;
+  --highlight: #2054ce;
+  --accent-soft: rgba(41, 98, 255, 0.12);
+  --up: #007b68;
+  --down: #cf263d;
+  --hover: #eef0f6;
+  --grid: rgba(224, 227, 235, 0.7);
+  --input: #ffffff;
+  --shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
+  --scroll: #c9cdd6;
+  color-scheme: light;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("../fonts/inter-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0000-024F, U+1E00-1EFF, U+2000-206F, U+20AC, U+2190-21FF, U+2212;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("../fonts/inter-cyrillic.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0400-052F, U+2116;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../fonts/jetbrains-mono-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0000-024F, U+1E00-1EFF, U+2000-206F, U+20AC, U+2190-21FF, U+2212;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../fonts/jetbrains-mono-cyrillic.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0400-052F, U+2116;
+}
+
+:root {
+  --font: 13px;
+  --control: 30px;
+  --space: 8px;
+  --row: 33px;
+  --mono: "JetBrains Mono", monospace;
+}
+[data-density="compact"] {
+  --font: 12px;
+  --control: 26px;
+  --space: 6px;
+  --row: 28px;
+}
+[data-density="comfortable"] {
+  --font: 14px;
+  --control: 34px;
+  --space: 10px;
+  --row: 39px;
+}

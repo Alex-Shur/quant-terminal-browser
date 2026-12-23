@@ -1,0 +1,23 @@
+Quant Terminal
+Copyright (c) 2026 Lewis Jackson. MIT licence (see LICENSE).
+
+This product includes TradingView Lightweight Charts(TM)
+(vendor/lightweight-charts.standalone.production.js),
+Copyright (c) 2026 TradingView, Inc., licensed under the Apache License 2.0
+(vendor/lightweight-charts.LICENSE). https://www.tradingview.com/
+The chart keeps TradingView's attribution logo, as that licence asks.
+
+Quant Terminal is an independent project. It is not affiliated with, endorsed by,
+or connected to TradingView, Inc. "TradingView" is a trademark of TradingView, Inc.
+
+The MOEX ISS adapter uses the request and pagination approach of amoex by
+Mikhail Korotkov (WLMike), released under the Unlicense (https://unlicense.org/).
+
+Market data comes from public endpoints of Binance, Coinbase, Kraken, Nasdaq,
+Yahoo Finance, MOEX ISS and Forex Factory, each under its own terms. Use it for your own
+personal analysis. Nothing in this software is financial advice.
+
+Inter variable and JetBrains Mono (Latin and Cyrillic subsets via Fontsource)
+are bundled under the SIL Open Font License 1.1. See fonts/*.LICENSE.
+Interface icons from lucide-static 0.515.0, used as an SVG sprite.
+See icons/lucide.LICENSE for the ISC and MIT notices.
