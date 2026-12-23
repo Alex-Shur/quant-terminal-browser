@@ -1,11 +1,12 @@
 import { t } from "./i18n.js";
 import { esc, fmtPct } from "./api.js";
-import { quantChecks } from "../lib/quant.js";
 
 // The worker has the built-in indicators. User-authored modules live in the page.
 async function runChecks({ bars, strat, subBars }) {
-  if (!globalThis.Worker || JSON.stringify(strat).includes("custom:"))
+  if (!globalThis.Worker || JSON.stringify(strat).includes("custom:")) {
+    const { quantChecks } = await import("../lib/strategy-checks.js");
     return quantChecks(bars, strat, { subBars });
+  }
   const worker = new Worker(new URL("../browser/quant-worker.js", import.meta.url), { type: "module" });
   try {
     return await new Promise((resolve, reject) => {

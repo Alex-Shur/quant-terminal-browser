@@ -1,4 +1,4 @@
-import { quantChecks } from "../lib/quant.js";
+import { quantChecks } from "../lib/strategy-checks.js";
 
 self.onmessage = ({ data: { bars, strat, subBars } }) => {
   try {
