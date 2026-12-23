@@ -6,6 +6,8 @@ Quant Terminal Browser runs on static hosting. The entire site is in `public/`. 
 
 Open **HowTo** in the top tab bar and use **RU / EN** to switch guides. Read or download the Markdown files in [English](public/HowTo.en.md) or [Russian](public/HowTo.md).
 
+To write a custom JavaScript indicator, start with the [indicator editor guide](public/HowTo.en.md#indicator-editor) and the [reference for all 27 methods of `ta`](public/HowTo.en.md#ta-methods).
+
 ## Instrument tabs
 
 Click **+** above the toolbar and choose a symbol in the directory. Press **Esc** to cancel. Regular symbol search replaces the instrument in the current tab. Open the same symbol several times to compare timeframes. The **⌄** button shows all open symbols with their exchanges and intervals.
