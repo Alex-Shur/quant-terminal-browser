@@ -1,7 +1,7 @@
 // Only same-project application assets. Never intercept external market data or proxies.
 const scope = self.registration.scope;
 const prefix = "qt-shell:" + scope + ":";
-const version = prefix + "6";
+const version = prefix + "7";
 const assets = [
   "HowTo.md",
   "HowTo.en.md",
@@ -12,7 +12,6 @@ const assets = [
   "browser/market-info.js",
   "browser/moex.js",
   "browser/providers.js",
-  "browser/quant-worker.js",
   "browser/sources.js",
   "browser/store.js",
   "browser/terminal.js",
@@ -61,16 +60,25 @@ const assets = [
   "lib/backtest.js",
   "lib/indicators.js",
   "lib/look.js",
-  "lib/quant.js",
   "lib/seasonals.js",
   "lib/series.js",
   "manifest.webmanifest",
   "vendor/lightweight-charts.standalone.production.js",
   "vendor/markdown-it.min.js",
 ];
-const files = new Set(assets.map((path) => new URL(path, scope).href));
+const checks = ["browser/quant-worker.js", "lib/strategy-checks.js"];
+const files = new Set([...assets, ...checks].map((path) => new URL(path, scope).href));
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(version).then((cache) => cache.addAll([...files])));
+  event.waitUntil((async () => {
+    const cache = await caches.open(version);
+    await cache.addAll(assets);
+    // An unavailable strategy check must not prevent offline access to charts.
+    try {
+      await cache.addAll(checks);
+    } catch (error) {
+      console.warn("Strategy checks unavailable offline", error);
+    }
+  })());
 });
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {

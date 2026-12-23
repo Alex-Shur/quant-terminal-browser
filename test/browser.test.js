@@ -19,6 +19,8 @@ test("static application uses local files under the repository path", () => {
   const html = fs.readFileSync(new URL("index.html", root), "utf8");
   assert.doesNotMatch(html, /(src|href)="\//);
   const worker = fs.readFileSync(new URL("sw.js", root), "utf8");
+  // EasyPrivacy blocks this filename on any host, including GitHub Pages.
+  assert.doesNotMatch(worker, /\/quant\.js/i);
   for (const dir of [
     "browser",
     "lib",
