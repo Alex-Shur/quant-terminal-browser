@@ -39,7 +39,7 @@ async function checkHowTo(page) {
   const checkDocument = async (filename, term) => {
     assert.equal(await guide.locator("article h1").textContent(), "Quant Terminal");
     assert.ok(await guide.locator("article table").count() > 0);
-    assert.equal(await guide.locator("pre code.language-js").count(), 4);
+    assert.equal(await guide.locator("pre code.language-js").count(), 6);
     assert.equal(await guide.locator("pre code.language-csv").count(), 2);
     assert.ok(await guide.locator("article a").evaluateAll((links) => links.length > 0 &&
       links.every((link) => document.getElementById("guide-" + decodeURIComponent(link.hash.slice(1))))));
@@ -256,6 +256,379 @@ async function checkSymbolBrowser(page, exchange, market, watched, extra, query)
   await page.press("#symQ", "Enter");
   await waitChart(initial);
   assert.ok(await page.isHidden("#modal"));
+}
+
+async function checkLineStyles(page) {
+  let uid = await page.evaluate(() => app.active.addIndicator("macd"));
+  const expand = key => page.locator('.plot-row:has([data-c="' + key + '"]) summary').click();
+  const appearance = () => page.evaluate(uid => app.active.indSeries.get(uid).series.map(s => {
+    const { lineWidth, color, lastValueVisible } = s.options();
+    return [lineWidth, color, lastValueVisible];
+  }), uid);
+  const open = () => page.evaluate((uid) => {
+    const pane = app.active;
+    app.openIndicatorSettings(pane, pane.cfg.indicators.find((ind) => ind.uid === uid));
+  }, uid);
+  const styles = () => page.evaluate((uid) => app.active.indSeries.get(uid).series.map((s) => {
+    const { lineStyle, lineType } = s.options();
+    return [lineStyle, lineType];
+  }), uid);
+  await open();
+  assert.equal(await page.locator(".plot-stroke:not([hidden]) [data-line-style]").count(), 2);
+  assert.equal(await page.locator("[data-opacity]").count(), 3);
+  assert.equal(await page.locator(".plot-stroke:not([hidden]) [data-line-width]").count(), 8);
+  const macd = page.locator('[data-line-style="macd"]');
+  const shift = page.locator("#modalCard [data-shift]");
+  assert.equal(await shift.inputValue(), "0");
+  await shift.fill("-1");
+  assert.match(await page.locator("[data-shift-hint]").textContent(), /более поздние/);
+  await shift.fill("1.5");
+  await page.click("#modalCard [data-ok]");
+  assert.equal(await shift.isVisible(), true);
+  await shift.fill("1");
+  const previous = await page.evaluate((uid) => app.active.indResults[uid].macd.at(-2), uid);
+  assert.ok(Number.isFinite(previous));
+  assert.equal(await macd.locator("option").count(), 5);
+  await expand("hist");
+  await page.fill('[data-opacity-value="hist"]', "25");
+  await expand("hist");
+  await expand("macd");
+  const row = page.locator('.plot-row:has([data-c="macd"])');
+  const hex = row.locator("[data-c]");
+  assert.equal(await page.locator('#modalCard input[type="color"]').count(), 0);
+  assert.equal(await row.locator("[data-swatch]").count(), 80);
+  assert.equal(await row.locator('[data-swatch][aria-pressed="true"]').getAttribute("data-swatch"), "#2962ff");
+  await row.locator('[data-swatch="#2962ff"]').press("ArrowDown");
+  await page.keyboard.press("Enter");
+  assert.equal(await hex.inputValue(), "#bbdefb");
+  await hex.fill("oops");
+  await page.click("#modalCard [data-ok]");
+  assert.equal(await hex.getAttribute("aria-invalid"), "true");
+  assert.ok(await hex.isVisible());
+  await macd.selectOption("3");
+  await page.check('[data-line-width="macd"][value="3"]');
+  await page.click('.plot-row:has([data-c="macd"]) [data-swatch="#ff9800"]');
+  await page.fill('[data-opacity-value="macd"]', "64");
+  assert.equal(await page.inputValue('[data-opacity="macd"]'), "64");
+  const preview = row.locator("line");
+  assert.equal(await preview.getAttribute("stroke"), "rgba(255,152,0,0.64)");
+  assert.equal(await preview.getAttribute("stroke-width"), "3");
+  assert.equal(await preview.getAttribute("stroke-dasharray"), "18 18");
+  await expand("macd");
+  await expand("signal");
+  await page.selectOption('[data-line-style="signal"]', "2");
+  await page.locator('[data-opacity="signal"]').press("Home");
+  assert.equal(await page.inputValue('[data-opacity-value="signal"]'), "0");
+  await page.click("#modalCard [data-ok]");
+  const expected = [[3, "rgba(255,152,0,0.64)", true], [1, "rgba(0,0,0,0)", false]];
+  assert.deepEqual((await appearance()).slice(1), expected);
+  const histColor = await page.evaluate(uid => app.active.indSeries.get(uid).series[0].data().find(d => d.color).color, uid);
+  assert.match(histColor, /,0\.25\)$/);
+  assert.deepEqual((await styles()).slice(1), [[3, 0], [2, 0]]);
+  assert.equal(await page.evaluate((uid) => app.active.indResults[uid].macd.at(-1), uid), previous);
+  assert.match(await page.locator(`.legend [data-uid="${uid}"] .name`).textContent(), /\+1/);
+  await open();
+  assert.equal(await shift.inputValue(), "1");
+  assert.equal(await macd.inputValue(), "3");
+  await expand("macd");
+  assert.equal(await page.inputValue('[data-opacity-value="macd"]'), "64");
+  assert.equal(await hex.inputValue(), "#ff9800");
+  await hex.fill("#09C");
+  await hex.blur();
+  assert.equal(await hex.inputValue(), "#0099cc");
+  assert.equal(await row.locator('[data-swatch][aria-pressed="true"]').count(), 0);
+  assert.equal(await page.inputValue('[data-line-width="macd"]:checked'), "3");
+  await page.check('[data-line-width="macd"][value="1"]');
+  await page.fill('[data-opacity-value="macd"]', "99");
+  await macd.selectOption("1");
+  await page.keyboard.press("Escape");
+  assert.deepEqual((await appearance()).slice(1), expected);
+  assert.deepEqual((await styles()).slice(1), [[3, 0], [2, 0]]);
+  await open();
+  await page.click("#modalCard [data-reset]");
+  assert.deepEqual((await styles()).slice(1), [[0, 0], [0, 0]]);
+  assert.deepEqual((await appearance()).slice(1), [[1, "#2962ff", true], [1, "#ff6d00", true]]);
+  assert.equal(await page.evaluate((uid) => app.active.cfg.indicators.find(x => x.uid === uid).shift, uid), 0);
+  await page.evaluate((uid) => app.active.removeIndicator(uid), uid);
+
+  uid = await page.evaluate(async () => {
+    const { registerIndicator } = await import("./lib/indicators.js");
+    const def = registerIndicator({
+      id: "custom:style-test", name: "Styled highs and lows",
+      outputs: [{ key: "high", lineStyle: 2, lineWidth: 4, opacity: 60 }, { key: "low", lineStyle: 4 }],
+      calc: bars => ({ high: bars.map(b => b.high), low: bars.map(b => b.low) }),
+    });
+    return app.active.addIndicator(def.id);
+  });
+  assert.deepEqual(await styles(), [[2, 0], [4, 0]]);
+  await open();
+  const high = page.locator('[data-line-style="high"]');
+  const defaults = [[4, "rgba(41,98,255,0.6)", false], [1, "#2962ff", false]];
+  assert.deepEqual(await appearance(), defaults);
+  await expand("high");
+  await page.fill('[data-c="high"]', "F0a");
+  await page.check('[data-line-width="high"][value="2"]');
+  await page.fill('[data-opacity-value="high"]', "100");
+  assert.equal(await high.inputValue(), "2");
+  await high.selectOption("0");
+  await page.click("#modalCard [data-ok]");
+  assert.deepEqual(await styles(), [[0, 0], [4, 0]]);
+  assert.deepEqual((await appearance())[0], [2, "#ff00aa", false]);
+  await open();
+  await page.click("#modalCard [data-reset]");
+  assert.deepEqual(await styles(), [[2, 0], [4, 0]]);
+  assert.deepEqual(await appearance(), defaults);
+  await page.evaluate((uid) => app.active.removeIndicator(uid), uid);
+
+  await page.evaluate(() => app.openSettings());
+  const candles = page.locator('.chart-color:has(#lUp)');
+  assert.equal(await page.locator('#modalCard input[type="color"]').count(), 0);
+  await candles.locator("summary").click();
+  await candles.locator('[data-swatch="#009688"]').click();
+  assert.equal(await page.inputValue("#lUp"), "#009688");
+  await page.keyboard.press("Escape");
+}
+
+async function checkPlotTypes(page) {
+  const uid = await page.evaluate(() => {
+    const pane = app.active, uid = pane.addIndicator("bb");
+    app.openIndicatorSettings(pane, pane.cfg.indicators.find(x => x.uid === uid));
+    return uid;
+  });
+  const row = page.locator('.plot-row:has([data-c="upper"])');
+  await row.locator("summary").click();
+  assert.equal(await row.locator("[data-kind] option").count(), 12);
+  await row.locator("[data-kind]").selectOption("cloud");
+  assert.equal(await row.locator("[data-fill-to]").inputValue(), "lower");
+  await row.locator("[data-tone=secondary]").click();
+  await row.locator('[data-swatch="#009688"]').click();
+  await row.locator("[data-fill-opacity]").fill("46");
+  await row.locator("[data-gradient]").check();
+  await page.click("#modalCard [data-ok]");
+  const saved = await page.evaluate(uid => {
+    const p = app.active, plot = p.indSeries.get(uid);
+    return [plot.configs[0], plot.bands[0].series === plot.series[0]];
+  }, uid);
+  assert.deepEqual(saved, [{
+    kind: "cloud", fillTo: "lower", fillOpacity: 46, gradient: true, baseValue: 0,
+    colorBy: "auto", downColor: "#009688",
+  }, true]);
+  const checks = await page.evaluate(async uid => {
+    const p = app.active, ind = p.cfg.indicators.find(x => x.uid === uid);
+    const kinds = (await import("./lib/plots.js")).plotKinds;
+    const result = {};
+    for (const kind of Object.keys(kinds)) {
+      Object.assign(ind.plots.upper, { kind, colorBy: "direction" });
+      p.render(false);
+      const plot = p.indSeries.get(uid), s = plot.series[0];
+      p.render(false);
+      await new Promise(requestAnimationFrame);
+      if (s !== p.indSeries.get(uid).series[0]) throw Error("Series not reused: " + kind);
+      const data = s.data().filter(d => d.value != null || d.close != null);
+      if (!data.length) throw Error("No values: " + kind);
+      if (kind === "candles" && data.at(-1).open !== data.at(-2).close) throw Error("Wrong candle open");
+      if (kind === "area" && s.options().topColor === s.options().bottomColor) throw Error("No gradient");
+      if (kind === "linemarkers" && !s.options().pointMarkersVisible) throw Error("Missing markers");
+      if (kind === "dots" && s.options().lineVisible) throw Error("Dots connected");
+      if (kind === "line" && !data.some(d => d.color === "#009688")) throw Error("Missing down colour");
+      result[kind] = s.seriesType() === "Line" ? s.options().lineType : s.seriesType();
+    }
+    p.removeIndicator(uid);
+    return result;
+  }, uid);
+  assert.deepEqual(checks, { line: 0, linemarkers: 0, step: 1, curved: 2, dots: 0,
+    histogram: "Histogram", area: "Area", baseline: "Baseline", bars: "Bar", candles: "Candlestick",
+    band: 0, cloud: 0 });
+}
+
+async function checkEhlers(page) {
+  await page.click("#indicatorsBtn");
+  await page.fill("#indQ", "Ehlers DSP");
+  assert.equal(await page.locator("#indList [data-id]").count(), 33);
+  await page.fill("#indQ", "спектрограмма");
+  await page.click('#indList [data-id="acp"] .grow');
+  await page.keyboard.press("Escape");
+  const uid = await page.evaluate(() => app.active.cfg.indicators.at(-1).uid);
+  await page.waitForFunction(uid => app.active.indSeries.get(uid)?.spectrum?.cache, uid);
+  const pos = await page.evaluate(uid => {
+    const p = app.active;
+    const plot = p.indSeries.get(uid), sp = plot.spectrum;
+    const r = p.chart.panes()[plot.pane].getHTMLElement().getBoundingClientRect();
+    const i = p.times.length - 40;
+    const pixel = sp.image.getContext("2d").getImageData(i - sp.cache.first, 48 - 30, 1, 1).data;
+    return {
+      x: r.x + p.chart.timeScale().timeToCoordinate(p.times[i]),
+      y: r.y + plot.series[0].priceToCoordinate(30),
+      rows: sp.image.height, alpha: pixel[3], power: (sp.result.power[i][20] * 100).toFixed(1),
+    };
+  }, uid);
+  assert.equal(pos.rows, 39);
+  assert.equal(pos.alpha, 255);
+  await page.mouse.move(pos.x, pos.y);
+  const readout = await page.evaluate(uid => app.active.indSeries.get(uid).spectrum.readout, uid);
+  assert.ok(readout.includes("Период 30") && readout.includes(pos.power + "%"), readout);
+  await page.mouse.move(10, 10);
+  await page.evaluate(uid => {
+    const p = app.active;
+    app.openIndicatorSettings(p, p.cfg.indicators.find(x => x.uid === uid));
+  }, uid);
+  await page.fill('[data-k="minPeriod"]', "32");
+  await page.fill('[data-k="maxPeriod"]', "32");
+  await page.click("#modalCard [data-ok]");
+  assert.ok(await page.isVisible("#modalCard"));
+  await page.fill('[data-k="minPeriod"]', "8");
+  await page.click("#modalCard [data-ok]");
+  await page.waitForFunction(uid => app.active.indSeries.get(uid).spectrum.image.height === 25, uid);
+  assert.deepEqual(await page.evaluate(uid => {
+    const p = app.active, plot = p.indSeries.get(uid);
+    const range = plot.series[0].priceScale().getVisibleRange();
+    p.removeIndicator(uid);
+    return [range.from, range.to, plot.spectrum.series === null];
+  }, uid), [7.5, 32.5, true]);
+
+  const [rsi, fisher] = await page.evaluate(() => {
+    const p = app.active;
+    const rsi = p.addIndicator("rsi"), fisher = p.addIndicator("inversefishertransform");
+    app.openIndicatorSettings(p, p.cfg.indicators.find(x => x.uid === fisher));
+    return [rsi, fisher];
+  });
+  await page.selectOption('#modalCard [data-k="mode"]', "Oscillator 0–100");
+  await page.selectOption('#modalCard [data-k="source"]', "ind:" + rsi + ":value");
+  await page.click("#modalCard [data-ok]");
+  const result = await page.evaluate(([rsi, fisher]) => {
+    const p = app.active;
+    const separate = p.indSeries.get(rsi).pane !== p.indSeries.get(fisher).pane;
+    const x = p.indResults[rsi].value.at(-1), y = p.indResults[fisher].value.at(-1);
+    p.removeIndicator(fisher);
+    p.removeIndicator(rsi);
+    return { separate, x, y };
+  }, [rsi, fisher]);
+  assert.ok(result.separate && Math.abs(result.y - Math.tanh(0.1 * (result.x - 50))) < 1e-10);
+}
+
+async function checkZigZag(page) {
+  const plots = await page.evaluate(() => {
+    const p = app.active;
+    p.stopLive();
+    window.beforeZigZag = { cfg: p.cfg, bars: p.bars };
+    const ind = { id: "zigzag", uid: "zz", params: {} };
+    p.cfg = { ...p.cfg, indicators: [ind] };
+    return [["1D", 10], ["15m", 1], ["5m", 1]].map(([tf, amplitude]) => {
+      p.cfg.tf = tf;
+      const step = { "1D": 86400, "15m": 900, "5m": 300 }[tf];
+      p.bars = Array.from({ length: 160 }, (_, i) => {
+        const c = 100 + amplitude * Math.sin(i / 9);
+        return { time: 1728000000 + i * step, open: c, high: c + 0.02, low: c - 0.02, close: c, volume: 1 };
+      });
+      p.render(true);
+      const data = p.indSeries.get("zz").series[0].data();
+      return [p.indicatorParamsLabel(ind), data.filter(d => Number.isFinite(d.value)).length];
+    });
+  });
+  assert.deepEqual(plots.map(([label]) => label), ["5% 10", "0.5% 10", "0.5% 10"]);
+  assert.ok(plots.every(([, points]) => points > 100));
+  const legend = page.locator('.legend [data-uid="zz"]');
+  const settings = legend.locator(".vals [data-act=settings]");
+  assert.equal(await settings.count(), 0);
+  await legend.hover();
+  await legend.locator("button[data-act=settings]").click();
+  const deviation = page.locator('[data-k="deviation"]');
+  assert.equal(await deviation.inputValue(), "0.5");
+  await page.selectOption("#modalCard [data-tf]", "1D");
+  assert.equal(await deviation.inputValue(), "5");
+  await page.selectOption("#modalCard [data-tf]", "");
+  assert.equal(await deviation.inputValue(), "0.5");
+  await deviation.fill("5");
+  await page.click("#modalCard [data-ok]");
+  assert.match(await settings.innerText(), /Нет отрезков/);
+  await settings.click();
+  assert.equal(await deviation.inputValue(), "5");
+  await page.click("#modalCard [data-reset]");
+  assert.equal(await settings.count(), 0);
+  assert.match(await legend.innerText(), /0\.5%/);
+  await page.evaluate(() => {
+    Object.assign(app.active, window.beforeZigZag);
+    delete window.beforeZigZag;
+    app.active.render(true);
+    app.persist();
+  });
+}
+
+async function checkHourlyIndicator(page) {
+  const result = await page.evaluate(async () => {
+    const { api } = await import("./js/api.js");
+    const p = app.active;
+    p.stopLive();
+    const saved = { cfg: p.cfg, bars: p.bars, mtf: p.mtf };
+    const candles = api.candles;
+    const hour = Date.UTC(2026, 11, 24, 10) / 1000;
+    const bar = (min, price) => ({
+      time: hour + min * 60, open: price, high: price, low: price, close: price, volume: 1,
+    });
+    const values = () => p.indSeries.get("hourly").series[0].data().map((row) => row.value);
+    try {
+      p.cfg = { ...p.cfg, tf: "5m", indicators: [{ id: "sma", uid: "hourly", tf: "1h", params: { length: 1 } }] };
+      p.bars = Array.from({ length: 12 }, (_, i) => bar(i * 5, 245 + i));
+      p.mtf = {};
+      let higher = [bar(-60, 240), bar(0, 252)];
+      api.candles = async () => ({ candles: higher });
+      p.render(true);
+      await new Promise(requestAnimationFrame);
+      const before = values();
+      higher = [bar(-60, 240), bar(0, 254)];
+      await p.loadMtf("1h");
+      const forming = values();
+      // The 10:00 candle closes at 256. The 11:00 candle is still forming.
+      higher = [bar(-60, 240), bar(0, 256), bar(60, 271)];
+      p.merge([bar(60, 270)]);
+      const pending = values().at(-1);
+      const priorWhileLoading = p.computeIndicator({ ...p.cfg.indicators[0], shift: 1 }, p.shown).value.at(-1);
+      await new Promise(requestAnimationFrame);
+      p.merge([bar(65, 271)]);
+      const live = values();
+      const legend = p.indResults.hourly.value;
+      p.cfg.indicators[0].shift = 1;
+      p.render(false);
+      const previousHour = values();
+      p.replay = { index: 12 };
+      p.render(false);
+      const replayPrevious = values().at(-1);
+      p.cfg.indicators[0].shift = -1;
+      p.render(false);
+      const replayNext = p.indResults.hourly.value.at(-1);
+      p.cfg.indicators[0].shift = 0;
+      p.replay = { index: 4 }; // 10:20, the fifth 5m bar closes at 249
+      p.render(false);
+      const partial = values();
+      p.replay.index = 11;
+      p.render(false);
+      const replay = values();
+      p.replay.index++;
+      p.render(false);
+      const next = values().at(-1);
+      p.replay.index = 2;
+      p.render(false);
+      return { before, forming, pending, priorWhileLoading, live, legend, previousHour, replayPrevious, replayNext, partial, replay, next, back: values() };
+    } finally {
+      api.candles = candles;
+      p.replay = null;
+      Object.assign(p, saved);
+      p.render(true);
+    }
+  });
+  assert.deepEqual(result.before, Array(12).fill(252));
+  assert.deepEqual(result.forming, Array(12).fill(254));
+  assert.equal(result.pending, 254);
+  assert.equal(result.priorWhileLoading, 254);
+  assert.deepEqual(result.live, [...Array(12).fill(256), 271, 271]);
+  assert.deepEqual(result.legend, result.live);
+  assert.deepEqual(result.previousHour, [...Array(12).fill(240), 256, 256]);
+  assert.equal(result.replayPrevious, 256);
+  assert.ok(Number.isNaN(result.replayNext));
+  assert.deepEqual(result.partial, Array(5).fill(249));
+  assert.deepEqual(result.replay, Array(12).fill(256));
+  assert.equal(result.next, 270);
+  assert.deepEqual(result.back, Array(3).fill(247));
 }
 
 async function checkLiveChart(page) {
@@ -519,6 +892,11 @@ try {
   assert.ok(cryptoPages.length === 2 && cryptoPages[1] <= 5);
   await page.unroute(bybit);
   await checkLiveChart(page);
+  await checkHourlyIndicator(page);
+  await checkZigZag(page);
+  await checkEhlers(page);
+  await checkLineStyles(page);
+  await checkPlotTypes(page);
   await page.context().setOffline(true);
   await page.reload();
   await main();

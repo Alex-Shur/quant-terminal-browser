@@ -1,13 +1,23 @@
 import { InstrumentTabs, restoreTabView } from "./components/instrument-tabs.js";
+import { plotOptions, plotOpacity } from "./components/indicator-style.js";
+import { plotConfig, isBand } from "../lib/plots.js";
+import { seriesType, seriesStyle, seriesData } from "./components/plot-series.js";
+import { PlotBand } from "./components/plot-band.js";
+import { CycleSpectrum } from "./cycle-spectrum.js";
 import {t} from "./i18n.js";
 import { chartLoader } from "./components/chart-loading.js";
 import { moexPassport } from "../browser/sources.js";
 import { passportHint } from "./components/connections.js";
 // One chart: candles + volume + any number of indicators, drawings, compare symbols, replay and live data.
 import { api, fmtPrice, fmtPct, esc, ticker, exchange } from "./api.js";
-import { BY_ID, compute, periodKey } from "../lib/indicators.js";
+import { BY_ID, compute, defaults, periodKey } from "../lib/indicators.js";
 import {
   parseTf,
+  barEnd,
+  bucketStart,
+  higherBarIndices,
+  projectIndicator,
+  replayPartialBar,
   isIntraday,
   heikinAshi,
   renko,
@@ -74,58 +84,6 @@ export const newUid = () =>
 // A chart line can't skip a blank point: it joins the neighbours. A segment takes the colour of
 // the point it starts from, so hiding a gap means making the point before it transparent and
 // parking the gap's points (invisibly) at the next real value.
-const CLEAR = "rgba(0,0,0,0)";
-function lineData(vals, breaks, timeAt, n) {
-  const out = [];
-  const next = new Array(vals.length);
-  let nv = NaN;
-  for (let i = vals.length - 1; i >= 0; i--) { if (Number.isFinite(vals[i])) nv = vals[i]; next[i] = nv; }
-  let started = false;
-  for (let i = 0; i < vals.length; i++) {
-    const v = vals[i], time = timeAt(i);
-    if (!Number.isFinite(v)) {
-      if (i >= n) continue;
-      out.push(started && Number.isFinite(next[i]) ? { time, value: next[i], color: CLEAR } : { time });
-      continue;
-    }
-    started = true;
-    const gapAhead = i + 1 < vals.length && (!Number.isFinite(vals[i + 1]) || breaks?.[i + 1]);
-    out.push(gapAhead ? { time, value: v, color: CLEAR } : { time, value: v });
-  }
-  return out;
-}
-function histData(vals, colors, timeAt, n) {
-  const out = [];
-  for (let i = 0; i < vals.length; i++) {
-    const v = vals[i];
-    if (i >= n && !Number.isFinite(v)) continue;
-    if (!Number.isFinite(v)) out.push({ time: timeAt(i) });
-    else out.push(colors ? { time: timeAt(i), value: v, color: colors[i] } : { time: timeAt(i), value: v });
-  }
-  return out;
-}
-
-// Higher-timeframe values onto chart bars. A chart bar sees a higher-timeframe bar only once that
-// bar has finished, except inside the newest one, where it shows the still-forming value (as
-// TradingView does in real time).
-function mapToChart(res, hb, htf, cb, ctf) {
-  const hSec = parseTf(htf).seconds, cSec = parseTf(ctf).seconds;
-  const end = (j) => (j + 1 < hb.length ? hb[j + 1].time : hb[j].time + hSec);
-  const idx = new Array(cb.length).fill(-1);
-  let j = -1;
-  for (let i = 0; i < cb.length; i++) {
-    const cEnd = cb[i].time + cSec;
-    while (j + 1 < hb.length && end(j + 1) <= cEnd) j++;
-    idx[i] = j + 1 === hb.length - 1 && cb[i].time >= hb[hb.length - 1].time ? hb.length - 1 : j;
-  }
-  const out = {};
-  for (const [k, v] of Object.entries(res)) {
-    if (k === "markers") continue;
-    out[k] = Array.isArray(v) && v.length >= hb.length ? idx.map((x) => (x >= 0 ? v[x] : NaN)) : v;
-  }
-  return out;
-}
-
 export class ChartPane {
   constructor(app, el, cfg) {
     this.app = app;
@@ -177,7 +135,7 @@ export class ChartPane {
         fontFamily: "Inter, sans-serif",
         fontSize: 11,
         panes: {
-          separatorColor: css("--border"),
+          separatorColor: css("--chart-divider"),
           separatorHoverColor: css("--accent-soft"),
           enableResize: true,
         },
@@ -646,32 +604,54 @@ export class ChartPane {
     });
   }
 
+  // Keep the 5% default in ta.compute and strategy rules. On the chart,
+  // use the indicator's own interval until the user sets a deviation.
+  indicatorParams(ind) {
+    if (ind.id === "zigzag" && ind.params?.deviation == null) {
+      const deviation = isIntraday(ind.tf || this.cfg.tf) ? 0.5 : defaults(ind.id).deviation;
+      return { ...ind.params, deviation };
+    }
+    return ind.params || {};
+  }
+
   // Indicator values for one instance: on the chart's bars, on another indicator's output
-  // (source "ind:<uid>:<output>"), or on a higher timeframe mapped back without look-ahead.
+  // (source "ind:<uid>:<output>"), or on the higher candle containing each chart bar.
   computeIndicator(ind, bars) {
-    const src = String(ind.params?.source || "");
-    if (ind.tf && ind.tf !== this.cfg.tf) {
+    const params = this.indicatorParams(ind);
+    const src = String(params.source || "");
+    if (ind.tf && parseTf(ind.tf).seconds !== parseTf(this.cfg.tf).seconds) {
       const h = this.mtf[ind.tf];
       if (!h) { this.loadMtf(ind.tf); return { pending: true }; }
       if (h.error) return { error: h.error };
-      let hb = h.bars;
-      if (this.replay && bars.length) {
-        // replay: only higher-timeframe bars that had finished by the replayed bar
-        const cEnd = bars.at(-1).time + parseTf(this.cfg.tf).seconds, hs = parseTf(ind.tf).seconds;
-        hb = hb.filter((x, j) => (j + 1 < hb.length ? hb[j + 1].time : x.time + hs) <= cEnd);
+      const idx = higherBarIndices(bars, h.bars);
+      const count = (idx.at(-1) ?? -1) + 1;
+      if (!count) return {};
+      // Exclude future candles from the calculation during replay.
+      const hb = h.bars.slice(0, count);
+      if (this.replay) {
+        const { index } = this.replay;
+        const start = hb[count - 1].time;
+        const until = barEnd(this.bars[index].time, this.cfg.tf);
+        if (until < barEnd(start, ind.tf))
+          hb[count - 1] = replayPartialBar(this.bars, index, start);
       }
-      if (!hb.length) return {};
-      const res = compute(ind.id, hb, src.startsWith("ind:") ? { ...ind.params, source: "close" } : ind.params);
-      return mapToChart(res, hb, ind.tf, bars, this.cfg.tf);
+      const res = compute(ind.id, hb, src.startsWith("ind:") ? { ...params, source: "close" } : params, ind);
+      // The first lower bar may arrive before the feed opens the next higher
+      // candle. With +1 the last completed candle already belongs here.
+      if (ind.shift > 0) {
+        const end = barEnd(hb.at(-1).time, ind.tf);
+        for (let i = bars.length - 1; i >= 0 && bars[i].time >= end; i--) idx[i] = count;
+      }
+      return projectIndicator(res, hb, ind.shift, idx);
     }
     if (src.startsWith("ind:")) {
       const [, uid, key] = src.split(":");
       const vals = this.indResults[uid]?.[key];
       if (!Array.isArray(vals)) return { error: "Its source indicator is missing" };
       const synth = bars.map((x, i) => { const v = vals[i]; return { ...x, open: v, high: v, low: v, close: v }; });
-      return compute(ind.id, synth, { ...ind.params, source: "close" });
+      return projectIndicator(compute(ind.id, synth, { ...params, source: "close" }, ind), bars, ind.shift);
     }
-    return compute(ind.id, bars, ind.params);
+    return projectIndicator(compute(ind.id, bars, params, ind), bars, ind.shift);
   }
 
   async loadMtf(tf) {
@@ -681,9 +661,13 @@ export class ChartPane {
     this.mtfLoading[tf] = true;
     try {
       if (parseTf(tf).seconds < parseTf(this.cfg.tf).seconds) throw new Error(`Pick a timeframe at or above the chart's (${this.cfg.tf})`);
+      const through = this.bars.at(-1).time;
       const r = await api.candles(this.cfg.symbol, tf, 2000);
       if(token!==this.loadToken)return;
-      this.mtf[tf] = { bars: r.candles, at: Date.now() };
+      const tail = r.candles.at(-1);
+      const end = tail && barEnd(tail.time, tf);
+      const nextClose = end > through ? end : barEnd(bucketStart(through, tf), tf);
+      this.mtf[tf] = { bars: r.candles, at: Date.now(), nextClose };
     } catch (e) {
       if(token!==this.loadToken)return;
       this.mtf[tf] = { error: e.message, at: Date.now() };
@@ -749,50 +733,74 @@ export class ChartPane {
       const outs = def.outputs.filter((o) => Array.isArray(res[o.key]));
       if (!outs.length) continue;
       const src = String(ind.params?.source || "");
-      const parentPane = src.startsWith("ind:") ? paneOf[src.split(":")[1]] : undefined;
+      const ownScale = ind.id === "acp" || ind.id === "inversefishertransform";
+      const parentPane = src.startsWith("ind:") && !ownScale ? paneOf[src.split(":")[1]] : undefined;
       const pane = parentPane !== undefined ? parentPane : def.overlay ? 0 : ++paneIdx;
       paneOf[ind.uid] = pane;
       const levels = parentPane === undefined ? def.levels : undefined;
       const levelColor = levels && css("--muted");
+      const configs = outs.map(out => plotConfig(ind, out));
       const old = previous.get(ind.uid);
       const reuse = old && old.def === def && old.pane === pane && old.levels === levels &&
         old.levelColor === levelColor && old.outs.length === outs.length &&
-        outs.every((out, i) => old.outs[i] === out);
+        outs.every((out, i) => old.outs[i] === out && old.configs[i].kind === configs[i].kind);
       if (reuse) previous.delete(ind.uid);
+      const spectrum = ind.id === "acp" ? (reuse ? old.spectrum : new CycleSpectrum(this, pane)) : null;
+      spectrum?.setData(res);
       const series = outs.map((out, i) => {
-        const color = ind.colors?.[out.key] || out.color;
+        const appearance = {
+          ...seriesStyle(ind, out, configs[i]),
+          lastValueVisible: pane > 0 && !spectrum && plotOpacity(ind, out) > 0,
+        };
         if (reuse) {
           const s = old.series[i];
-          if (s.options().color !== color) s.applyOptions({ color });
+          const current = s.options();
+          if (Object.keys(appearance).some(key => key === "baseValue"
+            ? current[key]?.price !== appearance[key].price : current[key] !== appearance[key]))
+            s.applyOptions(appearance);
           return s;
         }
         const opts = {
           ...(def.noAutoscale ? { autoscaleInfoProvider: () => null } : {}),
           ...(def.volumeFormat ? { priceFormat: { type: "volume" } } : {}),
-          color,
+          ...appearance,
           priceLineVisible: false,
-          lastValueVisible: pane > 0,
+          ...(spectrum && { autoscaleInfoProvider: () => spectrum.range() }),
           crosshairMarkerVisible: false,
           title: "",
         };
-        return out.kind === "histogram"
-          ? this.chart.addSeries(LW.HistogramSeries, opts, pane)
-          : this.chart.addSeries(LW.LineSeries, { ...opts, lineWidth: out.lineWidth || 1, ...(out.dots ? { lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: 1.5 } : {}) }, pane);
+        return this.chart.addSeries(seriesType(LW, configs[i].kind), opts, pane);
+      });
+      if (spectrum && !reuse) series[0].attachPrimitive(spectrum);
+      const bands = reuse ? old.bands : configs.map((config, i) => {
+        if (!isBand(config.kind)) return null;
+        const band = new PlotBand();
+        series[i].attachPrimitive(band);
+        return band;
       });
       outs.forEach((out, i) => {
-        const vals = res[out.key];
-        series[i].setData(out.kind === "histogram" ? histData(vals, res.colors, timeAt, n) : lineData(vals, res.breaks, timeAt, n));
+        bands[i]?.setData(res, timeAt, out.key, configs[i], plotOptions(ind, out).color, plotOpacity(ind, out));
+        series[i].setData(seriesData(ind, out, configs[i], res, timeAt, n, spectrum));
       });
       if (!reuse && levels)
         for (const lv of levels)
           series[0].createPriceLine({ price: lv, color: levelColor, lineWidth: 1, lineStyle: LW.LineStyle.Dashed, axisLabelVisible: false });
-      this.indSeries.set(ind.uid, { def, pane, outs, levels, levelColor, series });
+      // Check once per render, not on every crosshair move. A trailing blank
+      // after the latest extreme is normal and does not mean the line is empty.
+      const noLeg = ind.id === "zigzag" &&
+        !res.value.some((v, i, a) => Number.isFinite(v) && Number.isFinite(a[i - 1]));
+      this.indSeries.set(ind.uid, { def, pane, outs, levels, levelColor, configs, series, bands, noLeg, spectrum });
     }
-    for (const { series } of previous.values())
+    for (const { series, spectrum, bands } of previous.values()) {
+      bands.forEach((band, i) => { if (band) series[i].detachPrimitive(band); });
+      if (spectrum) series[0].detachPrimitive(spectrum);
       for (const s of series) this.chart.removeSeries(s);
+    }
     const panes = this.chart.panes();
-    for (let i = firstNewPane; i < panes.length; i++)
-      panes[i].setStretchFactor(panes[0].getStretchFactor() * 0.28);
+    for (let i = firstNewPane; i < panes.length; i++) {
+      const heatmap = [...this.indSeries.values()].some(plot => plot.pane === i && plot.spectrum);
+      panes[i].setStretchFactor(panes[0].getStretchFactor() * (heatmap ? 0.45 : 0.28));
+    }
     // candle colours from indicators (Pine's barcolor), only on charts drawn from the real bars
     const recolor = ["candles", "hollow", "bars"].includes(this.cfg.type) ? barColorAt : new Map();
     if (recolor.size || this.barColorAt?.size) {
@@ -810,10 +818,12 @@ export class ChartPane {
   indicatorParamsLabel(ind) {
     const def = BY_ID[ind.id];
     if (!def) return "";
+    const params = this.indicatorParams(ind);
     const nums = (def.inputs || [])
       .filter((x) => x.type !== "source")
       .map((x) => {
-        const v = ind.params?.[x.key] ?? x.default;
+        const v = params[x.key] ?? x.default;
+        if (ind.id === "zigzag" && x.key === "deviation") return v + "%";
         if (x.type !== "time") return v;
         return v ? new Date(v * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : x.key === "to" ? "latest" : "pick a bar";
       })
@@ -825,11 +835,13 @@ export class ChartPane {
       const pd = parent && BY_ID[parent.id];
       on = pd ? ` on ${(/\(([^)]+)\)$/.exec(pd.name)?.[1].split(" / ")[0] || pd.name)} ${this.indicatorParamsLabel(parent)}` : " on (missing)";
     }
-    return `${nums}${on}${ind.tf && ind.tf !== this.cfg.tf ? ` (${ind.tf})` : ""}`;
+    const shift = Number.isSafeInteger(ind.shift) && ind.shift ? ` ${t("Shift")} ${ind.shift > 0 ? "+" : ""}${ind.shift}` : "";
+    return `${nums}${on}${ind.tf && ind.tf !== this.cfg.tf ? ` (${ind.tf})` : ""}${shift}`;
   }
 
   // ---------- legend ----------
   onCrosshair(p) {
+    for (const plot of this.indSeries.values()) plot.spectrum?.pointer(p);
     if (this.app.tool !== "cursor" && this.drawings.temp && p.point) {
       const pts = this.drawings.temp.points;
       const pt = this.adjustPoint(this.pointAt(p), pts.at(-2), this.mods);
@@ -867,18 +879,17 @@ export class ChartPane {
       if (!def) continue;
       const res = this.indResults[ind.uid] || {};
       const params = this.indicatorParamsLabel(ind);
-      const vals = res.error
-        ? `<span class="down">${esc(res.error)}</span>`
-        : res.pending
-          ? `<span class="muted">loading…</span>`
-          : def.outputs
-            .map((o) => {
-              const v = res[o.key]?.[i];
-              return Number.isFinite(v)
-                ? `<span style="color:${ind.colors?.[o.key] || o.color}">${fmtPrice(v)}</span>`
-                : "";
-            })
-            .join(" ");
+      let vals;
+      if (res.error) vals = `<span class="down">${esc(res.error)}</span>`;
+      else if (res.pending) vals = `<span class="muted">loading…</span>`;
+      else if (this.indSeries.get(ind.uid)?.noLeg)
+        vals = `<span class="link" data-act="settings" title="${t("Settings")}">${t("No legs · Settings")}</span>`;
+      else vals = def.outputs.map((o) => {
+        const v = res[o.key]?.[i];
+        return Number.isFinite(v)
+          ? `<span style="color:${ind.id === "acp" ? "var(--text)" : ind.colors?.[o.key] || o.color}">${fmtPrice(v)}</span>`
+          : "";
+      }).join(" ");
       const short =
         /\(([^)]+)\)$/.exec(def.name)?.[1].split(" / ")[0] || def.name;
       html += `<div class="row ind" data-uid="${ind.uid}" style="${ind.hidden ? "opacity:.45" : ""}"><span class="name">${esc(short)} ${esc(params)}</span><span class="vals">${vals}</span><span class="acts"><button data-act="settings" title="${t("Settings")}">${ICON.gear}</button><button data-act="hide" title="${t("Show/hide")}">${ICON.eye}</button><button data-act="remove" title="${t("Remove")}">${ICON.x}</button></span></div>`;
@@ -1256,10 +1267,9 @@ export class ChartPane {
       }
     }
     const now = Date.now();
-    if (now - (this.mtfCheckedAt || 0) > 60000) {
-      this.mtfCheckedAt = now;
-      for (const [tf, h] of Object.entries(this.mtf || {})) if (now - h.at > 60000) this.loadMtf(tf);
-    }
+    // Refresh on the first tick of the next interval, including delayed feeds.
+    for (const [tf, h] of Object.entries(this.mtf || {}))
+      if (last.time >= h.nextClose || now - h.at > 60000) this.loadMtf(tf);
     if (appended || !simple || now - (this.lastFull || 0) > 1500) {
       this.lastFull = now;
       if (simple) {

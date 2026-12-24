@@ -118,6 +118,8 @@ test('POST /api/backtest runs the tester on the server, with quant checks on req
   const noHeader = await fetch(`${base}/api/backtest`, { method: 'POST', body: '{}' });
   assert.equal(noHeader.status, 403);
   const inds = await (await fetch(`${base}/api/indicators`)).json();
+  assert.equal(inds.filter(d => d.group === 'Ehlers DSP').length, 33);
+  assert.deepEqual(inds.find(d => d.id === 'mama').outputs, ['mama', 'fama']);
   assert.ok(inds.some((d) => d.id === 'ema' && d.inputs.some((i) => i.key === 'length') && d.outputs.includes('value')));
 });
 

@@ -3,6 +3,9 @@
 // TradingView's built-ins: RMA-based RSI/ATR/ADX, SMA-seeded EMA, population stdev.
 // Every series is a plain array the same length as the bars; missing values are NaN.
 
+import * as dsp from "./ehlers.js";
+import { checkPlot, isOHLC, validCandle, preparePlots } from "./plots.js";
+
 const N = NaN;
 const isNum = (v) => typeof v === "number" && !Number.isNaN(v);
 
@@ -603,6 +606,158 @@ function maDef(id, name, fn, extraInputs = []) {
     }),
   };
 }
+
+// Ehlers DSP uses the same definitions in the chart, rules, and ta.compute.
+const dspGroup = "Ehlers DSP";
+const dspLength = (n, min = 2) => ({ ...len(n), min });
+const decimal = (key, label, value) => ({ key, label, type: "float", default: value, min: 0, max: 1 });
+const periodInput = (key, label, value, min, max) => ({
+  key, label, type: "int", default: value, min, ...(max && { max }),
+});
+
+function dspDef(id, name, inputs, calculate, options = {}) {
+  const { overlay = false, levels, outputs, color = "#3e98ff" } = options;
+  return {
+    id, name, group: dspGroup, overlay,
+    inputs: [...inputs, src],
+    outputs: outputs || [line("value", name, color, { lineWidth: 2 })],
+    ...(levels && { levels }),
+    calc(bars, p, helpers, chartKey) {
+      const result = calculate(source(bars, p.source), p, bars, chartKey);
+      return Array.isArray(result) ? { value: result } : result;
+    },
+  };
+}
+
+function withTrigger(value) {
+  return { value, trigger: value.map((v, i) => i && isNum(v) ? value[i - 1] : N) };
+}
+
+const triggered = label => ({
+  levels: [0],
+  outputs: [line("value", label, "#3e98ff", { lineWidth: 2 }), line("trigger", "Trigger", "#ff9800")],
+});
+const smoothing = n => periodInput("smoothing", "Smoothing", n, 2);
+const boundedLength = n => ({ ...dspLength(n), max: 512 });
+const fisherModes = ["RSI(5) + WMA(9)", "Oscillator 0–100", "Raw"];
+
+// Keep the internal RSI seed local to each continuous stretch of data.
+function fisherRsi(s) {
+  const values = new Array(s.length).fill(N);
+  let start = 0;
+  for (let i = 0; i <= s.length; i++) {
+    if (Number.isFinite(s[i])) continue;
+    if (i - start >= 14) {
+      const segment = start === 0 && i === s.length ? s : s.slice(start, i);
+      const rsi = wma(rsiOf(segment, 5), 9);
+      for (let j = 0; j < rsi.length; j++) values[start + j] = rsi[j];
+    }
+    start = i + 1;
+  }
+  return dsp.inverseFisherTransform(values, 50, 0.1);
+}
+
+const ehlersIndicators = [
+  dspDef("supersmoother", "Super Smoother", [dspLength(10)],
+    (s, p) => dsp.superSmoother(s, p.length), { overlay: true }),
+  dspDef("ultimatesmoother", "Ultimate Smoother", [dspLength(20)],
+    (s, p) => dsp.ultimateSmoother(s, p.length), { overlay: true, color: "#f59e0b" }),
+  dspDef("roofingfilter", "Roofing Filter", [
+    periodInput("shortPeriod", "Short period", 10, 2),
+    periodInput("longPeriod", "Long period", 48, 3),
+  ], (s, p) => dsp.roofingFilter(s, p.shortPeriod, p.longPeriod), { levels: [0] }),
+  dspDef("mama", "MAMA + FAMA", [
+    decimal("fastLimit", "Fast limit", 0.5), decimal("slowLimit", "Slow limit", 0.05),
+  ], (s, p) => dsp.mama(s, p.fastLimit, p.slowLimit), {
+    overlay: true,
+    outputs: [line("mama", "MAMA", "#0bb997", { lineWidth: 2 }), line("fama", "FAMA", "#ff7849", { lineWidth: 2 })],
+  }),
+  dspDef("frama", "FRAMA", [{ ...dspLength(16, 4), step: 2 }],
+    (s, p, bars) => dsp.frama(s, p.length, source(bars, "high"), source(bars, "low")),
+    { overlay: true, color: "#ad7afa" }),
+  dspDef("laguerrersi", "Laguerre RSI", [decimal("gamma", "Gamma", 0.5)],
+    (s, p) => dsp.laguerreRsi(s, p.gamma), { levels: [0.2, 0.8], color: "#a879ff" }),
+  dspDef("cybercycle", "Cyber Cycle", [decimal("alpha", "Alpha", 0.07)], (s, p) => {
+    const cycle = dsp.cyberCycle(s, p.alpha);
+    return { cycle, trigger: cycle.map((_, i) => i ? cycle[i - 1] : NaN) };
+  }, {
+    levels: [0],
+    outputs: [line("cycle", "Cycle", "#3e98ff", { lineWidth: 2 }), line("trigger", "Trigger", "#ff9800")],
+  }),
+  dspDef("reflex", "Reflex", [dspLength(20, 4)], (s, p) => dsp.reflex(s, p.length), { levels: [0] }),
+  dspDef("trendflex", "TrendFlex", [dspLength(20, 4)], (s, p) => dsp.trendFlex(s, p.length),
+    { levels: [0], color: "#00b89c" }),
+  dspDef("acp", "Autocorrelation Periodogram", [
+    periodInput("minPeriod", "Min period", 10, 4, 95),
+    periodInput("maxPeriod", "Max period", 48, 5, 96),
+    periodInput("window", "Correlation window", 3, 3, 48),
+  ], (s, p, bars, key) => dsp.autocorrelationPeriodogram(s, p.minPeriod, p.maxPeriod, p.window, key),
+    { outputs: [line("period", "Dominant period", "#ffffff", { lineWidth: 2 })] }),
+  dspDef("dominantcycle", "Dominant Cycle Period", [], s => ({ period: dsp.dominantCycle(s) }),
+    { outputs: [line("period", "Period", "#eb9738", { lineWidth: 2 })] }),
+  dspDef("mesasinewave", "MESA Sine Wave", [], s => dsp.mesaSineWave(s), {
+    levels: [0],
+    outputs: [line("sine", "Sine", "#3e98ff", { lineWidth: 2 }), line("leadSine", "Lead Sine", "#ff9800")],
+  }),
+  dspDef("decycler", "Decycler", [dspLength(125, 4)], (s, p) => dsp.decycler(s, p.length),
+    { overlay: true, color: "#0bb997" }),
+  dspDef("instantaneoustrendline", "Instantaneous Trendline", [decimal("alpha", "Alpha", 0.07)],
+    (s, p) => dsp.instantaneousTrendline(s, p.alpha), {
+      overlay: true,
+      outputs: [line("trend", "Trend", "#3e98ff", { lineWidth: 2 }), line("trigger", "Trigger", "#ff9800")],
+    }),
+  dspDef("butterworthfilter", "Butterworth Filter", [dspLength(15)],
+    (s, p) => dsp.butterworthFilter(s, p.length), { overlay: true, color: "#a879ff" }),
+  dspDef("gaussianfilter", "Gaussian Filter", [dspLength(20), periodInput("poles", "Poles", 4, 1, 9)],
+    (s, p) => dsp.gaussianFilter(s, p.length, p.poles), { overlay: true, color: "#ff9800" }),
+  dspDef("laguerrefilter", "Laguerre Filter", [decimal("gamma", "Gamma", 0.5)],
+    (s, p) => dsp.laguerreFilter(s, p.gamma), { overlay: true }),
+  dspDef("ehlersfilter", "Ehlers Filter", [boundedLength(15)],
+    (s, p) => dsp.ehlersFilter(s, p.length), { overlay: true, color: "#e47abb" }),
+  dspDef("inversefishertransform", "Inverse Fisher Transform", [
+    { key: "mode", label: "Input mode", type: "select", options: fisherModes, default: fisherModes[0] },
+  ], (s, p) => {
+    if (p.mode === "Raw") return dsp.inverseFisherTransform(s);
+    if (p.mode === fisherModes[0]) return fisherRsi(s);
+    return dsp.inverseFisherTransform(s, 50, 0.1);
+  }, { levels: [-0.5, 0.5] }),
+  dspDef("centerofgravity", "Center of Gravity", [boundedLength(10)],
+    (s, p) => withTrigger(dsp.centerOfGravity(s, p.length)), triggered("CG")),
+  dspDef("decycleroscillator", "Decycler Oscillator", [dspLength(125, 4)],
+    (s, p) => dsp.decyclerOscillator(s, p.length), { levels: [0] }),
+  dspDef("superpassbandfilter", "Super Passband Filter", [
+    periodInput("shortPeriod", "Short period", 40, 5), periodInput("longPeriod", "Long period", 60, 6),
+    periodInput("rmsLength", "RMS window", 50, 2),
+  ], (s, p) => dsp.superPassbandFilter(s, p.shortPeriod, p.longPeriod, p.rmsLength), {
+    levels: [0],
+    outputs: [line("band", "Passband", "#3e98ff", { lineWidth: 2 }),
+      line("upper", "+RMS", "#0bb997"), line("lower", "−RMS", "#ff7849")],
+  }),
+  dspDef("ehlersstochastic", "Ehlers Stochastic", [
+    boundedLength(20), periodInput("shortPeriod", "Short period", 10, 2),
+    periodInput("longPeriod", "Long period", 48, 3),
+  ], (s, p) => dsp.ehlersStochastic(s, p.length, p.shortPeriod, p.longPeriod), { levels: [0.2, 0.8] }),
+  dspDef("evenbettersinewave", "Even Better Sinewave", [dspLength(40, 4), smoothing(10)],
+    (s, p) => dsp.evenBetterSinewave(s, p.length, p.smoothing), { levels: [0], color: "#0bb997" }),
+  dspDef("hilberttransform", "Hilbert Transform", [], s => dsp.hilbertTransform(s), {
+    outputs: [line("phase", "Phase (°)", "#3e98ff", { lineWidth: 2 }), line("period", "Period", "#ff9800")],
+  }),
+  dspDef("homodynediscriminator", "Homodyne Discriminator", [], s => ({ period: dsp.homodyneDiscriminator(s) }),
+    { outputs: [line("period", "Period", "#0bb997", { lineWidth: 2 })] }),
+  dspDef("bandpassfilter", "BandPass Filter", [dspLength(20, 4), decimal("bandwidth", "Bandwidth", 0.3)],
+    (s, p) => dsp.bandPassFilter(s, p.length, p.bandwidth), { levels: [0] }),
+  dspDef("hurstcoefficient", "Hurst Coefficient", [{ ...dspLength(30, 4), step: 2 }, smoothing(20)],
+    (s, p) => dsp.hurstCoefficient(s, p.length, p.smoothing), { levels: [0.5], color: "#ad7afa" }),
+  dspDef("adaptiversi", "Adaptive RSI", [], s => dsp.adaptiveRsi(s), { levels: [30, 70] }),
+  dspDef("adaptivestochastic", "Adaptive Stochastic", [smoothing(3)],
+    (s, p) => dsp.adaptiveStochastic(s, p.smoothing), { levels: [0.2, 0.8] }),
+  dspDef("adaptivecybercycle", "Adaptive Cyber Cycle", [],
+    s => withTrigger(dsp.adaptiveCyberCycle(s)), triggered("Cycle")),
+  dspDef("adaptivecenterofgravity", "Adaptive Center of Gravity", [],
+    s => withTrigger(dsp.adaptiveCenterOfGravity(s)), triggered("CG")),
+  dspDef("adaptivemomentum", "Adaptive Momentum", [periodInput("cutoff", "Cutoff period", 8, 3)],
+    (s, p) => dsp.adaptiveMomentum(s, p.cutoff), { levels: [0], color: "#0bb997" }),
+];
 
 export const INDICATORS = [
   maDef("sma", "Moving Average (SMA)", (s, n) => sma(s, n)),
@@ -2552,6 +2707,7 @@ export const INDICATORS = [
     outputs: [],
     calc: (bars, p) => ({ markers: fractalMarkers(bars, p.periods) }),
   },
+  ...ehlersIndicators,
 ];
 
 function macdFrom(s, p) {
@@ -2816,11 +2972,12 @@ export function defaults(id) {
 }
 
 // Compute an indicator. Unknown params fall back to defaults; returns { outputKey: number[] , markers?, barColors? }.
-export function compute(id, bars, params = {}) {
+export function compute(id, bars, params = {}, chartKey) {
   const def = BY_ID[id];
   if (!def) throw new Error(`Unknown indicator: ${id}`);
   const p = { ...defaults(id), ...params };
-  return def.calc(bars, p, ta);
+  const result = id === "acp" ? def.calc(bars, p, ta, chartKey) : def.calc(bars, p, ta);
+  return preparePlots(result, def.outputs, chartKey);
 }
 
 // The custom indicator format (docs/custom-indicators.md), checked before an indicator loads, so a
@@ -2951,8 +3108,7 @@ export function indicatorProblems(def, { run = true } = {}) {
       else if (outKeys.has(o.key))
         problems.push(`${at}: the key is used twice`);
       outKeys.add(o.key);
-      if (o.kind !== undefined && !["line", "histogram"].includes(o.kind))
-        problems.push(`${at}: \`kind\` must be "line" or "histogram"`);
+      checkPlot(o, outputs, at, problems);
       if (o.color !== undefined && (typeof o.color !== "string" || !o.color.trim()))
         problems.push(`${at}: \`color\` must be a colour like #2962ff`);
       if (
@@ -2960,6 +3116,13 @@ export function indicatorProblems(def, { run = true } = {}) {
         !(Number.isInteger(o.lineWidth) && o.lineWidth >= 1 && o.lineWidth <= 4)
       )
         problems.push(`${at}: \`lineWidth\` must be 1, 2, 3 or 4`);
+      if (o.opacity !== undefined && !(Number.isInteger(o.opacity) && o.opacity >= 0 && o.opacity <= 100))
+        problems.push(`${at}: \`opacity\` must be an integer from 0 to 100`);
+      if (
+        o.lineStyle !== undefined &&
+        !(Number.isInteger(o.lineStyle) && o.lineStyle >= 0 && o.lineStyle <= 4)
+      )
+        problems.push(`${at}: \`lineStyle\` must be 0, 1, 2, 3 or 4`);
     });
   if (
     def.levels !== undefined &&
@@ -2991,7 +3154,9 @@ export function indicatorProblems(def, { run = true } = {}) {
             problems.push(
               `output "${o.key}": calc() returned ${v.length} values, but there are ${bars.length} bars. Return one value per bar (NaN where there isn't one)`,
             );
-          else if (v.some((x) => x != null && typeof x !== "number"))
+          else if (isOHLC(o.kind) && v.some(x => x != null && typeof x !== "number" && !validCandle(x)))
+            problems.push(`output "${o.key}": expected numbers or valid OHLC objects with open, high, low and close`);
+          else if (!isOHLC(o.kind) && v.some((x) => x != null && typeof x !== "number"))
             problems.push(
               `output "${o.key}": every value must be a number (or NaN/null)`,
             );
@@ -3065,6 +3230,7 @@ export function registerIndicator(def) {
 
 // Helpers exposed to custom indicator scripts as `ta`.
 export const ta = {
+  ...dsp,
   sma,
   ema,
   rma,

@@ -1,7 +1,7 @@
 // Only same-project application assets. Never intercept external market data or proxies.
 const scope = self.registration.scope;
 const prefix = "qt-shell:" + scope + ":";
-const version = prefix + "7";
+const version = prefix + "19";
 const assets = [
   "HowTo.md",
   "HowTo.en.md",
@@ -36,14 +36,19 @@ const assets = [
   "js/boot.js",
   "js/chart.js",
   "js/components/chart-loading.js",
+  "js/components/color-picker.js",
   "js/components/connections.js",
   "js/components/howto.js",
+  "js/components/indicator-style.js",
   "js/components/instrument-tabs.js",
   "js/components/metrics.js",
+  "js/components/plot-band.js",
+  "js/components/plot-series.js",
   "js/components/rules.js",
   "js/components/toolbar.js",
   "js/components/ui.js",
   "js/components/workspaces.js",
+  "js/cycle-spectrum.js",
   "js/drawings.js",
   "js/i18n.js",
   "js/panels.js",
@@ -58,8 +63,10 @@ const assets = [
   "js/volume-profile.js",
   "js/watchlist.js",
   "lib/backtest.js",
+  "lib/ehlers.js",
   "lib/indicators.js",
   "lib/look.js",
+  "lib/plots.js",
   "lib/seasonals.js",
   "lib/series.js",
   "manifest.webmanifest",

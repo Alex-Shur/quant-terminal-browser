@@ -45,8 +45,8 @@
 .grid {
   flex: 1;
   display: grid;
-  gap: 1px;
-  background: var(--border);
+  gap: 2px;
+  background: var(--chart-divider);
   min-height: 0;
 }
 .side {

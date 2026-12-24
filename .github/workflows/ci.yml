@@ -4,6 +4,7 @@ permissions:
   contents: read
 jobs:
   test:
+    # Playwright 1.58.2 has Chromium builds for Ubuntu 24.04.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6

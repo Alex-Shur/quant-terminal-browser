@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseTf, resample, bucketStart, nativeBase, heikinAshi, renko, lineBreak, toCsv } from '../public/lib/series.js';
+import { parseTf, resample, bucketStart, barEnd, higherBarIndices, projectIndicator, replayPartialBar, nativeBase, heikinAshi, renko, lineBreak, toCsv } from '../public/lib/series.js';
 
 const bars = JSON.parse(readFileSync(new URL('./fixtures/btc-1d.json', import.meta.url), 'utf8'));
 
@@ -10,6 +10,71 @@ test('parses timeframes', () => {
   assert.equal(parseTf('4h').seconds, 14400);
   assert.equal(parseTf('1D').seconds, 86400);
   assert.throws(() => parseTf('banana'));
+});
+
+test('hourly indicator on a 5m chart aligns to :00 and updates the whole forming hour', () => {
+  const hour = Date.UTC(2026, 11, 24, 10) / 1000;
+  const at = (minutes) => ({ time: hour + minutes * 60 });
+  const chart = Array.from({ length: 26 }, (_, i) => at((i - 1) * 5));
+  const higher = [0, 60, 120].map(at);
+  assert.deepEqual(higherBarIndices(chart, higher), [-1, ...Array(12).fill(0), ...Array(12).fill(1), 2]);
+  assert.deepEqual(higherBarIndices(chart.slice(11, 15), higher), [0, 0, 1, 1]);
+});
+
+test('indicator shifts move values, breaks, colours and markers together across a session gap', () => {
+  const candles = [0, 300, 86400, 86700].map(time => ({ time }));
+  const raw = {
+    value: [10, 11, 12, 13], hist: [1, 2, 3, 4], breaks: [false, true, false, false],
+    colors: ['red', 'blue', 'green', 'yellow'], barColors: [null, 'blue', null, null],
+    markers: [{ time: 300, text: 'signal' }, { time: 86700, text: 'last' }],
+  };
+  assert.equal(projectIndicator(raw, candles), raw);
+  const shifted = projectIndicator(raw, candles, 1);
+  assert.deepEqual(shifted.value, [NaN, 10, 11, 12]);
+  assert.deepEqual(shifted.hist, [NaN, 1, 2, 3]);
+  assert.deepEqual(shifted.breaks, [false, false, true, false]);
+  assert.deepEqual(shifted.colors, [null, 'red', 'blue', 'green']);
+  assert.deepEqual(shifted.barColors, [null, null, 'blue', null]);
+  assert.deepEqual(shifted.markers, [{ time: 86400, text: 'signal' }]);
+  assert.deepEqual(projectIndicator(raw, candles, -1).value, [11, 12, 13, NaN]);
+  assert.deepEqual(projectIndicator(raw, candles, 5).value, Array(4).fill(NaN));
+  assert.deepEqual(raw.value, [10, 11, 12, 13]);
+});
+
+test('one bar of shift means one indicator interval, even with missing chart bars', () => {
+  const at = m => ({ time: m * 60 });
+  const hourly = [0, 60, 120, 1440].map(at);
+  const chart = [-5, 0, 55, 60, 110, 115, 120, 125, 1440].map(at);
+  const idx = higherBarIndices(chart, hourly);
+  const raw = { value: [10, 20, 30, 40], breaks: [false, true, false, false] };
+  const shifted = projectIndicator(raw, hourly, 1, idx);
+  assert.deepEqual(shifted.value, [NaN, NaN, NaN, 10, 10, 10, 20, 20, 30]);
+  assert.deepEqual(shifted.breaks, [false, false, false, false, false, false, true, false, false]);
+  assert.deepEqual(projectIndicator(raw, hourly, -1, idx).value, [NaN, 20, 20, 30, 30, 30, 40, 40, NaN]);
+});
+
+test('higher timeframe projection respects session offsets and calendar months', () => {
+  const minutes = (m) => ({ time: m * 60 });
+  assert.deepEqual(higherBarIndices([29, 30, 83, 90, 97, 153].map(minutes), [30, 90, 150].map(minutes)),
+    [-1, 0, 0, 1, 1, 2]);
+  const day = (m, d) => ({ time: Date.UTC(2024, m - 1, d) / 1000 });
+  const chart = [day(1, 31), day(2, 1), day(2, 29), day(3, 1)];
+  assert.deepEqual(higherBarIndices(chart, [day(1, 1), day(2, 1), day(3, 1)]), [0, 1, 1, 2]);
+  assert.deepEqual(higherBarIndices(chart, []), [-1, -1, -1, -1]);
+  assert.equal(barEnd(day(2, 1).time, '1M'), day(3, 1).time);
+});
+
+test('replay builds the current higher OHLCV without earlier or later trades', () => {
+  const chart = [
+    { time: 3300, open: 200, high: 205, low: 2, close: 5, volume: 100 },
+    { time: 3600, open: 10, high: 12, low: 8, close: 9, volume: 3 },
+    { time: 3900, open: 9, high: 14, low: 9, close: 11, volume: 4 },
+    { time: 4200, open: 11, high: 300, low: 1, close: 150, volume: 900 },
+  ];
+  assert.deepEqual(replayPartialBar(chart, 2, 3600),
+    { time: 3600, open: 10, high: 14, low: 8, close: 11, volume: 7 });
+  assert.deepEqual(replayPartialBar(chart, 1, 3600), chart[1]);
+  assert.equal(chart[1].volume, 3);
 });
 
 test('weekly buckets start on Monday 00:00 UTC', () => {

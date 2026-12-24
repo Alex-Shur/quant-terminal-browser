@@ -6,13 +6,15 @@ For use MOEX connection install Chromium-GOST
 - [Chromium-GOST на Github](https://github.com/deemru/Chromium-Gost)
 - [Chromium-GOST](https://cryptopro.ru/products/chromium-gost)
 
-**English** · [Русский](README.ru.md)  
+**English** · [Русский](README.ru.md)
 
 Quant Terminal Browser runs on static hosting. The entire site is in `public/`. You can use it without an application server, a terminal account, a build step or a dependency install. The first chart opens `MOEX:SBER` with 3,000 hourly candles. Change the history length in **Settings**.
 
 Open **HowTo** in the top tab bar and use **RU / EN** to switch guides. Read or download the Markdown files in [English](public/HowTo.en.md) or [Russian](public/HowTo.md).
 
-To write a custom JavaScript indicator, start with the [indicator editor guide](public/HowTo.en.md#indicator-editor) and the [reference for all 27 methods of `ta`](public/HowTo.en.md#ta-methods).
+To write a custom JavaScript indicator, start with the [indicator editor guide](public/HowTo.en.md#indicator-editor) and the [reference for all 60 methods of `ta`](public/HowTo.en.md#ta-methods).
+
+The [Ehlers DSP group](public/HowTo.en.md#ehlers-dsp) has 33 studies. Choose **Autocorrelation Periodogram** to open the market cycle spectrogram.
 
 ## Instrument tabs
 

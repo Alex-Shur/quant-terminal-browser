@@ -221,7 +221,23 @@ function tunables(strategy) {
     const p = { ...defaults(spec.id), ...(spec.params || {}) };
     for (const inp of def.inputs || []) {
       if (inp.type !== "int" || !(p[inp.key] >= 2)) continue;
+      // The robustness grid evaluates every pair, so keep the two period
+      // ranges disjoint even when the selected cutoffs are close together.
+      const bounds = {};
+      if (def.group === "Ehlers DSP") {
+        bounds.min = inp.min;
+        bounds.max = inp.max;
+        bounds.step = inp.step;
+        const pair = def.id === "acp" ? ["minPeriod", "maxPeriod"] :
+          "shortPeriod" in p && "longPeriod" in p ? ["shortPeriod", "longPeriod"] : null;
+        if (pair) {
+          const middle = Math.floor((p[pair[0]] + p[pair[1]]) / 2);
+          if (inp.key === pair[0]) bounds.max = middle;
+          if (inp.key === pair[1]) bounds.min = middle + 1;
+        }
+      }
       out.push({
+        ...bounds,
         key,
         param: inp.key,
         base: p[inp.key],
@@ -250,8 +266,8 @@ export function quantChecks(bars, strategy, { mcRuns = 2000, subBars = null } = 
   const baseR = perBar(base.equity);
   const tun = tunables(strategy);
   const MULT = [0.6, 0.8, 1, 1.2, 1.4];
-  const axis = (t) => [
-    ...new Set(MULT.map((m) => Math.max(2, Math.round(t.base * m)))),
+  const axis = ({ base, min = 2, max = Infinity, step = 1 }) => [
+    ...new Set(MULT.map(m => Math.min(max, Math.max(min, step * Math.round(base * m / step))))),
   ];
   const axes = tun.map(axis);
   const variants = [];

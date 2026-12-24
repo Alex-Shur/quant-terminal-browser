@@ -2,7 +2,7 @@
 
 **User guide for the browser and server editions.** Start with an hourly chart of Sberbank shares, or load the [sample CSV](#your-own-data-and-signals) to try the terminal without a market data connection.
 
-[Quick start](#quick-start) · [MOEX Passport](#moex-passport) · [Indicators](#indicators) · [Custom indicators](#indicator-editor) · [Strategy tester](#strategy-tester) · [Backups](#saving-and-moving-your-data) · [Troubleshooting](#troubleshooting)
+[Quick start](#quick-start) · [MOEX Passport](#moex-passport) · [Indicators](#indicators) · [Ehlers DSP](#ehlers-dsp) · [Custom indicators](#indicator-editor) · [Strategy tester](#strategy-tester) · [Backups](#saving-and-moving-your-data) · [Troubleshooting](#troubleshooting)
 
 **HowTo** opens in the terminal’s language the first time you use it. The **RU / EN** buttons in the title bar switch the guide language and keep you in the same section. Use the download button to save the selected guide as `HowTo.md` in Russian or `HowTo.en.md` in English.
 
@@ -172,7 +172,7 @@ Click the gear on the top toolbar or open **Settings** from the chart menu. Clic
 | Volume on the price chart | Show or hide the volume columns. For a separate scale, add the Volume indicator |
 | After placing a drawing | Choose **Back to cursor** for single drawings or **Keep the tool** to draw several objects in a row |
 | Crosshair across charts | Use **Synced** to inspect the same time on multiple charts |
-| Up candles, Down candles | Choose distinct colours for rising and falling candles |
+| Up candles, Down candles | Click the candle colour sample to choose a shade from the inline palette or enter a HEX code |
 | Background | **Follow the theme** changes with the theme. Choose **My colour** to use a fixed background |
 | Grid lines | Show both directions, vertical only, horizontal only or none |
 | Candle borders, Wicks | Control the outlines of candle bodies and the lines showing highs and lows |
@@ -203,12 +203,46 @@ For an alert on a crossing, select a trend line, ray or horizontal level and cli
 
 1. Open **Indicators** and search by name or abbreviation. Click the star to add an indicator to **Favorites**.
 2. Choose a row. **On price** puts the plot on the price chart. **Own pane** gives it a separate area and scale.
-3. Click the gear in the legend. Choose the available inputs, timeframe and colours. Try length 14 for **RSI** or 21 for **EMA**. **Defaults** restores the original values.
+3. Click the gear in the legend. Choose the inputs and timeframe. Try length 14 for **RSI** or 21 for **EMA**. Under **Appearance**, expand a line to choose from 80 colours in the inline palette or enter a HEX code such as `#2962ff` or `#09c`. An outline marks the selected shade. Use the arrow keys to move between swatches and **Enter** or **Space** to select one. Choose **Thickness** from 1 to 4 pixels and a **Line style**. The sample updates immediately. Click **Apply** to save.
 4. Move the crosshair between candles and compare the values in the legend. The eye hides a plot temporarily. **×** removes the indicator. Save a useful combination under **Chart templates**.
 
-If a source field is available, choose the close, another price field or an output of a previously added indicator. For instance, add RSI, then a moving average and set its source to RSI. To calculate on a higher timeframe, choose it in the indicator settings. Historical values appear when the higher-timeframe bar closes. The latest forming value can still change.
+Set **Opacity** with the slider or enter a percentage. At 100% the plot keeps its original colour. At 50% it has half the original opacity. At 0% it disappears while calculations and legend values remain available. Dots and histogram bars also have opacity settings. For example, keep both MACD lines at 100% and dim the histogram to 35%. **Esc** discards edits. **Defaults** restores the inputs and [appearance defined in the indicator code](#indicator-outputs).
+
+If a source field is available, choose the close, another price field or an output of a previously added indicator. For instance, add RSI, then a moving average and set its source to RSI.
+
+To calculate on a higher timeframe, choose it in the indicator settings. On a **5m** chart, a **1h** indicator shows one value across all 12 bars of each hour. For example, at 11:20 the points from 10:00 through 10:55 show the final value for 10:00–11:00. The line connects 10:55 to the next value at 11:00. The points from 11:00 through 11:20 update together.
+
+The final value becomes known only when the hour closes. Use **Bar replay** to see what was known at a particular bar. At the 10:20 step, the terminal builds the current hourly candle from the five visible bars from 10:00 through 10:20 inclusive.
+
+**Shift (bars)** in the indicator settings counts bars of the indicator’s own timeframe. **0** shows the current period. Set **1** to display the previous bar’s value on the current bar or **2** to go back two bars. Trading breaks are skipped.
+
+For example, on a **5m** chart set the indicator timeframe to **1h**, enter **1** for the shift and click **Apply**. Every point from 11:00 through 11:55 will show the result for 10:00–11:00. The legend shows the shift. Points with insufficient history remain blank.
+
+A negative shift moves the line to the left. With **−1**, historical points show the next bar’s value, which was unknown at the time. Replay uses only bars reached so far. Volume profiles have no shift setting.
 
 **Time anchors.** For Anchored VWAP, click the first candle. To move the anchor, open settings and click **Pick on chart**. Press **Esc** to cancel. Try scrolling a chart with VPVR. Its profile tracks the visible range, SVP uses sessions and FRVP uses a selected range.
+
+### Plot types and fills
+
+Click the indicator gear, open **Appearance** and expand the output you want to edit. Choose **Plot type** for each output independently and click **Apply**. Calculations, signals and historical values stay the same.
+
+| Type | What the chart shows |
+| --- | --- |
+| Line, Line with markers, Dots | Connected values, a line with a mark at each bar, or individual points |
+| Step line, Curved line | Steps between observations or a curve through the points. The curve only changes the drawing |
+| Histogram | Columns extending from the base value to the plotted value |
+| Area | A line shaded down to the bottom of the pane |
+| Baseline | Different colours above and below a chosen level |
+| Candles, Bars | OHLC supplied by a script. For a numeric series the previous value opens the bar, the current value closes it and the body sets both extremes |
+| Band, Cloud | Fill between two outputs of the same indicator. A cloud switches colour when the boundaries cross |
+
+**Bollinger Bands.** Set **Upper** to **Band** and choose **Lower** under **Fill to**. Set fill opacity to 25% and enable **Gradient**. Configure the fill on just one edge. Band and Cloud require a second output.
+
+**Ichimoku Cloud.** Set **Leading span A** to **Cloud** and fill to **Leading span B**. Use **Primary** for A above B and **Secondary** for A below B. Keep the second line straight to match both boundaries exactly. Missing values and explicit breaks split the fill.
+
+**Colour by.** For RSI, choose **By value** and set the base to 50. Values below 50 use the secondary colour and values at or above 50 use the primary colour. **By direction** uses the secondary colour when the value falls from the previous indicator bar. **Single colour** overrides automatic column colours, for example on MACD. **Automatic** preserves scripted histogram colours and distinguishes rising and falling candles.
+
+Area, Baseline, Band and Cloud have a separate **Fill opacity**. It multiplies the overall plot opacity. For example, 80% and 25% give 20%. Gradient fades the fill towards the bottom, or towards the chosen level for Baseline.
 
 ### Built-in indicator reference
 
@@ -233,6 +267,33 @@ Search for the names and abbreviations below. Load enough history for long perio
 | Patterns and regimes | Candlestick Patterns, Williams Fractals, Markov Regime |
 
 If a feed supplies no volume, check the raw candles before using volume-based studies. Zig Zag and fractal extremes may be confirmed several bars after the point marked on the chart.
+
+### If Zig Zag is missing
+
+In the legend, **Zig Zag 0.5% 10** shows the price movement threshold (**Deviation (%)**) and the minimum number of bars between confirmed pivots (**Depth**). On the chart, the threshold defaults to **0.5%** for intraday indicator timeframes, including **5m** and **15m**, and **5%** for daily and higher timeframes. A manually entered threshold stays fixed across timeframes. **Defaults** restores automatic selection and resets the other indicator settings.
+
+If the loaded history has no line segments, click **No legs · Settings**. Try lowering **Deviation (%)** to `0.2` or loading more bars. The line ends at the latest extreme, so it may stop before the current bar. The default threshold for `ta.compute` and strategy rules remains 5%.
+
+## Ehlers DSP
+
+Open **Indicators** and search for `Ehlers DSP` to see all 33 studies. Super Smoother, Ultimate Smoother, MAMA + FAMA, FRAMA, Decycler, Instantaneous Trendline, Butterworth Filter, Gaussian Filter, Laguerre Filter and Ehlers Filter overlay price. The other studies open in separate panes when applied to prices. Use the gear to set the source, timeframe, shift, colour and line style.
+
+- **Adaptive studies** use Dominant Cycle Period on their own timeframe. At a measured period of 28 bars, Adaptive RSI, Adaptive Stochastic and Adaptive Center of Gravity use the last 14 bars. If the period grows to 40 bars, the window grows to 20. Adaptive Cyber Cycle varies the filter coefficient and Adaptive Momentum varies the lookback for price change. Period estimation needs at least 33 consecutive samples and some price movement.
+- **Inverse Fisher Transform** defaults to RSI(5) on the selected price, followed by WMA(9) and the transformation. To use an existing RSI, add it first. In the Inverse Fisher settings select **Oscillator 0–100**, pick the RSI output as the source and keep the chart timeframe. For an already centred signal choose **Raw**. The result appears on its own scale from −1 to 1.
+- **Hilbert Transform** shows phase in degrees and period in bars. A change from 359° to 0° marks the start of a new phase rotation. Add Dominant Cycle Period to see the period on its own scale. In **Super Passband Filter**, +RMS and −RMS show the root mean square amplitude over the selected window.
+- **Ehlers Stochastic** and **Adaptive Stochastic** use levels of 0.2 and 0.8. Smoothing may briefly push the line outside 0–1. **Adaptive RSI** uses a 0–100 scale.
+
+### Market cycle spectrogram
+
+1. Search for `spectrogram` or `acp` and click **Autocorrelation Periodogram**. Drag the divider above the new pane upwards for a taller map.
+2. Time runs horizontally. The vertical scale shows periods in bars of the **indicator timeframe**. A period of 24 on 5m represents 120 trading minutes. Set the indicator to 1h on the same chart and it represents 24 hourly bars.
+3. Move the crosshair over a cell to read its period and relative power at the top. Dark blue shows weak cycles, teal shows intermediate power and gold marks the strongest cycles. The scale uses a gradually decaying maximum. A reading of 80% describes power relative to that maximum. It gives no probability of a successful trade.
+4. The default range is **10–48** bars with a **3**-bar correlation window. The map starts after 53 consecutive source values. With other settings, the first column requires `maxPeriod + window + 2` samples.
+5. The white line is the power-weighted mean of periods with at least 50% power. When none qualify, the line breaks and the map remains. You can change the line colour and style. Use the numeric `period` output for rules and CSV exports.
+
+**Dominant Cycle Period** independently estimates a 6–50 bar period with a Hilbert transform. Its result may differ from the white spectrogram line. **MESA Sine Wave** uses this estimate to measure phase. Lead Sine is 45° ahead of Sine in phase. Both use only bars available at that time.
+
+[JavaScript methods](#ta-methods) · [IDs and settings](#tacompute-directory)
 
 ## Indicator editor
 
@@ -264,7 +325,8 @@ export default {
     { key: "source", label: "Source", type: "source", default: "close" }
   ],
   outputs: [
-    { key: "value", label: "EMA", kind: "line", color: "#e5a331", lineWidth: 2 }
+    { key: "value", label: "EMA", kind: "line",
+      color: "#e5a331", lineWidth: 2, lineStyle: 2, opacity: 80 }
   ],
   calc(bars, p, ta) {
     const prices = ta.source(bars, p.source)
@@ -349,17 +411,41 @@ You decide how to interpret zero. For instance, `if (p.start && bar.time < p.sta
 
 ## Indicator outputs
 
-The property is **`outputs`** in the plural, even for one line. Each entry describes one plot. In the result of `calc`, the key for that plot must point to an array of numbers. For example, for the keys `upper` and `lower`, return `{ upper: topValues, lower: bottomValues }`. If your variables are already named `upper` and `lower`, write `return { upper, lower }`.
+The property is **`outputs`** in the plural, even for one line. Each entry describes one plot. In the result of `calc`, the key for that plot must point to an array of numbers or, for candles and bars, OHLC objects. For example, for the keys `upper` and `lower`, return `{ upper: topValues, lower: bottomValues }`. If your variables are already named `upper` and `lower`, write `return { upper, lower }`.
 
 | Output property | Rule |
 | --- | --- |
 | `key` | Required and unique among outputs. Use the same naming rules as for `inputs`. This key is what you select in alert and strategy conditions |
 | `label` | A readable caption, such as `"Upper band"` |
-| `kind` | `"line"` for a line or `"histogram"` for columns. Defaults to a line |
+| `kind` | `line` (default), `linemarkers`, `step`, `curved`, `dots`, `histogram`, `area`, `baseline`, `candles`, `bars`, `band`, `cloud` |
+| `colorBy` | `"auto"` (default), `"fixed"` for a single colour, `"value"` to compare with `baseValue`, or `"direction"` to compare with the previous sample |
+| `downColor` | Secondary `"#RRGGBB"` colour. Defaults to `"#ef5350"`. Used for falling values, values below the threshold, down candles or the lower side of a cloud |
+| `baseValue` | Numeric threshold for `value`, histogram origin or `baseline` level. Defaults to 0 |
+| `fillTo` | Required for `band` and `cloud`. Key of a different output in the same `outputs` array, for example `"lower"`. Output order is arbitrary |
+| `fillOpacity` | Integer percentage of fill from 0 to 100. Defaults to 25 |
+| `gradient` | Set to `true` for a fading fill on `area`, `baseline`, `band` or `cloud`. Defaults to `false` |
 | `color` | Supply a colour such as `"#2962ff"`. Hex format works with the settings colour picker |
 | `lineWidth` | An integer from 1 to 4 for a line. Defaults to 1 |
+| `opacity` | An integer percentage from 0 to 100. Defaults to 100. Use `80` to retain 80% of the original colour opacity |
+| `lineStyle` | The default stroke for a line. Use an integer from 0 to 4. Omit it for a solid line |
 
 If you omit `outputs` entirely, the terminal adds one orange line named `value`. Return `{ value: array }` from the function. If you define `outputs` yourself, include at least one entry. An empty array `[]` fails custom indicator validation.
+
+### How to set a line style in code
+
+In the `outputs` array, add `lineStyle` next to `color` on the line you want to style. In “Demo EMA”, `lineWidth: 2, lineStyle: 2` draws a dashed line two pixels wide. For a dotted line of the same width, change only `lineStyle: 2` to `lineStyle: 1`. Leave `calc` unchanged.
+
+| Value in code | Line style in settings |
+| --- | --- |
+| `lineStyle: 0` | Solid |
+| `lineStyle: 1` | Dotted |
+| `lineStyle: 2` | Dashed |
+| `lineStyle: 3` | Long dash |
+| `lineStyle: 4` | Sparse dots |
+
+Use a number without quotes. Each line has its own style. The [ATR channel example](#indicator-examples) uses dashed bands and a solid centre line. The `lineStyle` field has no effect on `kind: "histogram"` columns, individual markers or horizontal `levels`.
+
+If the chart still shows the previous style after a code change, click the indicator’s gear. Saved plot type, colours, fills, thickness, opacity and line style take precedence for that instance. **Defaults** restores the appearance from the code and also resets the inputs and shift.
 
 ### Where to plot the result
 
@@ -376,7 +462,7 @@ You can return additional fields alongside your numeric outputs. Leave these fie
 | Result field | Format and purpose |
 | --- | --- |
 | `markers` | An array of just the events that need markers on the price chart. Take each timestamp from `bars[i].time` |
-| `colors` | One colour per bar, shared by all histograms in the module |
+| `colors` | One colour per bar, shared by all histograms in automatic mode |
 | `barColors` | An array of `bars.length` colours for the price candles themselves. Use `null` to keep a candle’s original colour |
 | `breaks` | An array of flags. When `breaks[i] === true`, a line breaks just before point `i`. Useful at session boundaries |
 
@@ -386,11 +472,11 @@ Leave the timeframe at **Same as chart** to display markers and candle colours. 
 
 ## ta methods
 
-The third argument of `calc(bars, p, ta)` exposes 27 methods. There is no library to import or HTTP request to make. Call these functions directly inside `calc` in either edition.
+The third argument of `calc(bars, p, ta)` exposes 60 methods. There is no library to import or HTTP request to make. Call these functions directly inside `calc` in either edition.
 
 **Reading the tables.** `bars` is an array of candles. `s` is a numeric array, for example `const s = ta.source(bars, "close")`. For `v`, use `const v = ta.source(bars, "volume")`. The period `n` is measured in bars. In a signature, `n = 14` means the function uses 14 if you omit that argument. For instance, `ta.atr(bars)` and `ta.atr(bars, 14)` give the same result.
 
-Most methods return an array the same length as the input series. The elements of `crossover` and `crossunder` are booleans. The results of `macd`, `supertrend`, `dmi` and `compute` are objects with named fields.
+Most methods return an array the same length as the input series. The elements of `crossover` and `crossunder` are booleans. The results of `macd`, `supertrend`, `dmi`, `mama`, `mesaSineWave`, `instantaneousTrendline`, `superPassbandFilter`, `hilbertTransform`, `autocorrelationPeriodogram` and `compute` are objects with named fields.
 
 ### Sources and rolling windows
 
@@ -437,6 +523,48 @@ EMA and RMA start with the mean of the first `n` valid values. In DEMA and TEMA,
 
 For one line, read the field you need, for example `const adx = ta.dmi(bars).adx`. To get several series at once, use `const { macd, signal, hist } = ta.macd(s)`.
 
+### Ehlers DSP
+
+The calls below show defaults for a numeric array `s`. For `frama`, obtain `high` and `low` with `ta.source(bars, "high")` and `ta.source(bars, "low")`. A gap restarts the calculation. MAMA and Dominant Cycle Period require at least 33 samples and MESA Sine Wave requires 64.
+
+| Call | Result and limits |
+| --- | --- |
+| `ta.superSmoother(s, 10)` | Two-pole price smoother. Minimum length 2 |
+| `ta.ultimateSmoother(s, 20)` | Smooths by removing the high-pass component. Minimum length 2 |
+| `ta.roofingFilter(s, 10, 48)` | Band-pass filter. The short period must be at least 2 and below the long period |
+| `ta.mama(s, 0.5, 0.05)` | Returns `{ mama, fama }`. Fast limit first, then slow. `0 < slowLimit ≤ fastLimit ≤ 1` |
+| `ta.frama(s, 16, high, low)` | Fractal average. Even length ≥ 4. Pass arrays of highs and lows to match the chart. Both default to `s` |
+| `ta.laguerreRsi(s, 0.5)` | Oscillator from 0 to 1, levels 0.2 and 0.8. `0 ≤ gamma < 1` |
+| `ta.cyberCycle(s, 0.07)` | Cycle series. `0 < alpha ≤ 1`. The `ta.compute` version also returns a one-bar delayed `trigger` |
+| `ta.reflex(s, 20)` | Normalised deviation from the line joining the window endpoints. Minimum length 4 |
+| `ta.trendFlex(s, 20)` | Trend-preserving variant of Reflex. Minimum length 4 |
+| `ta.autocorrelationPeriodogram(s, 10, 48, 3)` | Returns `{ period, power, minPeriod, maxPeriod }`. Integer periods `4 ≤ minPeriod < maxPeriod ≤ 96`, window 3–48 |
+| `ta.dominantCycle(s)` | Estimated cycle length in bars |
+| `ta.mesaSineWave(s)` | Returns `{ sine, leadSine }`. Both range from −1 to 1 |
+| `ta.decycler(s, 125)` | Trend after subtracting a two-pole high-pass filter. Period ≥ 4 |
+| `ta.instantaneousTrendline(s, 0.07)` | `{ trend, trigger }` with `trigger[i] = 2 * trend[i] - trend[i-2]`. 0 < alpha ≤ 1 |
+| `ta.butterworthFilter(s, 15)` | Two-pole low-pass filter, period ≥ 2 |
+| `ta.gaussianFilter(s, 20, 4)` | Gaussian smoothing. Period ≥ 2, poles from 1 to 9 |
+| `ta.laguerreFilter(s, 0.5)` | Four-stage Laguerre filter. Larger gamma gives more smoothing. 0 ≤ gamma < 1 |
+| `ta.ehlersFilter(s, 15)` | Nonlinear filter weighted by the sum of squared distances to earlier smoothed prices. Length 2–512 |
+| `ta.inverseFisherTransform(s, 0, 1)` | `tanh((x - center) * scale)`, from −1 to 1. For an existing RSI use `ta.inverseFisherTransform(rsi, 50, 0.1)` |
+| `ta.centerOfGravity(s, 10)` | Centre of gravity relative to the midpoint of a 2–512 bar window. The chart adds a one-bar `trigger` |
+| `ta.decyclerOscillator(s, 125)` | Half-period high-pass filter on Decycler as a percentage of the source. Returns `NaN` when dividing by zero |
+| `ta.superPassbandFilter(s, 40, 60, 50)` | `{ band, upper, lower }`. Difference of two exponential filters and ±RMS bands. 5 ≤ short < long, RMS window ≥ 2 |
+| `ta.ehlersStochastic(s, 20, 10, 48)` | Stochastic of the Roofing Filter output smoothed by Super Smoother. Window 2–512, then short and long periods |
+| `ta.evenBetterSinewave(s, 40, 10)` | Cycle component normalized by three-sample RMS. From −1 to 1. Period ≥ 4, smoothing ≥ 2 |
+| `ta.hilbertTransform(s)` | `{ phase, period }`. Phase in degrees from 0 to 360 and smoothed period in bars. Requires 64 samples |
+| `ta.homodyneDiscriminator(s)` | Period estimate of 6–50 bars before the final smoothing in Dominant Cycle Period. Requires 33 samples |
+| `ta.bandPassFilter(s, 20, 0.3)` | Band-pass filter. Centre period ≥ 4, relative bandwidth greater than 0 and at most 1 |
+| `ta.hurstCoefficient(s, 30, 20)` | Estimates `2 − D` from the ranges of two half-windows. Even length ≥ 4, smoothing ≥ 2. Flat input yields 0.5 |
+| `ta.adaptiveRsi(s)` | Gains as a percentage of total absolute changes over half a cycle, from 0 to 100 |
+| `ta.adaptiveStochastic(s, 3)` | Position in the half-cycle range followed by Super Smoother. Smoothing period ≥ 2 |
+| `ta.adaptiveCyberCycle(s)` | Cyber Cycle with `alpha = 2 / (period + 1)`. The chart adds a one-bar `trigger` |
+| `ta.adaptiveCenterOfGravity(s)` | Half-cycle centre of gravity. The chart adds a one-bar `trigger` |
+| `ta.adaptiveMomentum(s, 8)` | Change over `floor(period - 1)` bars with three-pole smoothing. Cutoff period ≥ 3 |
+
+**Spectrogram example.** Inside `calc`, use `const spec = ta.autocorrelationPeriodogram(s)`. Read power at period 20 on bar `i` with `spec.power[i]?.[20 - spec.minPeriod] ?? NaN`. Each column `power[i]` is `null` during warm-up, then a `Float32Array` of values from 0 to 1. To plot a single power series, declare an output named `value` and use `return { value: spec.power.map(col => col?.[20 - spec.minPeriod] ?? NaN) }`. For the period line, use `return { value: spec.period }`.
+
 ### Crossings
 
 | Call | When element i is true |
@@ -466,11 +594,61 @@ Avoid calling the same indicator from its own calculation, either directly or th
 
 ## Indicator examples
 
-Below are three complete modules for the editor. Create each under a separate name with **New indicator**. Start with regular candles and at least 100 bars. [Your first EMA](#indicator-editor) shows the shortest route from settings to a plotted line.
+Below are five complete modules for the editor. Create each under a separate name with **New indicator**. Start with regular candles and at least 100 bars. [Your first EMA](#indicator-editor) shows the shortest route from settings to a plotted line.
+
+### OHLC indicator and a baseline
+
+Save as `demo-change-bars`. This study expresses each price as a percentage change from the previous close. A candle or bar can return an object with four finite numbers at each index. The high must cover the open and close, and the low must be at or below both. Return `null` for a gap. The chart uses the timestamp of the input bar. The legend, `ta.compute`, chained indicators and strategy rules use the close.
+
+```js
+export default {
+  name: "Change candles",
+  overlay: false,
+  outputs: [
+    { key: "mean", kind: "baseline", baseValue: 0,
+      color: "#009688", downColor: "#e91e63", gradient: true, fillOpacity: 45 },
+    { key: "move", kind: "candles", color: "#26a69a", downColor: "#ef5350" }
+  ],
+  calc(bars, p, ta) {
+    const move = bars.map((b, i) => {
+      const prev = bars[i - 1]?.close
+      if (!(prev > 0)) return null
+      const pct = x => 100 * (x / prev - 1)
+      return { open: pct(b.open), high: pct(b.high),
+        low: pct(b.low), close: pct(b.close) }
+    })
+    const mean = ta.sma(move.map(v => v?.close ?? NaN), 10)
+    return { move, mean }
+  }
+}
+```
+
+Change `"candles"` to `"bars"` to show the same OHLC values as bars. To draw the average as a gradient area with a colour change at zero, set `kind: "area", colorBy: "value", baseValue: 0, gradient: true` on `mean`.
+
+### Cloud between two averages
+
+Save as `demo-ema-cloud`. The fill uses the order of the two curves. The slow line independently changes colour with its slope.
+
+```js
+export default {
+  name: "EMA cloud",
+  overlay: true,
+  outputs: [
+    { key: "fast", kind: "cloud", fillTo: "slow", fillOpacity: 32,
+      color: "#009688", downColor: "#ef5350" },
+    { key: "slow", kind: "line", lineWidth: 2, colorBy: "direction",
+      color: "#2962ff", downColor: "#ff9800" }
+  ],
+  calc(bars, p, ta) {
+    const src = ta.source(bars, "close")
+    return { fast: ta.ema(src, 9), slow: ta.ema(src, 26) }
+  }
+}
+```
 
 ### SMA or EMA channel with ATR width
 
-Name the file `demo-atr-channel` in the editor. The `method` field switches between averages, `length` sets the period of the average and ATR, and `mult` sets the distance from the centre in ATR units. Each of the three outputs has its own colour setting.
+Name the file `demo-atr-channel` in the editor. The `method` field switches between averages, `length` sets the period of the average and ATR, and `mult` sets the distance from the centre in ATR units. Each of the three lines has its own colour and style.
 
 ```js
 export default {
@@ -484,9 +662,10 @@ export default {
     { key: "source", label: "Source", type: "source", default: "hlc3" }
   ],
   outputs: [
-    { key: "upper", label: "Upper", kind: "line", color: "#26a69a" },
+    { key: "upper", label: "Upper", kind: "band", fillTo: "lower",
+      gradient: true, fillOpacity: 30, color: "#26a69a", lineStyle: 2 },
     { key: "basis", label: "Centre", kind: "line", color: "#5688ff", lineWidth: 2 },
-    { key: "lower", label: "Lower", kind: "line", color: "#ef5350" }
+    { key: "lower", label: "Lower", kind: "line", color: "#ef5350", lineStyle: 2 }
   ],
   calc(bars, p, ta) {
     if (!Number.isInteger(p.length) || p.length < 1) {
@@ -606,7 +785,7 @@ Before registration, the terminal checks the module definition and runs `calc` w
 
 ## ta.compute directory
 
-All 89 built-in indicators are listed below. Search HowTo by ID or name. In `ta.compute("id", bars, params)`, replace `id` with the exact code from the first column. The second column gives a ready-to-use settings object. You can pass just the fields you want to change or omit the third argument to use all defaults.
+All 122 built-in indicators are listed below. Search HowTo by ID or name. In `ta.compute("id", bars, params)`, replace `id` with the exact code from the first column. The second column gives a ready-to-use settings object. You can pass just the fields you want to change or omit the third argument to use all defaults.
 
 For example, for `bb`, the call `const bands = ta.compute("bb", bars, { length: 10 })` changes the period to 10 and keeps the remaining defaults. Read `bands.upper` for the upper band, `bands.basis` for the moving average and `bands.lower` for the lower band.
 
@@ -634,6 +813,44 @@ The third column lists the keys in the return object. “Also” identifies addi
 | `guppy` · Guppy Multiple Moving Average | `{}` | `ema3`, `ema5`, `ema8`, `ema10`, `ema12`, `ema15`, `ema30`, `ema35`, `ema40`, `ema45`, `ema50`, `ema60` |
 
 - For `macross`, `type` accepts `"EMA"`, `"SMA"`.
+
+### Ehlers DSP
+
+| ID and name | Default settings | Result fields |
+| --- | --- | --- |
+| `supersmoother` · Super Smoother | `{ length: 10, source: "close" }` | `value` |
+| `ultimatesmoother` · Ultimate Smoother | `{ length: 20, source: "close" }` | `value` |
+| `roofingfilter` · Roofing Filter | `{ shortPeriod: 10, longPeriod: 48, source: "close" }` | `value` |
+| `mama` · MAMA + FAMA | `{ fastLimit: 0.5, slowLimit: 0.05, source: "close" }` | `mama`, `fama` |
+| `frama` · FRAMA | `{ length: 16, source: "close" }` | `value` |
+| `laguerrersi` · Laguerre RSI | `{ gamma: 0.5, source: "close" }` | `value` |
+| `cybercycle` · Cyber Cycle | `{ alpha: 0.07, source: "close" }` | `cycle`, `trigger` |
+| `reflex` · Reflex | `{ length: 20, source: "close" }` | `value` |
+| `trendflex` · TrendFlex | `{ length: 20, source: "close" }` | `value` |
+| `acp` · Autocorrelation Periodogram | `{ minPeriod: 10, maxPeriod: 48, window: 3, source: "close" }` | `period`. Also `power`, `minPeriod`, `maxPeriod` |
+| `dominantcycle` · Dominant Cycle Period | `{ source: "close" }` | `period` |
+| `mesasinewave` · MESA Sine Wave | `{ source: "close" }` | `sine`, `leadSine` |
+| `decycler` · Decycler | `{ length: 125, source: "close" }` | `value` |
+| `instantaneoustrendline` · Instantaneous Trendline | `{ alpha: 0.07, source: "close" }` | `trend`, `trigger` |
+| `butterworthfilter` · Butterworth Filter | `{ length: 15, source: "close" }` | `value` |
+| `gaussianfilter` · Gaussian Filter | `{ length: 20, poles: 4, source: "close" }` | `value` |
+| `laguerrefilter` · Laguerre Filter | `{ gamma: 0.5, source: "close" }` | `value` |
+| `ehlersfilter` · Ehlers Filter | `{ length: 15, source: "close" }` | `value` |
+| `inversefishertransform` · Inverse Fisher Transform | `{ mode: "RSI(5) + WMA(9)", source: "close" }` | `value` |
+| `centerofgravity` · Center of Gravity | `{ length: 10, source: "close" }` | `value`, `trigger` |
+| `decycleroscillator` · Decycler Oscillator | `{ length: 125, source: "close" }` | `value` |
+| `superpassbandfilter` · Super Passband Filter | `{ shortPeriod: 40, longPeriod: 60, rmsLength: 50, source: "close" }` | `band`, `upper`, `lower` |
+| `ehlersstochastic` · Ehlers Stochastic | `{ length: 20, shortPeriod: 10, longPeriod: 48, source: "close" }` | `value` |
+| `evenbettersinewave` · Even Better Sinewave | `{ length: 40, smoothing: 10, source: "close" }` | `value` |
+| `hilberttransform` · Hilbert Transform | `{ source: "close" }` | `phase`, `period` |
+| `homodynediscriminator` · Homodyne Discriminator | `{ source: "close" }` | `period` |
+| `bandpassfilter` · BandPass Filter | `{ length: 20, bandwidth: 0.3, source: "close" }` | `value` |
+| `hurstcoefficient` · Hurst Coefficient | `{ length: 30, smoothing: 20, source: "close" }` | `value` |
+| `adaptiversi` · Adaptive RSI | `{ source: "close" }` | `value` |
+| `adaptivestochastic` · Adaptive Stochastic | `{ smoothing: 3, source: "close" }` | `value` |
+| `adaptivecybercycle` · Adaptive Cyber Cycle | `{ source: "close" }` | `value`, `trigger` |
+| `adaptivecenterofgravity` · Adaptive Center of Gravity | `{ source: "close" }` | `value`, `trigger` |
+| `adaptivemomentum` · Adaptive Momentum | `{ cutoff: 8, source: "close" }` | `value` |
 
 ### Trend and levels
 

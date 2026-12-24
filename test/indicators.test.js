@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as I from '../public/lib/indicators.js';
+import { plotKinds, preparePlots } from '../public/lib/plots.js';
+import { projectIndicator } from '../public/lib/series.js';
 
 const bars = JSON.parse(readFileSync(new URL('./fixtures/btc-1d.json', import.meta.url), 'utf8'));
 const close = bars.map((b) => b.close);
@@ -142,6 +144,89 @@ test('the alert example indicator follows the format and an alert on its output 
   assert.deepEqual(bars.flatMap((_, i) => (fired(i) ? [i] : [])), signalBars);
 });
 
+test('custom line styles use integer codes 0 through 4', () => {
+  const problems = (lineStyle) => I.indicatorProblems({
+    name: 'Styled line',
+    outputs: [{ key: 'value', lineStyle }],
+    calc: bars => ({ value: bars.map(b => b.close) }),
+  });
+  for (const style of [0, 1, 2, 3, 4]) assert.deepEqual(problems(style), []);
+  for (const style of [-1, 5, 1.5, '2', null])
+    assert.match(problems(style).join(' '), /output "value": `lineStyle`/);
+});
+
+test('custom plot opacity is an integer percentage including zero', () => {
+  const problems = opacity => I.indicatorProblems({
+    name: 'Muted line',
+    outputs: [{ key: 'value', opacity }],
+    calc: bars => ({ value: bars.map(b => b.close) }),
+  });
+  for (const opacity of [0, 37, 100]) assert.deepEqual(problems(opacity), []);
+  for (const opacity of [-1, 101, 0.5, '50', null])
+    assert.match(problems(opacity).join(' '), /output "value": `opacity`/);
+});
+
+test('all plot types and colour modes are accepted and malformed plot settings are rejected', () => {
+  const check = plot => I.indicatorProblems({
+    name: 'Plot',
+    outputs: [{ key: 'main', ...plot }, { key: 'other' }],
+    calc: b => ({ main: b.map(x => x.close), other: b.map(x => x.open) }),
+  });
+  for (const kind of Object.keys(plotKinds)) {
+    for (const colorBy of ['auto', 'fixed', 'direction', 'value'])
+      assert.deepEqual(check({ kind, colorBy, fillTo: 'other', baseValue: -2, gradient: true, fillOpacity: 50 }), []);
+  }
+  for (const plot of [{ kind: 'cloud' }, { kind: 'band', fillTo: 'main' }, { kind: 'band', fillTo: 'missing' },
+    { baseValue: NaN }, { gradient: 'true' }, { downColor: '123' }, { fillOpacity: -10 },
+    { fillOpacity: 101 }, { fillOpacity: 0.3 }, { colorBy: 'foo' }]) assert.ok(check(plot).length, JSON.stringify(plot));
+});
+
+test('OHLC preserves wicks for chart projections and yields closes to indicators and rules', async () => {
+  const { resolveSeries } = await import('../public/lib/backtest.js');
+  const id = 'custom:test-candles';
+  const def = { id, name: 'Candles', outputs: [{ key: 'move', kind: 'candles' }], calc: b => ({ move: b }) };
+  I.registerIndicator(def);
+  assert.deepEqual(I.ta.compute(id, bars), { move: close });
+  const get = resolveSeries(bars, { c: { id } });
+  assert.equal(get('c.move')(35), close[35]);
+  const raw = I.compute(id, bars, {}, {});
+  const projected = projectIndicator(raw, bars, 1, [0, 0, 1, 1, 2]);
+  assert.equal(projected['@ohlc:move'][2].high, bars[0].high);
+  assert.equal(projected['@ohlc:move'][3].open, bars[0].open);
+  assert.equal(projected['@ohlc:move'][4].low, bars[1].low);
+  assert.equal(projected.move[4], close[1]);
+  assert.deepEqual(I.compute(id, bars, {}, { plots: { move: { kind: 'line' } } }), { move: close });
+  for (const bad of [{ low: 2, open: 1, close: 1, high: 4 }, { open: 1, low: 0, close: 2 }]) {
+    const errors = I.indicatorProblems({ ...def, calc: b => ({ move: b.map(() => bad) }) });
+    assert.match(errors.join(), /OHLC/);
+  }
+});
+
+test('synthetic candles and direction use original intervals and restart after gaps', () => {
+  const input = { v: [5, 2, 4, NaN, 1, 0], breaks: [false, false, false, false, false, true] };
+  const raw = preparePlots(input, [{ key: 'v' }], { plots: { v: { kind: 'bars', colorBy: 'direction' } } });
+  assert.deepEqual(raw['@ohlc:v'][1], { open: 5, high: 5, low: 2, close: 2 });
+  assert.equal(raw['@ohlc:v'][3], null);
+  assert.equal(raw['@ohlc:v'][4].open, 1);
+  assert.equal(raw['@ohlc:v'][5].open, 0);
+  const view = projectIndicator(raw, bars.slice(0, 6), 0, [0, 1, 1, 2]);
+  assert.deepEqual(view['@down:v'], [false, true, true, false]);
+  assert.deepEqual(view['@ohlc:v'][1], view['@ohlc:v'][2]);
+  assert.deepEqual(Object.keys(input), ['v', 'breaks']);
+});
+
+test('all JS examples in both HowTo guides pass the custom indicator validator', async () => {
+  for (const file of ['HowTo.md', 'HowTo.en.md']) {
+    const guide = readFileSync(new URL('../public/' + file, import.meta.url), 'utf8');
+    const examples = [...guide.matchAll(/```js\n([\s\S]*?)\n```/g)];
+    assert.equal(examples.length, 6);
+    for (const [, code] of examples) {
+      const { default: def } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+      assert.deepEqual(I.indicatorProblems(def), [], file + ': ' + def.name);
+    }
+  }
+});
+
 test('a malformed custom indicator is refused, with each problem named', () => {
   const good = {
     name: 'Ok',
@@ -157,7 +242,7 @@ test('a malformed custom indicator is refused, with each problem named', () => {
     [{ ...good, inputs: [{ key: 'ma', type: 'select', options: ['SMA'], default: 'EMA' }] }, /input "ma": its default must be one of its options/],
     [{ ...good, inputs: [{ key: 'src', type: 'source', default: 'close' }] }, /a source input's key must be "source"/],
     [{ ...good, inputs: [{ key: 'on', type: 'bool', default: true }] }, /`type` must be one of int, float, select, source, time/],
-    [{ ...good, outputs: [{ key: 'value', kind: 'area' }] }, /`kind` must be "line" or "histogram"/],
+    [{ ...good, outputs: [{ key: 'value', kind: 'unknown' }] }, /`kind` must be one of/],
     [{ ...good, outputs: [{ key: 'a' }, { key: 'a' }], calc: (b) => ({ a: b.map(() => 1) }) }, /output "a": the key is used twice/],
     [{ ...good, calc: (bars) => ({ value: bars.slice(1).map((b) => b.close) }) }, /output "value": calc\(\) returned 299 values, but there are 300 bars/],
     [{ ...good, calc: () => ({}) }, /output "value": calc\(\) returned no list for it/],

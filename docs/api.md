@@ -25,7 +25,7 @@ The API reads data and runs research. Placing real orders isn't part of it; that
 | `GET /api/calendar` | This week's economic events |
 | `GET /api/earnings?days=5`, `GET /api/dividends?days=5` | US earnings and dividends for the next trading days |
 | `GET /api/news?symbol=AAPL` | Headlines |
-| `GET /api/indicators` | Every indicator id with its inputs (key, type, default) and output keys |
+| `GET /api/indicators` | Every indicator id with its group, inputs (key, type, default) and output keys |
 | `GET /api/financials?symbol=AAPL&frequency=annual` | Income statement, balance sheet, cash flow and ratios |
 
 `provider` and `notes` say where the bars came from (and whether they're delayed), the same text the chart shows.

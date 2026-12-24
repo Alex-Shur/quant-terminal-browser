@@ -410,6 +410,7 @@ async function handle(req, res) {
         INDICATORS.map((d) => ({
           id: d.id,
           name: d.name,
+          group: d.group,
           inputs: (d.inputs || []).map(({ key, type, default: def, options }) => ({ key, type, default: def, ...(options ? { options } : {}) })),
           outputs: (d.outputs || []).map((o) => o.key),
         })),

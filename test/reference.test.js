@@ -1,7 +1,5 @@
-// Cross-check every built-in indicator against a second, deliberately naive implementation
-// written straight from TradingView's published Pine formulas. Nothing here imports the
-// app's helpers: every window is recomputed from scratch, bar by bar, so a shared bug can't
-// hide. Checked on the last 400 bars of real BTC daily data.
+// Compare Pine-compatible studies with independent reference formulas on
+// the last 400 daily BTC bars. DSP recurrences and known signals are below.
 //
 // The headline indicators were also checked against the open-source `technicalindicators`
 // library (v3.1.0) on the same data: SMA, EMA, WMA, ATR, MACD, Bollinger, Stochastic,
@@ -10,7 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { compute, INDICATORS } from "../public/lib/indicators.js";
+import { compute, INDICATORS, ta } from "../public/lib/indicators.js";
 
 const bars = JSON.parse(
   readFileSync(new URL("./fixtures/btc-1d.json", import.meta.url), "utf8"),
@@ -726,6 +724,16 @@ const REF = {
   },
   fractals: null, // markers, checked in the Williams fractals test below
   zigzag: null, // checked in the Zig Zag tests below
+  // Checked against DSP reference recurrences and synthetic signals below.
+  supersmoother: null, ultimatesmoother: null, roofingfilter: null,
+  mama: null, frama: null, laguerrersi: null, cybercycle: null, reflex: null,
+  trendflex: null, acp: null, dominantcycle: null, mesasinewave: null,
+  decycler: null, instantaneoustrendline: null, butterworthfilter: null, gaussianfilter: null,
+  laguerrefilter: null, ehlersfilter: null, inversefishertransform: null, centerofgravity: null,
+  decycleroscillator: null, superpassbandfilter: null, ehlersstochastic: null, evenbettersinewave: null,
+  hilberttransform: null, homodynediscriminator: null, bandpassfilter: null, hurstcoefficient: null,
+  adaptiversi: null, adaptivestochastic: null, adaptivecybercycle: null, adaptivecenterofgravity: null,
+  adaptivemomentum: null,
   twap: () => ({
     value: bars.map((b) => (b.open + b.high + b.low + b.close) / 4),
   }), // daily bars: every bar is its own day
@@ -1212,4 +1220,268 @@ test("Chande Kroll Stop starts once both of its windows are full", () => {
   const r = compute("cks", bars); // ATR and the 10-bar extreme need 10 bars, the stop needs 9 of those
   assert.equal(r.stopShort.findIndex(ok), 17);
   assert.equal(r.stopLong.findIndex(ok), 17);
+});
+
+// ---------- Ehlers DSP ----------
+const wave = (period, n = 400) => Array.from({ length: n }, (_, i) => 100 + Math.sin(2 * Math.PI * i / period));
+const dspDefs = INDICATORS.filter(d => d.group === "Ehlers DSP");
+
+test("all Ehlers DSP chart studies match the direct ta methods, including shifted and replayed spectra", async () => {
+  const { projectIndicator } = await import("../public/lib/series.js");
+  const { resolveSeries } = await import("../public/lib/backtest.js");
+  const direct = {
+    supersmoother: { value: ta.superSmoother(C) }, ultimatesmoother: { value: ta.ultimateSmoother(C) },
+    roofingfilter: { value: ta.roofingFilter(C) }, mama: ta.mama(C), frama: { value: ta.frama(C, 16, H, L) },
+    laguerrersi: { value: ta.laguerreRsi(C) }, cybercycle: { cycle: ta.cyberCycle(C) },
+    reflex: { value: ta.reflex(C) }, trendflex: { value: ta.trendFlex(C) },
+    acp: ta.autocorrelationPeriodogram(C), dominantcycle: { period: ta.dominantCycle(C) },
+    mesasinewave: ta.mesaSineWave(C),
+    decycler: { value: ta.decycler(C) }, instantaneoustrendline: ta.instantaneousTrendline(C),
+    butterworthfilter: { value: ta.butterworthFilter(C) }, gaussianfilter: { value: ta.gaussianFilter(C) },
+    laguerrefilter: { value: ta.laguerreFilter(C) }, ehlersfilter: { value: ta.ehlersFilter(C) },
+    inversefishertransform: { value: ta.inverseFisherTransform(ta.wma(ta.rsi(C, 5), 9), 50, 0.1) },
+    centerofgravity: { value: ta.centerOfGravity(C) }, decycleroscillator: { value: ta.decyclerOscillator(C) },
+    superpassbandfilter: ta.superPassbandFilter(C), ehlersstochastic: { value: ta.ehlersStochastic(C) },
+    evenbettersinewave: { value: ta.evenBetterSinewave(C) }, hilberttransform: ta.hilbertTransform(C),
+    homodynediscriminator: { period: ta.homodyneDiscriminator(C) }, bandpassfilter: { value: ta.bandPassFilter(C) },
+    hurstcoefficient: { value: ta.hurstCoefficient(C) }, adaptiversi: { value: ta.adaptiveRsi(C) },
+    adaptivestochastic: { value: ta.adaptiveStochastic(C) }, adaptivecybercycle: { value: ta.adaptiveCyberCycle(C) },
+    adaptivecenterofgravity: { value: ta.adaptiveCenterOfGravity(C) }, adaptivemomentum: { value: ta.adaptiveMomentum(C) },
+  };
+  assert.deepEqual(dspDefs.map(d => d.id), Object.keys(direct));
+  for (const { id, outputs } of dspDefs) {
+    const all = ta.compute(id, bars), prefix = compute(id, bars.slice(0, 164));
+    for (const { key } of outputs) {
+      assert.deepEqual(prefix[key], all[key].slice(0, 164), id + " must not look ahead");
+      if (key === "trigger" && !direct[id].trigger) {
+        const values = all[outputs[0].key];
+        assert.deepEqual(all[key], [NaN, ...values.slice(0, -1)]);
+      } else assert.deepEqual(all[key], direct[id][key]);
+    }
+    if (id === "acp") assert.deepEqual(prefix.power, all.power.slice(0, 164));
+    const empty = compute(id, []);
+    for (const { key } of outputs) assert.deepEqual(empty[key], []);
+  }
+  const acp = direct.acp;
+  const shifted = projectIndicator(acp, bars, 1, [90, 90, 91]);
+  assert.deepEqual(shifted.power, [acp.power[89], acp.power[89], acp.power[90]]);
+  assert.deepEqual(shifted.period, [acp.period[89], acp.period[89], acp.period[90]]);
+  const get = resolveSeries(bars, { adaptive: { id: "mama" }, cycle: { id: "dominantcycle" } });
+  assert.equal(get("adaptive.fama")(99), direct.mama.fama[99]);
+  assert.equal(get("cycle")(99), direct.dominantcycle.period[99]);
+});
+
+test("Super Smoother and Ultimate Smoother follow the two-pole recurrences", () => {
+  for (const n of [8, 15, 30]) {
+    const w = Math.PI * Math.SQRT2 / n, b = 2 * Math.exp(-w) * Math.cos(w), c = -Math.exp(-2 * w);
+    const k = (1 + b - c) / 4;
+    const a = ta.superSmoother(C, n), u = ta.ultimateSmoother(C, n);
+    for (let i = 3; i < N; i++) {
+      const expected = (1 - b - c) * (C[i] + C[i-1]) / 2 + b * a[i-1] + c * a[i-2];
+      const ultimate = (1-k)*C[i] + (2*k-b)*C[i-1] - (k+c)*C[i-2] + b*u[i-1] + c*u[i-2];
+      assert.ok(Math.abs(a[i] - expected) < 1e-8);
+      assert.ok(Math.abs(u[i] - ultimate) < 1e-8);
+    }
+  }
+  const rms = n => Math.sqrt(ta.roofingFilter(wave(n)).slice(-200).reduce((a,v) => a + v*v, 0) / 200);
+  assert.ok(rms(20) > 5 * rms(200) && rms(20) > 5 * rms(3));
+});
+
+test("FRAMA uses both high/low half-windows and Laguerre RSI stays in [0,1]", () => {
+  const f = ta.frama(C, 16, H, L);
+  const range = (i,j) => Math.max(...H.slice(i,j)) - Math.min(...L.slice(i,j));
+  for (let j = 16; j <= N; j++) {
+    const d = Math.log2(2 * (range(j-16,j-8) + range(j-8,j)) / range(j-16,j));
+    const a = Math.min(1, Math.max(0.01, Math.exp(4.6*(1-d))));
+    assert.ok(near(f[j-1], a*C[j-1] + (1-a)*f[j-2]));
+  }
+  assert.ok(ta.laguerreRsi(C).slice(3).every(x => x >= 0 && x <= 1));
+  assert.equal(ta.laguerreRsi([1, 2, 1, 3], 0).at(-1), 0.75);
+  assert.throws(() => ta.frama(C, 15), RangeError);
+  assert.throws(() => ta.laguerreRsi(C, 1), RangeError);
+  assert.throws(() => ta.roofingFilter(C, 50, 20), RangeError);
+  assert.throws(() => ta.mama(C, 0.1, 0.4), RangeError);
+  assert.throws(() => ta.autocorrelationPeriodogram(C, 10, 5000), RangeError);
+});
+
+test("Cyber Cycle trigger follows the cycle and Reflex removes the linear component of TrendFlex", () => {
+  const { cycle, trigger } = compute("cybercycle", bars);
+  const avg = i => (C[i] + 2*C[i-1] + 2*C[i-2] + C[i-3]) / 6;
+  for (let i = 6; i < N; i++) {
+    const v = 0.965**2 * (avg(i) - 2*avg(i-1) + avg(i-2)) + 1.86*cycle[i-1] - 0.93**2*cycle[i-2];
+    assert.ok(Math.abs(cycle[i] - v) < 1e-8);
+    assert.equal(trigger[i], cycle[i-1]);
+  }
+  const f = ta.superSmoother(C, 10);
+  for (const removeSlope of [true, false]) {
+    let ms = 0;
+    const result = removeSlope ? ta.reflex(C) : ta.trendFlex(C);
+    for (let i = 20; i < N; i++) {
+      let sum = 0;
+      for (let j = 1; j <= 20; j++) sum += f[i] - f[i-j] + (removeSlope ? (f[i-20]-f[i])*j/20 : 0);
+      ms = 0.96*ms + 0.04*(sum/20)**2;
+      assert.ok(Math.abs(result[i] - sum/20/Math.sqrt(ms)) < 1e-8);
+    }
+  }
+});
+
+test("Hilbert period, MESA phase, Lead Sine and MAMA limits on known waves", () => {
+  for (const length of [12, 20, 32, 40]) {
+    const s = wave(length), p = ta.dominantCycle(s);
+    const { sine, leadSine } = ta.mesaSineWave(s);
+    const { mama, fama } = ta.mama(s);
+    for (let i = 300; i < s.length; i++) {
+      assert.ok(Math.abs(p[i] - length) < 0.6);
+      assert.ok(Math.abs(sine[i] - (s[i] - 100)) < 0.05);
+      assert.ok(Math.abs(leadSine[i] - Math.sin(2 * Math.PI * i / length + Math.PI / 4)) < 0.05);
+      const alpha = (mama[i] - mama[i-1]) / (s[i] - mama[i-1]);
+      assert.ok(alpha >= 0.05 - 1e-8 && alpha <= 0.5 + 1e-8);
+      assert.ok(near(fama[i], fama[i-1] + alpha/2 * (mama[i] - fama[i-1])));
+    }
+  }
+});
+
+test("periodogram locates cycles and leaves a flat market uncoloured", () => {
+  for (const n of [12, 16, 20, 24]) {
+    const p = ta.autocorrelationPeriodogram(wave(n));
+    const col = p.power.at(-1);
+    assert.equal(col.length, 39);
+    assert.equal(p.power.findIndex(Boolean), 52);
+    assert.ok(col.every(v => v >= 0 && v <= 1));
+    assert.ok(Math.abs(p.minPeriod + col.indexOf(Math.max(...col)) - n) <= 1);
+    assert.ok(Math.abs(p.period.at(-1) - n) <= 1.5);
+  }
+  const flat = Array(200).fill(100);
+  const p = ta.autocorrelationPeriodogram(flat);
+  assert.ok(p.power.at(-1).every(v => v === 0));
+  assert.ok(p.period.every(Number.isNaN));
+  assert.equal(ta.laguerreRsi(flat).at(-1), 0.5);
+  assert.ok(ta.mesaSineWave(flat).sine.every(Number.isNaN));
+});
+
+test("live spectrogram reuses confirmed bars and invalidates on corrections, replay or new parameters", () => {
+  const key = {}, history = bars.slice(0, 180);
+  const compare = (params = {}) => {
+    const result = compute("acp", history, params, key);
+    assert.deepEqual(result, compute("acp", history, params));
+    return result;
+  };
+  const first = compare();
+  history[179] = { ...history[179], close: 123 };
+  assert.equal(compare().power[178], first.power[178]);
+  history.push(...bars.slice(180, 184));
+  compare();
+  history[122] = { ...history[122], close: 321 };
+  compare();
+  history.length = 100;
+  compare();
+  compare({ window: 7 });
+  compare({ minPeriod: 8, maxPeriod: 36, window: 7 });
+});
+
+test("DSP state starts over after a gap in an upstream indicator", () => {
+  const s = wave(20, 100);
+  const fisher = data => compute("inversefishertransform", data.map(close => ({ close }))).value;
+  assert.deepEqual(fisher([...C, NaN, ...s]).slice(-100), fisher(s));
+  for (const method of ["superSmoother", "ultimateSmoother", "roofingFilter", "mama", "frama",
+    "laguerreRsi", "cyberCycle", "reflex", "trendFlex", "autocorrelationPeriodogram", "dominantCycle", "mesaSineWave",
+    "decycler", "instantaneousTrendline", "butterworthFilter", "gaussianFilter", "laguerreFilter", "ehlersFilter",
+    "inverseFisherTransform", "centerOfGravity", "decyclerOscillator", "superPassbandFilter", "ehlersStochastic",
+    "evenBetterSinewave", "hilbertTransform", "homodyneDiscriminator", "bandPassFilter", "hurstCoefficient",
+    "adaptiveRsi", "adaptiveStochastic", "adaptiveCyberCycle", "adaptiveCenterOfGravity", "adaptiveMomentum"]) {
+    const whole = ta[method]([...C.slice(0, 111), NaN, ...s]);
+    const fresh = ta[method](s);
+    if (Array.isArray(fresh)) assert.deepEqual(whole.slice(-100), fresh, method);
+    else for (const k in fresh) if (Array.isArray(fresh[k])) assert.deepEqual(whole[k].slice(-100), fresh[k], method);
+  }
+});
+
+test("Ehlers trend filters preserve a constant and follow independent recurrences", () => {
+  const flat = Array(150).fill(70);
+  for (const d of dspDefs.slice(12, 18)) {
+    const result = compute(d.id, flat.map(close => ({ close })));
+    for (const { key } of d.outputs) assert.ok(near(result[key].at(-1), 70), d.id);
+  }
+  const alpha = 0.15, { trend, trigger } = ta.instantaneousTrendline(C, alpha);
+  const lp = ta.butterworthFilter(C, 10), w = Math.SQRT2 * Math.PI / 10;
+  const b = 2 * Math.exp(-w) * Math.cos(w), c = -Math.exp(-2 * w);
+  for (let i = 6; i < N; i++) {
+    const v = (alpha - alpha**2/4)*C[i] + alpha**2/2*C[i-1] - (alpha - 0.75*alpha**2)*C[i-2] +
+      2*(1-alpha)*trend[i-1] - (1-alpha)**2*trend[i-2];
+    assert.ok(near(trend[i], v) && near(trigger[i], 2*v - trend[i-2]));
+    assert.ok(near(lp[i], (1-b-c)*(C[i]+2*C[i-1]+C[i-2])/4 + b*lp[i-1]+c*lp[i-2]));
+  }
+  const input = [0, 0, 0, 1];
+  assert.ok(near(ta.laguerreFilter(input, 0).at(-1), 1/6));
+  const beta = (1 - Math.cos(Math.PI / 10)) / (2 ** 0.25 - 1);
+  assert.ok(near(ta.gaussianFilter(input).at(-1), (Math.sqrt(beta*beta + 2*beta) - beta)**4));
+  const x = [1, 2, 4, 8, 16, 32];
+  // Three FIR outputs are 3.5, 7, 14. The last two weights have ratio 1:4.
+  assert.ok(near(ta.ehlersFilter(x, 2).at(-1), (7 + 4*14)/5));
+  assert.ok(near(ta.centerOfGravity([1, 2, 3], 3)[2], 2 - 10/6));
+  assert.ok(ta.decyclerOscillator(flat).slice(4).every(x => x === 0));
+  assert.ok(Number.isNaN(ta.decyclerOscillator([...flat, 0]).at(-1)));
+});
+
+test("passbands, RMS envelope and normalized oscillators", () => {
+  const rms = n => Math.sqrt(ta.bandPassFilter(wave(n)).slice(-200).reduce((a,v) => a+v*v, 0)/200);
+  assert.ok(Math.abs(rms(20) - Math.SQRT1_2) < 0.001);
+  assert.ok(rms(20) > 5 * Math.max(rms(4), rms(100)));
+  const { band, upper, lower } = ta.superPassbandFilter(C);
+  assert.ok(Number.isNaN(upper[48]));
+  for (let i = 49; i < N; i++) {
+    const ms = band.slice(i - 49, i + 1).reduce((sum, v) => sum + v*v, 0) / 50;
+    assert.ok(near(upper[i], Math.sqrt(ms)) && lower[i] === -upper[i]);
+  }
+  assert.ok(ta.evenBetterSinewave(C).slice(3).every(v => Math.abs(v) <= 1 + 1e-12));
+  assert.deepEqual(ta.inverseFisherTransform([-1, 0, 1]), [-Math.tanh(1), 0, Math.tanh(1)]);
+  assert.deepEqual(compute("inversefishertransform", bars, { mode: "Raw" }).value, C.map(Math.tanh));
+  const f = ta.roofingFilter(C);
+  const raw = f.map((v, i) => {
+    if (i < 21) return NaN;
+    const window = f.slice(i-19,i+1), lo = Math.min(...window);
+    return (v-lo)/(Math.max(...window)-lo);
+  });
+  assert.deepEqual(ta.ehlersStochastic(C), ta.superSmoother(raw));
+  assert.ok(near(ta.hurstCoefficient(wave(20), 40).at(-1), 0));
+  assert.ok(near(ta.hurstCoefficient(C.map((_, i) => i)).at(-1), 1));
+  assert.equal(ta.hurstCoefficient(Array(80).fill(10)).at(-1), 0.5);
+});
+
+test("phase and adaptive windows follow the measured cycle", () => {
+  for (const n of [12, 28, 40]) {
+    const s = wave(n), { phase, period } = ta.hilbertTransform(s);
+    const p = ta.homodyneDiscriminator(s), cg = ta.adaptiveCenterOfGravity(s);
+    const cycle = ta.adaptiveCyberCycle(s), momentum = ta.adaptiveMomentum(s);
+    const fir = i => (s[i] + 2*s[i-1] + 2*s[i-2] + s[i-3])/6;
+    const a = Math.exp(-Math.PI/8), b = 2*a*Math.cos(1.738*Math.PI/8), c = a*a;
+    const fixed = ta.centerOfGravity(s, n/2), rsi = ta.adaptiveRsi(s);
+    const stoch = ta.adaptiveStochastic(s);
+    const raw = s.map((x, i) => {
+      if (i < n/2) return NaN;
+      const w = s.slice(i+1-n/2, i+1);
+      return (x - Math.min(...w)) / (Math.max(...w) - Math.min(...w));
+    });
+    const smooth = ta.superSmoother(raw, 3);
+    for (let i = 300; i < s.length; i++) {
+      assert.ok(Math.abs(p[i]-n) < 0.3 && Math.abs(period[i]-n) < 0.3);
+      assert.ok(phase[i] >= 0 && phase[i] < 360);
+      assert.ok(Math.abs(Math.sin(phase[i]*Math.PI/180) - (s[i]-100)) < 0.05);
+      assert.ok(near(cg[i], fixed[i]) && near(stoch[i], smooth[i]));
+      const k = 2 / (period[i] + 1);
+      const delta = fir(i) - 2*fir(i-1) + fir(i-2);
+      assert.ok(near(cycle[i], (1-k/2)**2*delta + 2*(1-k)*cycle[i-1] - (1-k)**2*cycle[i-2]));
+      const diff = s[i] - s[i-Math.floor(period[i]-1)];
+      assert.ok(near(momentum[i], (1-b+b*c-c*c)*diff + (b+c)*momentum[i-1] -
+        c*(1+b)*momentum[i-2] + c*c*momentum[i-3]));
+      let total = 0;
+      for (let j = i; j > i-n/2; j--) total += Math.abs(s[j]-s[j-1]);
+      assert.ok(near(rsi[i], 50 + 50 * (s[i]-s[i-n/2]) / total));
+    }
+  }
+  assert.throws(() => ta.gaussianFilter([], 10, 10), RangeError);
+  assert.throws(() => ta.hurstCoefficient([], 11), RangeError);
+  assert.throws(() => ta.superPassbandFilter([], 20, 20), RangeError);
+  assert.throws(() => ta.bandPassFilter([], 20, 0), RangeError);
+  assert.throws(() => ta.ehlersFilter([], 10000), RangeError);
 });

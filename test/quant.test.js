@@ -47,6 +47,20 @@ test('Monte Carlo is reproducible and its percentiles are ordered', () => {
   assert.ok(a.lossProb >= 0 && a.lossProb <= 100);
 });
 
+test('DSP parameter grids respect even lengths and ordered cutoff periods', () => {
+  const run = (id, params) => quantChecks(bars.slice(0, 150), {
+    indicators: { filter: { id, params } },
+    entryLong: [{ left: 'close', op: 'crossesAbove', right: 'filter' }],
+    exitLong: [{ left: 'close', op: 'crossesBelow', right: 'filter' }],
+  }, { mcRuns: 10 }).variants;
+  assert.ok(run('frama', { length: 16 }).every(v => v.values[0] % 2 === 0));
+  assert.ok(run('acp', { minPeriod: 11, maxPeriod: 12 }).every(v => v.values[0] < v.values[1]));
+  assert.ok(run('roofingfilter', { shortPeriod: 9, longPeriod: 10 }).every(v => v.values[0] < v.values[1]));
+  assert.ok(run('superpassbandfilter', { shortPeriod: 5, longPeriod: 6 }).every(v => v.values[0] < v.values[1]));
+  assert.ok(run('hurstcoefficient', { length: 30 }).every(v => v.values[0] % 2 === 0));
+  assert.ok(run('gaussianfilter', { poles: 9 }).every(v => v.values[1] <= 9));
+});
+
 test('quant checks run on a real strategy and report every gate', () => {
   const r = quantChecks(bars, EXAMPLE_STRATEGIES['EMA cross (9/21)'], { mcRuns: 300 });
   assert.equal(r.variants.length, 25, 'two lengths x five settings');

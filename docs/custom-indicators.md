@@ -54,23 +54,51 @@ Each output is one plot. `calc` must return an array for it under the same key.
 | Field | Required | What it is |
 |---|---|---|
 | `key` | Yes | Same rules as an input key. Unique in the file |
-| `kind` | No | `line` (default) or `histogram` |
+| `kind` | No | `line` (default), `linemarkers`, `step`, `curved`, `dots`, `histogram`, `area`, `baseline`, `candles`, `bars`, `band`, `cloud` |
+| `colorBy` | No | `"auto"` (default), `"fixed"` for a single colour, `"value"` to compare with `baseValue`, or `"direction"` to compare with the previous sample |
+| `downColor` | No | Secondary `"#RRGGBB"` colour. Defaults to `"#ef5350"`. Used for falling values, values below the threshold, down candles or the lower side of a cloud |
+| `baseValue` | No | Numeric threshold for `value`, histogram origin or `baseline` level. Defaults to 0 |
+| `fillTo` | No | Required for `band` and `cloud`. Key of a different output in the same `outputs` array, for example `"lower"`. Output order is arbitrary |
+| `fillOpacity` | No | Integer percentage of fill from 0 to 100. Defaults to 25 |
+| `gradient` | No | Set to `true` for a fading fill on `area`, `baseline`, `band` or `cloud`. Defaults to `false` |
 | `label` | No | The name in the legend and colour settings. Defaults to the key |
 | `color` | No | A colour. Use hex, like `#2962ff`, so the colour picker in the settings box can show it |
 | `lineWidth` | No | 1 to 4, for lines |
+| `opacity` | No | Integer from 0 to 100. Each line or histogram keeps this percentage of its original opacity. Defaults to 100. |
+| `lineStyle` | No | Default stroke for each line. Use 0 for solid (default), 1 for dotted, 2 for dashed, 3 for long dash or 4 for sparse dots. Saved chart settings take precedence. |
+
+### Plot examples
+
+The [interactive settings guide](../public/HowTo.en.md#plot-types-and-fills) explains how chart overrides work. **Defaults** restores the script’s appearance. The [indicator examples](../public/HowTo.en.md#indicator-examples) include complete OHLC, cloud and ATR channel scripts.
+
+```js
+outputs: [
+  { key: "fast", kind: "cloud", fillTo: "slow", gradient: true,
+    color: "#009688", downColor: "#ef5350", fillOpacity: 35 },
+  { key: "slow", kind: "line", lineWidth: 2, colorBy: "direction",
+    color: "#2962ff", downColor: "#ff9800" }
+]
+```
+
+Use a fill on one boundary. A band has one fill colour. A cloud switches colour where the first boundary crosses the second. Both stop at missing values and `breaks`. For an area try `{ key: "value", kind: "area", gradient: true, fillOpacity: 40 }`. For a two-sided oscillator try `{ key: "rsi", kind: "baseline", baseValue: 50 }`. In value mode numbers below the threshold take the secondary colour. In direction mode decreases take that colour. Both use the indicator timeframe.
+
+For `candles` and `bars`, return numbers or one `{ open, high, low, close }` object per input bar, with finite prices and a valid range. Use `null` for a gap. A numeric series draws bodies from the previous to the current value without wicks. An OHLC series preserves its range for the chart. The close remains the numeric output for `ta.compute`, rules and chaining.
 
 ## calc(bars, p, ta)
 
 - `bars` is the chart's bars, oldest first: `{ time, open, high, low, close, volume }`, with `time` in seconds (UTC).
 - `p` holds your inputs, `p.length` and so on.
-- `ta` holds the building blocks: `sma, ema, rma, wma, vwma, hma, dema, tema, alma, linreg, stdev, dev, highest, lowest, change, sum, rsi, atr, tr, crossover, crossunder, macd, supertrend, psar, dmi, source`, and `compute(id, bars, params)` for any of the 89 built-in indicators. They follow the Pine Script `ta.*` formulas.
+- `ta` holds the building blocks: `sma, ema, rma, wma, vwma, hma, dema, tema, alma, linreg, stdev, dev, highest, lowest, change, sum, rsi, atr, tr, crossover, crossunder, macd, supertrend, psar, dmi, source`, and `compute(id, bars, params)` for any of the 122 built-in indicators.
+- [Ehlers DSP](../public/HowTo.en.md#ehlers-dsp) adds `superSmoother`, `ultimateSmoother`, `roofingFilter`, `mama`, `frama`, `laguerreRsi`, `cyberCycle`, `reflex`, `trendFlex`, `autocorrelationPeriodogram`, `dominantCycle`, `mesaSineWave`, `decycler`, `instantaneousTrendline`, `butterworthFilter`, `gaussianFilter`, `laguerreFilter`, `ehlersFilter`, `inverseFisherTransform`, `centerOfGravity`, `decyclerOscillator`, `superPassbandFilter`, `ehlersStochastic`, `evenBetterSinewave`, `hilbertTransform`, `homodyneDiscriminator`, `bandPassFilter`, `hurstCoefficient`, `adaptiveRsi`, `adaptiveStochastic`, `adaptiveCyberCycle`, `adaptiveCenterOfGravity`, `adaptiveMomentum`. See [the ta reference](../public/HowTo.en.md#ta-methods) for parameters, output names and sample code.
+
+The cycle pane uses the [autocorrelation periodogram](https://www.luxalgo.com/library/concept/autocorrelation-periodogram/) with a 360° transform, a decaying peak and a 50% power cutoff. The separate [Hilbert cycle estimate](https://onlinelibrary.wiley.com/book/10.1002/9781118728611) drives the MESA Sine Wave phase window. See also [MAMA](https://traders.com/documentation/feedbk_docs/2001/09/Abstracts_new/Ehlers/ehlers.html), [FRAMA](https://traders.com/Documentation/Feedbk_docs/2005/10/Abstracts_new/Ehlers/ehlers.html) and [Ultimate Smoother](https://traders.com/Documentation/FEEDbk_docs/2024/04/TradersTips.html).
 
 Return an object with one plain array per output, each exactly as long as `bars`. Use `NaN` (or `null`) where there's no value yet, like the first 13 bars of a 14-bar average. Optional extras:
 
 | Key | What it does |
 |---|---|
 | `markers` | Arrows or labels on the price chart: `[{ time, position, shape, color, text }]`. `position` is `aboveBar`, `belowBar` or `inBar`; `shape` is `arrowUp`, `arrowDown`, `circle` or `square` |
-| `colors` | For a histogram: one hex colour per bar, to colour each column |
+| `colors` | One colour per column for histograms in automatic mode |
 | `barColors` | Colours the chart's candles, like Pine's `barcolor()`: one hex colour per bar, or `null` to keep a bar's normal colour. The built-in RSI Candle Colours indicator is an example |
 
 Only look at bars up to the one you're computing (`i` and before). Looking ahead makes an indicator look better on the chart than it could ever be live.

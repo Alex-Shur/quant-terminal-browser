@@ -1,6 +1,8 @@
 import { sourceSettingsHtml, bindSourceSettings } from "./components/connections.js";
 import { openSymbolBrowser } from "./symbol-browser.js";
 import { openHowTo } from "./components/howto.js";
+import { plotSettings, bindPlotPreviews, savePlotSettings } from "./components/indicator-style.js";
+import { chartColorField, bindColorPickers, validateColors } from "./components/color-picker.js";
 import { mountInstrumentTabs } from "./components/instrument-tabs.js";
 import { buildToolbar, chartMenu } from "./components/toolbar.js";
 import { icon } from "./components/ui.js";
@@ -392,7 +394,8 @@ class App {
       const groups = Object.create(null);
       const stars = this.settings.favorites || [];
       for (const d of INDICATORS) {
-        if (term && !`${d.name} ${d.id} ${d.group}`.toLowerCase().includes(term)) continue;
+        const aliases = d.id === "acp" ? "cycle spectrogram спектрограмма циклов" : "";
+        if (term && !`${d.name} ${d.id} ${d.group} ${aliases}`.toLowerCase().includes(term)) continue;
         const g = stars.includes(d.id)
           ? "Favorites"
           : d.group === "Quant (bonus)"
@@ -404,7 +407,7 @@ class App {
         .sort(([a], [b]) => Number(b === "Favorites") - Number(a === "Favorites"))
         .map(
           ([g, ds]) =>
-            `<div class="group">${esc(t(g))}</div>${ds.map((d) => `<div class="item" data-id="${esc(d.id)}"><button title="${t("Favorites")}" aria-pressed="${stars.includes(d.id)}" class="favorite">${icon("star")}</button><span class="grow">${esc(d.name)}</span><span class="meta">${t(d.overlay ? "on price" : "own pane")}</span></div>`).join("")}`,
+            `<div class="group">${esc(t(g))}</div>${ds.map((d) => `<div class="item" data-id="${esc(d.id)}"><button title="${t("Favorites")}" aria-pressed="${stars.includes(d.id)}" class="favorite">${icon("star")}</button><span class="grow">${esc(d.name)}</span><span class="meta">${t(d.id === "acp" ? "Cycle spectrogram" : d.overlay ? "on price" : "own pane")}</span></div>`).join("")}`,
         )
         .join("");
     };
@@ -444,9 +447,11 @@ class App {
 
   openIndicatorSettings(pane, ind) {
     const def = BY_ID[ind.id];
+    const params = pane.indicatorParams(ind);
+    const dsp = def.group === "Ehlers DSP";
     const fields = (def.inputs || [])
       .map((i) => {
-        const v = ind.params?.[i.key] ?? i.default;
+        const v = params[i.key] ?? i.default;
         if (i.type === "source") {
           // Indicators on indicators: any output of another indicator on this chart can be the source.
           const others = pane.cfg.indicators
@@ -474,7 +479,7 @@ class App {
           return `<label class="field">${esc(i.label)}<select data-k="${i.key}"><optgroup label="${t("Price")}">${price}</optgroup>${inds ? `<optgroup label="${t("Another indicator")}">${inds}</optgroup>` : ""}</select></label>`;
         }
         if (i.type === "select")
-          return `<label class="field">${esc(i.label)}<select data-k="${i.key}">${i.options.map((s) => `<option ${s === v ? "selected" : ""}>${s}</option>`).join("")}</select></label>`;
+          return `<label class="field">${esc(dsp ? t(i.label) : i.label)}<select data-k="${i.key}">${i.options.map((s) => `<option value="${esc(s)}" ${s === v ? "selected" : ""}>${esc(dsp ? t(s) : s)}</option>`).join("")}</select></label>`;
         if (i.type === "time") {
           const local = v
             ? new Date((v - new Date(v * 1000).getTimezoneOffset() * 60) * 1000)
@@ -483,26 +488,60 @@ class App {
             : "";
           return `<label class="field">${esc(i.label)}<input data-k="${i.key}" data-type="time" type="datetime-local" value="${local}"><button class="btn small" type="button" data-pick="${i.key}">${t("Pick on chart")}</button></label>`;
         }
-        return `<label class="field">${esc(i.label)}<input data-k="${i.key}" data-type="${i.type}" type="number" step="${i.type === "int" ? 1 : "any"}" value="${v}"></label>`;
+        const bounds = dsp ? `required min="${i.min}" ${i.max == null ? "" : `max="${i.max}"`}` : "";
+        const step = i.type === "int" ? (dsp ? i.step ?? 1 : 1) : "any";
+        return `<label class="field">${esc(dsp ? t(i.label) : i.label)}<input data-k="${i.key}" data-type="${i.type}" type="number" step="${step}" ${bounds} value="${v}"></label>`;
       })
       .join("");
-    const colors = def.outputs
-      .map(
-        (o) =>
-          `<label class="field">${esc(o.label)}<input data-c="${o.key}" type="color" value="${(ind.colors?.[o.key] || o.color).slice(0, 7)}"></label>`,
-      )
-      .join("");
+    const canShift = !["vpvr", "svp", "frvp"].includes(ind.id);
+    const intervals = ["", "5m", "15m", "1h", "4h", "1D", "1W", "1M"].map((tf) =>
+      `<option value="${tf}" ${(ind.tf || "") === tf ? "selected" : ""}>${tf || `${t("Same as chart")} (${pane.cfg.tf})`}</option>`).join("");
     const card = this.modal(
       def.name,
-      `<div class="form-grid">${fields || `<span class="hint-text">${t("No inputs.")}</span>`}<label class="field">${t("Timeframe")}<select data-tf>${["", "5m", "15m", "1h", "4h", "1D", "1W", "1M"].map((tf) => `<option value="${tf}" ${(ind.tf || "") === tf ? "selected" : ""}>${tf || `${t("Same as chart")} (${pane.cfg.tf})`}</option>`).join("")}</select></label></div><p class="hint-text">${t("A higher timeframe shows its value once each of its bars has closed, so history never peeks ahead.")}</p>${colors ? `<h4>${t("Colours")}</h4><div class="form-grid">${colors}</div>` : ""}`,
+      `<div class="form-grid">
+        ${fields}
+        <label class="field">${t("Timeframe")}<select data-tf>${intervals}</select></label>
+        ${canShift ? `<label class="field">${t("Shift (bars)")}<input data-shift type="number" step="1" min="-${MAX_BARS}" max="${MAX_BARS}" required value="${Number.isSafeInteger(ind.shift) ? ind.shift : 0}"></label>` : ""}
+      </div>
+      ${ind.id === "zigzag" ? `<p class="hint-text">${t("Deviation is the minimum price move in percent. If no line appears, try a lower value such as 0.2 or load more bars. Depth sets the minimum bars between confirmed pivots.")}</p>` : ""}
+      ${ind.id === "acp" ? `<p class="hint-text">${t("The spectrogram shows relative power from blue to gold. The line tracks periods with at least 50% power. Hover to inspect a cell.")}</p>` : ""}
+      ${canShift ? `<p class="hint-text" data-shift-hint></p>` : ""}
+      <p class="hint-text" data-higher-hint>${t("Each higher-timeframe value covers its entire candle. It updates until the candle closes. Replay uses only bars shown so far.")}</p>
+      ${plotSettings(def.outputs, ind)}`,
       {
         foot: `<button class="btn" data-reset>${t("Defaults")}</button><button class="btn primary" data-ok>${t("Apply")}</button>`,
       },
     );
+    bindColorPickers(card);
+    bindPlotPreviews(card);
+    const shift = card.querySelector("[data-shift]");
+    const timeframe = card.querySelector("[data-tf]");
+    const deviation = ind.id === "zigzag" && card.querySelector('[data-k="deviation"]');
+    let autoDeviation = deviation && ind.params?.deviation == null;
+    if (autoDeviation) {
+      deviation.oninput = () => { autoDeviation = false; };
+      timeframe.addEventListener("change", () => {
+        if (autoDeviation) deviation.value = pane.indicatorParams({ ...ind, tf: timeframe.value }).deviation;
+      });
+    }
+    const updateHint = () => {
+      if (shift) card.querySelector("[data-shift-hint]").textContent = shift.valueAsNumber < 0
+        ? t("A left shift shows later values on earlier bars. The last points remain blank.")
+        : t("+1 shows the previous bar of the indicator timeframe. −1 moves values one bar to the left.");
+      card.querySelector("[data-higher-hint]").hidden = !!shift?.valueAsNumber || !timeframe.value ||
+        parseTf(timeframe.value).seconds <= parseTf(pane.cfg.tf).seconds;
+    };
+    timeframe.onchange = updateHint;
+    if (shift) shift.oninput = updateHint;
+    updateHint();
     card.querySelector("[data-ok]").onclick = () => {
-      ind.params = {};
+      if (shift && !shift.reportValidity()) return;
+      if (!validateColors(card)) return;
+      if (dsp && [...card.querySelectorAll("input[data-k]")].some(el => !el.reportValidity())) return;
+      const nextParams = {};
       card.querySelectorAll("[data-k]").forEach((el) => {
-        ind.params[el.dataset.k] =
+        if (el === deviation && autoDeviation) return;
+        nextParams[el.dataset.k] =
           el.dataset.type === "time"
             ? el.value
               ? Math.floor(new Date(el.value).getTime() / 1000)
@@ -511,11 +550,14 @@ class App {
               ? Number(el.value)
               : el.value;
       });
-      ind.colors = {};
-      card.querySelectorAll("[data-c]").forEach((el) => {
-        ind.colors[el.dataset.c] = el.value;
-      });
-      ind.tf = card.querySelector("[data-tf]").value || undefined;
+      if (dsp) {
+        // The filters check related bounds (e.g. short < long) before processing samples.
+        try { def.calc([], nextParams); } catch (error) { return this.toast(t(error.message)); }
+      }
+      if (!savePlotSettings(card, ind)) return;
+      ind.params = nextParams;
+      ind.tf = timeframe.value || undefined;
+      ind.shift = shift?.valueAsNumber || 0;
       this.closeModal();
       pane.render(false);
       this.persist();
@@ -529,6 +571,11 @@ class App {
     card.querySelector("[data-reset]").onclick = () => {
       ind.params = {};
       ind.colors = {};
+      ind.lineStyles = {};
+      ind.lineWidths = {};
+      ind.opacities = {};
+      ind.plots = {};
+      ind.shift = 0;
       this.closeModal();
       pane.render(false);
       this.persist();
@@ -550,10 +597,10 @@ class App {
       <label class="field">${t("After placing a drawing")}<select id="sStay"><option value="0" ${!s.stayInDrawMode ? "selected" : ""}>${t("Back to cursor")}</option><option value="1" ${s.stayInDrawMode ? "selected" : ""}>${t("Keep the tool")}</option></select></label>
       <label class="field">${t("Crosshair across charts")}<select id="sSync"><option value="0" ${!s.syncCrosshair ? "selected" : ""}>${t("Independent")}</option><option value="1" ${s.syncCrosshair ? "selected" : ""}>${t("Synced")}</option></select></label>
     </div><h4>${t("Chart look")}</h4><div class="form-grid">
-      <label class="field">${t("Up candles")}<input id="lUp" type="color" value="${look.up || "#16b99a"}"></label>
-      <label class="field">${t("Down candles")}<input id="lDown" type="color" value="${look.down || "#f05260"}"></label>
+      ${chartColorField("lUp", "Up candles", look.up, "#16b99a")}
+      ${chartColorField("lDown", "Down candles", look.down, "#f05260")}
       <label class="field">${t("Background")}<select id="lBgOn"><option value="0" ${!look.bg ? "selected" : ""}>${t("Follow the theme")}</option><option value="1" ${look.bg ? "selected" : ""}>${t("My colour")}</option></select></label>
-      <label class="field">${t("Background colour")}<input id="lBg" type="color" value="${look.bg || "#10141c"}"></label>
+      ${chartColorField("lBg", "Background colour", look.bg, "#10141c")}
       <label class="field">${t("Grid lines")}<select id="lGrid">${[
         ["both", "Both"],
         ["vert", "Vertical only"],
@@ -609,6 +656,7 @@ class App {
       try { await api.clearHistory(); this.toast(t("History cleared")); }
       catch (error) { this.toast(error.message, "err"); }
     };
+    bindColorPickers(card);
     $("#sLang").value = s.language;
     $("#sDensity").value = s.density || "normal";
     $("#sUtc").value = s.zone;
@@ -619,6 +667,7 @@ class App {
       this.panes.forEach((p) => p.applyTheme());
     };
     card.querySelector("[data-ok]").onclick = () => {
+      if (!validateColors(card)) return;
       const connectionChanged = saveConnections();
       if (connectionChanged === null) return;
       const languageChanged = s.language !== $("#sLang").value;

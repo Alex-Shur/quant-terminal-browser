@@ -17,8 +17,10 @@ export default {
     },
   ],
   outputs: [
-    { key: "basis", label: "Basis", kind: "line", color: "#2962ff" },
-    { key: "upper", label: "Upper", kind: "line", color: "#787b86" },
+    { key: "basis", label: "Basis", kind: "line", color: "#2962ff",
+      colorBy: "direction", downColor: "#ef5350", lineWidth: 2 },
+    { key: "upper", label: "Upper", kind: "band", color: "#2962ff",
+      fillTo: "lower", gradient: true, fillOpacity: 30 },
     { key: "lower", label: "Lower", kind: "line", color: "#787b86" },
   ],
   // levels: [30, 70], // for an indicator in its own pane: dashed lines at these values

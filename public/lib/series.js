@@ -38,6 +38,70 @@ export function bucketStart(t, tf) {
   return Math.floor(t / size) * size;
 }
 
+// Times label candle opens. Months end on a calendar boundary, not after 30 days.
+export function barEnd(time, tf) {
+  const { unit, n, seconds } = parseTf(tf);
+  if (unit !== "M") return time + seconds;
+  const d = new Date(time * 1000);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, 1) / 1000;
+}
+
+// Align by the feed's actual opening times, including sessions starting off the hour.
+export function higherBarIndices(chart, higher) {
+  let j = -1;
+  return chart.map(({ time }) => {
+    while (j + 1 < higher.length && higher[j + 1].time <= time) j++;
+    return j;
+  });
+}
+
+// Subtract the offset from the indicator's own bar index, before repeating
+// a higher-timeframe value on the chart. Never invent bars beyond the data.
+export function projectIndicator(result, bars, shift = 0, indices = null) {
+  if (!Number.isSafeInteger(shift)) shift = 0;
+  if (!indices && !shift) return result;
+  const out = {};
+  for (const [key, values] of Object.entries(result)) {
+    if (key === "markers") {
+      if (indices || !Array.isArray(values)) continue;
+      const positions = new Map(bars.map((bar, i) => [bar.time, i]));
+      out.markers = values.flatMap((marker) => {
+        const target = bars[positions.get(marker.time) + shift];
+        return target ? [{ ...marker, time: target.time }] : [];
+      });
+    } else if (!Array.isArray(values) || values.length < bars.length) {
+      out[key] = values;
+    } else {
+      const blank = key === "breaks" ? false : key === "colors" || key === "barColors" ? null : NaN;
+      out[key] = (indices || values).map((index, i) => {
+        if (indices && index < 0) return blank;
+        if (key === "breaks" && indices && index === indices[i - 1]) return false;
+        const source = (indices ? index : i) - shift;
+        return source >= 0 && source < values.length ? values[source] : blank;
+      });
+    }
+  }
+  return out;
+}
+
+function extendBar(cur, b) {
+  cur.high = Math.max(cur.high, b.high);
+  cur.low = Math.min(cur.low, b.low);
+  cur.close = b.close;
+  cur.volume += b.volume || 0;
+}
+
+// Rebuild the in-progress higher candle using only bars reached in replay.
+// The provider's final OHLCV for this period can include future trades.
+export function replayPartialBar(bars, index, start) {
+  let first = index;
+  while (first > 0 && bars[first - 1].time >= start) first--;
+  const b = bars[first];
+  const partial = { time: start, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume || 0 };
+  for (let i = first + 1; i <= index; i++) extendBar(partial, bars[i]);
+  return partial;
+}
+
 // Merge bars into a larger timeframe. Bars must be sorted ascending.
 export function resample(bars, tf) {
   const out = [];
@@ -54,12 +118,7 @@ export function resample(bars, tf) {
         volume: b.volume || 0,
       };
       out.push(cur);
-    } else {
-      cur.high = Math.max(cur.high, b.high);
-      cur.low = Math.min(cur.low, b.low);
-      cur.close = b.close;
-      cur.volume += b.volume || 0;
-    }
+    } else extendBar(cur, b);
   }
   return out;
 }
