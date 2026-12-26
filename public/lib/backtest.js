@@ -166,19 +166,23 @@ const periodsPerYear = (bars) => {
   return (365 * 86400) / step;
 };
 
-export function backtest(bars, strategy, { subBars = null } = {}) {
+export const STRATEGY_DEFAULTS = Object.freeze({
+  initialCapital: 10000,
+  positionPct: 100,
+  feePct: 0.1,
+  slippagePct: 0.05,
+  spreadPct: 0,
+  intrabar: "worst",
+  stopLossPct: 0,
+  takeProfitPct: 0,
+  trailingStopPct: 0,
+  exitMatch: "all",
+  maxBarsInTrade: 0,
+});
+
+export function backtest(bars, strategy, { subBars = null, onBar = null } = {}) {
   const s = {
-    initialCapital: 10000,
-    positionPct: 100,
-    feePct: 0.1,
-    slippagePct: 0.05,
-    spreadPct: 0,
-    intrabar: "worst",
-    stopLossPct: 0,
-    takeProfitPct: 0,
-    trailingStopPct: 0,
-    exitMatch: "all",
-    maxBarsInTrade: 0,
+    ...STRATEGY_DEFAULTS,
     entryLong: [],
     exitLong: [],
     entryShort: [],
@@ -317,25 +321,51 @@ export function backtest(bars, strategy, { subBars = null } = {}) {
         walkExit(i, to > from ? subBars.slice(from, to) : [b]);
       } else worstExit(i, b);
     }
+    // Script signals see fills through this close. Changes apply from the next bar.
+    let order;
+    if (onBar) {
+      const pnl = pos ? pos.qty * pos.side * (b.close - pos.entry) : 0;
+      const action = onBar(i, {
+        position: pos?.side ?? 0, entryPrice: pos?.entry ?? NaN,
+        positionSize: pos?.qty ?? 0, barsInTrade: pos ? i - pos.entryIndex + 1 : 0,
+        equity: cash + (pos ? pos.qty * pos.entry + pnl : 0), pnl,
+      });
+      order = action.order;
+      for (const k of ["stopLossPct", "takeProfitPct", "trailingStopPct"]) {
+        if (action[k] == null || action[k] === s[k]) continue;
+        s[k] = action[k];
+        if (!pos) continue;
+        if (k === "takeProfitPct")
+          pos.target = s[k] ? pos.entry * (1 + pos.side * s[k] / 100) : null;
+        else {
+          pos.stop = s.stopLossPct ? pos.entry * (1 - pos.side * s.stopLossPct / 100) : null;
+          if (s.trailingStopPct) trail(pos.peak);
+        }
+      }
+    }
     // 3. signals on this close -> orders for the next open
     if (i < bars.length - 1) {
-      if (pos?.side === 1 && (xL(i) || eS(i)))
+      const long = onBar ? order === 1 : eL(i);
+      const short = onBar ? order === -1 : eS(i);
+      const exitLong = onBar ? order === 0 : xL(i);
+      const exitShort = onBar ? order === 0 : xS(i);
+      if (pos?.side === 1 && (exitLong || short))
         pending = {
           close: true,
-          reason: xL(i) ? "Exit long" : "Reverse",
-          side: eS(i) ? -1 : 0,
+          reason: exitLong ? "Exit long" : "Reverse",
+          side: short ? -1 : 0,
         };
-      else if (pos?.side === -1 && (xS(i) || eL(i)))
+      else if (pos?.side === -1 && (exitShort || long))
         pending = {
           close: true,
-          reason: xS(i) ? "Exit short" : "Reverse",
-          side: eL(i) ? 1 : 0,
+          reason: exitShort ? "Exit short" : "Reverse",
+          side: long ? 1 : 0,
         };
       // Time exit: the position has been open maxBarsInTrade bars at this close, so it goes at the next open.
       else if (pos && s.maxBarsInTrade > 0 && i - pos.entryIndex + 1 >= s.maxBarsInTrade)
         pending = { close: true, reason: "Time exit", side: 0 };
-      else if (!pos && eL(i)) pending = { side: 1, reason: "Long entry" };
-      else if (!pos && eS(i)) pending = { side: -1, reason: "Short entry" };
+      else if (!pos && long) pending = { side: 1, reason: "Long entry" };
+      else if (!pos && short) pending = { side: -1, reason: "Short entry" };
     }
     // 4. mark to market
     const mtm = pos

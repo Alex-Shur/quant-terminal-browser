@@ -1,4 +1,6 @@
 import { marketFetch } from "./sources.js";
+import { moexNews, parseRss } from "./news.js";
+export { moexNewsFeeds, parseRss } from "./news.js";
 // Earnings and dividend calendars, news, financial statements and key stats. Nasdaq's public API
 // for US stocks, CoinGecko for coin stats and Cointelegraph RSS for crypto headlines.
 import { getJson, cached, NQ, resolve, kindOf } from "./providers.js";
@@ -96,36 +98,6 @@ const COIN_NAMES = {
   NEAR: ["near protocol", "near"],
   ZEC: ["zcash", "zec"],
 };
-const decode = (s) =>
-  s
-    .replace(/<!\[CDATA\[|\]\]>/g, "")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#0?39;|&apos;/g, "'")
-    .replace(/<[^>]+>/g, "")
-    .trim();
-
-export function parseRss(xml, source) {
-  const items = [];
-  for (const m of xml.matchAll(/<item>([\s\S]*?)<\/item>/g)) {
-    const block = m[1];
-    const pick = (tag) =>
-      decode((new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`).exec(block) || [])[1] || "");
-    const title = pick("title");
-    if (!title) continue;
-    items.push({
-      title,
-      url: pick("link"),
-      source,
-      time: Date.parse(pick("pubDate")) || null,
-      summary: pick("description").slice(0, 280),
-    });
-  }
-  return items;
-}
-
 async function cryptoNews() {
   return cached("news:crypto", 10 * 60e3, async () => {
     const response = await marketFetch("https://cointelegraph.com/rss", {
@@ -136,8 +108,9 @@ async function cryptoNews() {
   });
 }
 
-export async function news(symbol) {
+export async function news(symbol, options) {
   const sym = await resolve(symbol);
+  if (sym.exchange === "MOEX") return moexNews(options);
   if (["BINANCE", "COINBASE", "KRAKEN", "BYBIT", "BLOFIN"].includes(sym.exchange)) {
     const base =
       sym.ticker
@@ -190,7 +163,7 @@ export async function news(symbol) {
   }
   return {
     items: [],
-    note: "Headlines are available for crypto and US stocks.",
+    note: "Headlines are available for MOEX, crypto and US stocks.",
   };
 }
 

@@ -115,6 +115,28 @@ const COLORS = {
   down: "rgba(242,54,69,",
 };
 
+export function drawingColor(d) {
+  if (d.color) return d.color;
+  if (["fib", "long", "short"].includes(d.type)) return COLORS.fib;
+  if (d.type === "measure") return d.points[1].price >= d.points[0].price ? "#089981" : "#f23645";
+  return COLORS.line;
+}
+
+export function strokePattern(style, width) {
+  return style === "dashed" ? [4 * width, 3 * width] :
+    style === "dotted" ? [1, 2 * width + 2] : [];
+}
+
+export function segmentDistance(x, y, p, q) {
+  const dx = q.x - p.x,
+    dy = q.y - p.y,
+    l2 = dx * dx + dy * dy;
+  const t = l2
+    ? Math.max(0, Math.min(1, ((x - p.x) * dx + (y - p.y) * dy) / l2))
+    : 0;
+  return Math.hypot(x - (p.x + t * dx), y - (p.y + t * dy));
+}
+
 export class DrawingLayer {
   constructor(pane) {
     this.pane = pane;
@@ -165,10 +187,13 @@ export class DrawingLayer {
     ctx.save();
     ctx.font = "11px -apple-system, Segoe UI, Roboto, sans-serif";
     for (const d of [...this.items, ...(this.temp ? [this.temp] : [])]) {
+      ctx.save();
       try {
         this.drawOne(ctx, size, d, d === this.selected || d === this.temp);
       } catch {
         /* off-screen */
+      } finally {
+        ctx.restore();
       }
     }
     ctx.restore();
@@ -181,11 +206,14 @@ export class DrawingLayer {
       ...p,
     }));
     if (pts.some((p) => p.x == null || p.y == null)) return;
-    const color = d.color || COLORS.line;
+    const color = drawingColor(d);
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
-    ctx.lineWidth = active ? 2 : 1.5;
-    ctx.setLineDash([]);
+    const width = d.width ?? 1.5;
+    ctx.lineWidth = active ? width + 0.5 : width;
+    ctx.globalAlpha = (d.opacity ?? 100) / 100;
+    ctx.setLineDash(strokePattern(d.style, width));
+    if (d.style === "dotted") ctx.lineCap = "round";
     const [a, b, c] = pts;
     const line = (x1, y1, x2, y2) => {
       ctx.beginPath();
@@ -245,13 +273,16 @@ export class DrawingLayer {
       case "hline":
         line(0, a.y, size.width, a.y);
         label(price(a.price), size.width - 4, a.y - 10, "right");
+        if (d.label) label(d.label, 5, a.y < 20 ? a.y + 11 : a.y - 11);
         break;
       case "hray":
         line(a.x, a.y, size.width, a.y);
         label(price(a.price), size.width - 4, a.y - 10, "right");
+        if (d.label) label(d.label, Math.max(5, a.x + 5), a.y < 20 ? a.y + 11 : a.y - 11);
         break;
       case "vline":
         line(a.x, 0, a.x, size.height);
+        if (d.label) label(d.label, a.x + 6, size.height - 15);
         break;
       case "channel": {
         line(a.x, a.y, b.x, b.y);
@@ -259,7 +290,8 @@ export class DrawingLayer {
           const off =
             c.y - (a.y + ((b.y - a.y) * (c.x - a.x)) / (b.x - a.x || 1));
           line(a.x, a.y + off, b.x, b.y + off);
-          ctx.globalAlpha = 0.08;
+          ctx.save();
+          ctx.globalAlpha *= 0.08;
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
           ctx.lineTo(b.x, b.y);
@@ -267,15 +299,17 @@ export class DrawingLayer {
           ctx.lineTo(a.x, a.y + off);
           ctx.closePath();
           ctx.fill();
-          ctx.globalAlpha = 1;
+          ctx.restore();
         }
         break;
       }
       case "rect": {
-        ctx.globalAlpha = 0.12;
+        ctx.save();
+        ctx.globalAlpha *= 0.12;
         ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
-        ctx.globalAlpha = 1;
+        ctx.restore();
         ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+        if (d.label) label(d.label, (a.x + b.x) / 2, (a.y + b.y) / 2, "center");
         break;
       }
       case "fib": {
@@ -286,10 +320,11 @@ export class DrawingLayer {
           const p = b.price + (a.price - b.price) * lv;
           const y = this.y(p);
           if (y == null) continue;
-          ctx.globalAlpha = lv === 0.5 || lv === 0.618 ? 1 : 0.7;
+          ctx.save();
+          ctx.globalAlpha *= lv === 0.5 || lv === 0.618 ? 1 : 0.7;
           line(x1, y, x2, y);
-          ctx.globalAlpha = 1;
-          ctx.fillStyle = d.color || COLORS.fib;
+          ctx.restore();
+          ctx.fillStyle = color;
           label(`${lv} (${price(p)})`, x1 + 2, y - 8);
         }
         ctx.setLineDash([3, 3]);
@@ -301,7 +336,7 @@ export class DrawingLayer {
         const up = b.price >= a.price;
         ctx.fillStyle = (up ? COLORS.up : COLORS.down) + "0.15)";
         ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
-        ctx.strokeStyle = (up ? COLORS.up : COLORS.down) + "1)";
+        ctx.strokeStyle = color;
         line((a.x + b.x) / 2, a.y, (a.x + b.x) / 2, b.y);
         const bars = Math.round(
           this.pane.logicalOf(b.time) - this.pane.logicalOf(a.time),
@@ -333,7 +368,7 @@ export class DrawingLayer {
         ctx.fillRect(x1, a.y, w, yt - a.y);
         ctx.fillStyle = COLORS.down + "0.18)";
         ctx.fillRect(x1, a.y, w, ys - a.y);
-        ctx.strokeStyle = "#787b86";
+        ctx.strokeStyle = color;
         line(x1, a.y, x1 + w, a.y);
         ctx.fillStyle = COLORS.up + "1)";
         label(
@@ -350,7 +385,7 @@ export class DrawingLayer {
           "center",
           COLORS.down + "0.9)",
         );
-        ctx.fillStyle = "#787b86";
+        ctx.fillStyle = color;
         label(
           `Entry ${price(a.price)}  R:R ${(d.rr || 2).toFixed(1)}`,
           x1 + 4,
@@ -366,7 +401,11 @@ export class DrawingLayer {
       default:
         break;
     }
+    if (d.label && ["trend", "ray", "extended", "channel", "fib"].includes(d.type))
+      label(d.label, (a.x + b.x) / 2, (a.y + b.y) / 2 - 11, "center");
     if (active) {
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
       ctx.fillStyle = "#fff";
       ctx.strokeStyle = color;
       ctx.lineWidth = 1.5;
@@ -390,15 +429,7 @@ export class DrawingLayer {
   hitTest(x, y) {
     let best = null,
       bestD = 7;
-    const segDist = (p, q) => {
-      const dx = q.x - p.x,
-        dy = q.y - p.y,
-        l2 = dx * dx + dy * dy;
-      const t = l2
-        ? Math.max(0, Math.min(1, ((x - p.x) * dx + (y - p.y) * dy) / l2))
-        : 0;
-      return Math.hypot(x - (p.x + t * dx), y - (p.y + t * dy));
-    };
+    const segDist = (p, q) => segmentDistance(x, y, p, q);
     for (const d of this.items) {
       const pts = d.points.map((p) => ({
         x: this.x(p.time),
@@ -416,7 +447,11 @@ export class DrawingLayer {
           x >= a.x - 4 && x <= a.x + 120 && Math.abs(y - a.y) < 12
             ? 0
             : Infinity;
-      else if (["rect", "fib", "measure", "long", "short"].includes(d.type)) {
+      else if (d.type === "rect") {
+        if (x >= Math.min(a.x, b.x) - 5 && x <= Math.max(a.x, b.x) + 5 &&
+            y >= Math.min(a.y, b.y) - 5 && y <= Math.max(a.y, b.y) + 5)
+          dist = Math.min(5, Math.abs(x - a.x), Math.abs(x - b.x), Math.abs(y - a.y), Math.abs(y - b.y));
+      } else if (["fib", "measure", "long", "short"].includes(d.type)) {
         const inside =
           x >= Math.min(a.x, b.x) - 4 &&
           x <= Math.max(a.x, b.x, a.x + 40) + 4 &&
@@ -440,6 +475,10 @@ export class DrawingLayer {
               ? far(a, b, true)
               : [a, b];
         dist = segDist(p, q);
+        if (d.type === "channel" && pts[2]) {
+          const off = pts[2].y - a.y - (b.y - a.y) * (pts[2].x - a.x) / (b.x - a.x || 1);
+          dist = Math.min(dist, segDist({ x: a.x, y: a.y + off }, { x: b.x, y: b.y + off }));
+        }
       }
       if (dist < bestD) {
         bestD = dist;

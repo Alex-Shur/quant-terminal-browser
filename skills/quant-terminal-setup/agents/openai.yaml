@@ -1,0 +1,4 @@
+interface:
+  display_name: "Quant Terminal Setup"
+  short_description: "Install, update and diagnose Quant Terminal Browser"
+  default_prompt: "Use $quant-terminal-setup to install Quant Terminal Browser with the Python proxy and verify the local server."

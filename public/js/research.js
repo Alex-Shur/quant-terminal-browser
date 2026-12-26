@@ -8,30 +8,70 @@ const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n
 const ago = (t) => {
   if (!t) return "";
   const m = Math.round((Date.now() - t) / 60000);
-  return m < 60
-    ? `${m}m ago`
-    : m < 1440
-      ? `${Math.round(m / 60)}h ago`
-      : new Date(t).toLocaleDateString();
+  const lang = document.documentElement.lang;
+  if (m >= 1440) return new Date(t).toLocaleDateString(lang);
+  const relative = new Intl.RelativeTimeFormat(lang, { style: "short" });
+  return m < 60 ? relative.format(-m, "minute") : relative.format(-Math.round(m / 60), "hour");
 };
 
 // ---------- news ----------
-export async function renderNews(el, app) {
+const newsFilters = new WeakMap();
+export async function renderNews(el, app, refresh = false) {
   const sym = app.active?.cfg.symbol;
-  el.innerHTML = `<div class="pad row-flex"><b>${esc(ticker(sym))}</b><span class="spacer"></span><button class="btn small" data-refresh>${t("Refresh")}</button></div><div class="pad hint-text" data-note>${t("Loading headlines…")}</div><div data-list></div>`;
+  const moex = exchange(sym) === "MOEX";
+  const filters = newsFilters.get(el) || { feed: "all", text: "" };
+  el.innerHTML = `<div class="pad row-flex"><b>${moex ? "MOEX" : esc(ticker(sym))}</b><span class="spacer"></span><button class="btn small" data-refresh>${t("Refresh")}</button></div>
+    ${moex ? `<div class="news-filters">
+      <select class="in" data-news-feed aria-label="${t("News feed")}"></select>
+      <input class="in" type="search" data-news-search placeholder="${t("Search headlines and summaries")}" aria-label="${t("Search headlines and summaries")}">
+    </div>` : ""}
+    <div class="pad hint-text" data-note role="status">${t("Loading headlines…")}</div><div data-list></div>`;
   const note = el.querySelector("[data-note]");
-  el.querySelector("[data-refresh]").onclick = () => renderNews(el, app);
-  try {
-    const r = await api.info.news(sym);
+  el.querySelector("[data-refresh]").onclick = () => renderNews(el, app, true);
+  let latest;
+  const labels = new Map(api.info.moexNewsFeeds);
+  if (moex) {
+    newsFilters.set(el, filters);
+    const select = el.querySelector("[data-news-feed]");
+    for (const [id, label] of labels) select.add(new Option(t(label), id));
+    select.value = filters.feed;
+    select.onchange = () => {
+      filters.feed = select.value;
+      renderNews(el, app);
+    };
+    const search = el.querySelector("[data-news-search]");
+    search.value = filters.text;
+    search.oninput = () => {
+      filters.text = search.value;
+      if (latest) show(latest);
+    };
+  }
+  function show(r) {
     if (!note.isConnected || app.active?.cfg.symbol !== sym) return;
-    note.textContent = r.note;
-    el.querySelector("[data-list]").innerHTML = r.items
+    latest = r;
+    const query = moex && filters.text.trim().toLowerCase();
+    const items = query ? r.items.filter(n => (n.title + " " + n.summary).toLowerCase().includes(query)) : r.items;
+    if (moex) {
+      const status = [];
+      if (items.length) status.push(t("News") + " · " + items.length);
+      if (r.pending) status.push(t("Loading headlines…"));
+      else if (!items.length && r.items.length) status.push(t("No matching headlines"));
+      else if (!items.length && !r.failed.length) status.push(t("No publications in this feed"));
+      if (r.failed.length) status.push(t("Unavailable feeds") + " · " +
+        r.failed.map(id => t(labels.get(id))).join(", ") + ". " + t("Check data sources and proxy settings."));
+      if (r.unverified.length) status.push("⚠ " + t("MOEX certificate not verified. Headlines may be altered."));
+      note.textContent = status.join("\n");
+    } else note.textContent = t(r.note);
+    el.querySelector("[data-list]").innerHTML = items
       .filter((n) => /^https?:\/\//i.test(n.url))
       .map(
         (n) =>
-          `<a class="card news" href="${esc(n.url)}" target="_blank" rel="noopener"><div class="news-title">${esc(n.title)}</div><div class="sub">${esc(n.source || "")}${n.time || n.ago ? ` · ${esc(n.ago || ago(n.time))}` : ""}</div>${n.summary ? `<div class="sub news-sum">${esc(n.summary)}</div>` : ""}</a>`,
+          `<a class="card news" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer"><div class="news-title">${esc(n.title)}</div><div class="sub">${esc(n.source || "")}${n.time || n.ago ? ` · ${esc(n.ago || ago(n.time))}` : ""}</div>${n.summary ? `<div class="sub news-sum">${esc(n.summary)}</div>` : ""}</a>`,
       )
       .join("");
+  }
+  try {
+    show(await api.info.news(sym, { feed: filters.feed, refresh, onProgress: show }));
   } catch (e) {
     note.textContent = t(e.message);
   }
@@ -77,7 +117,7 @@ export async function renderSeasonals(el, app, opts = {}) {
   const box = el.querySelector("[data-chart]");
   const T0 = Date.UTC(2000, 0, 1) / 1000; // a leap year, so 29 February has a slot
   const md = (t) =>
-    new Date(t * 1000).toLocaleDateString(undefined, {
+    new Date(t * 1000).toLocaleDateString(document.documentElement.lang, {
       month: "short",
       day: "numeric",
       timeZone: "UTC",
@@ -218,7 +258,7 @@ export async function renderFinancials(el, app, opts = {}) {
       .reverse();
     const max = Math.max(...periods.map((x) => Math.abs(x.r || 0)), 1);
     const money = (v) => (v == null ? "—" : `$${(v / 1e6).toFixed(1)}B`);
-    bars = `<div class="fin-bars">${periods.map((x) => `<div class="fin-col"><div class="fin-stack"><div class="fin-bar rev" style="height:${(Math.abs(x.r || 0) / max) * 100}%" title="Revenue ${money(x.r)}"></div><div class="fin-bar ni ${x.n < 0 ? "neg" : ""}" style="height:${(Math.abs(x.n || 0) / max) * 100}%" title="Net income ${money(x.n)}"></div></div><div class="sub">${esc(x.p)}</div><div class="sub">${money(x.r)} · ${money(x.n)}</div></div>`).join("")}</div><div class="hint-text">${t("Blue: revenue. Green: net income.")}</div>`;
+    bars = `<div class="fin-bars">${periods.map((x) => `<div class="fin-col"><div class="fin-stack"><div class="fin-bar rev" style="height:${(Math.abs(x.r || 0) / max) * 100}%" title="${t("Revenue")} ${money(x.r)}"></div><div class="fin-bar ni ${x.n < 0 ? "neg" : ""}" style="height:${(Math.abs(x.n || 0) / max) * 100}%" title="${t("Net income")} ${money(x.n)}"></div></div><div class="sub">${esc(x.p)}</div><div class="sub">${money(x.r)} · ${money(x.n)}</div></div>`).join("")}</div><div class="hint-text">${t("Blue: revenue. Green: net income.")}</div>`;
   }
   el.innerHTML = `<div class="tester"><div class="left">
       <h4 style="margin-top:0">${esc(ticker(sym))} · ${t("key stats")}</h4>

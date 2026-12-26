@@ -1,4 +1,6 @@
-import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readFile, mkdtemp, rm } from "node:fs/promises";
 // Optional browser regression test. The app itself does not depend on Playwright.
 import assert from "node:assert/strict";
 import { preview } from "./preview.js";
@@ -39,7 +41,7 @@ async function checkHowTo(page) {
   const checkDocument = async (filename, term) => {
     assert.equal(await guide.locator("article h1").textContent(), "Quant Terminal");
     assert.ok(await guide.locator("article table").count() > 0);
-    assert.equal(await guide.locator("pre code.language-js").count(), 6);
+    assert.equal(await guide.locator("pre code.language-js").count(), 8);
     assert.equal(await guide.locator("pre code.language-csv").count(), 2);
     assert.ok(await guide.locator("article a").evaluateAll((links) => links.length > 0 &&
       links.every((link) => document.getElementById("guide-" + decodeURIComponent(link.hash.slice(1))))));
@@ -51,7 +53,13 @@ async function checkHowTo(page) {
     assert.match(await guide.locator(".guide-count").textContent(), /^1 \/ /);
     await field.fill("");
     assert.equal(await guide.locator("mark").count(), 0);
-    const link = guide.locator("[download]");
+    for (const name of ["LICENSE", "LICENSE.ru.md", "LICENSE-MIT", "NOTICE"]) {
+      const credit = guide.locator('.guide-credits [download="' + name + '"]');
+      const [copy] = await Promise.all([page.waitForEvent("download"), credit.click()]);
+      assert.ok([name, name + ".txt"].includes(copy.suggestedFilename()));
+      assert.equal(await readFile(await copy.path(), "utf8"), await readFile(new URL("../public/" + name, import.meta.url), "utf8"));
+    }
+    const link = guide.locator(".guide-tools [download]");
     assert.ok((await link.getAttribute("href")).endsWith("/" + filename));
     const [file] = await Promise.all([page.waitForEvent("download"), link.click()]);
     assert.equal(file.suggestedFilename(), filename);
@@ -61,6 +69,10 @@ async function checkHowTo(page) {
   await guide.locator('article[lang="ru"] h1').waitFor();
   await checkDocument("HowTo.md", "стратег");
   const items = await guide.locator("nav button").count();
+  await guide.locator("article a", { hasText: "Локальные LLM и CORS" }).first().click();
+  await page.waitForFunction(() => document.querySelector(".guide nav [aria-current]")?.textContent === "Локальные LLM и CORS");
+  await switchTo("en", "Local LLMs and CORS");
+  await switchTo("ru", "Локальные LLM и CORS");
   await guide.locator("nav button", { hasText: "Методы ta" }).click();
   await page.waitForFunction(() => document.querySelector(".guide nav [aria-current]")?.textContent === "Методы ta");
   await switchTo("en", "ta methods");
@@ -258,6 +270,122 @@ async function checkSymbolBrowser(page, exchange, market, watched, extra, query)
   assert.ok(await page.isHidden("#modal"));
 }
 
+async function checkWatchlistMenu(page) {
+  const chart = page.locator(".chart").first();
+  const sub = page.locator(".submenu");
+  const open = async () => {
+    await chart.click({ button: "right", position: { x: 330, y: 170 } });
+    await page.locator('.popup.menu [aria-haspopup="menu"]').hover();
+    await sub.waitFor();
+  };
+  const entry = name => sub.getByText(name, { exact: true });
+  const state = () => page.evaluate(() => app.state.watchlists);
+  // All lists fetches every quote. Keep this fixture on the mocked MOEX feed.
+  const mainSymbols = await page.evaluate(() => app.state.watchlists.Main.splice(0));
+  const original = await state();
+  await page.selectOption("#wlSel", "");
+  await open();
+  assert.equal(await entry("MOEX").getAttribute("aria-checked"), "true");
+  assert.equal(await entry("Main").getAttribute("aria-checked"), "false");
+  await entry("Main").click();
+  assert.deepEqual((await state()).Main, [...original.Main, "MOEX:SBER"]);
+  await open();
+  assert.equal(await entry("Main").getAttribute("aria-checked"), "true");
+  await entry("Main").click();
+  assert.deepEqual(await state(), original);
+  await open();
+  await entry("Новый список").click();
+  await page.fill("#watchlistName", "MOEX");
+  await page.click("#modalCard [data-ok]");
+  assert.deepEqual(await state(), original);
+  await page.fill("#watchlistName", "Test <1>");
+  await page.press("#watchlistName", "Enter");
+  assert.deepEqual((await state())["Test <1>"], ["MOEX:SBER"]);
+  assert.equal(await page.inputValue("#wlSel"), "");
+  await open();
+  assert.equal(await entry("Test <1>").getAttribute("aria-checked"), "true");
+  await page.keyboard.press("Escape");
+  await page.selectOption("#wlSel", "Test <1>");
+  page.once("dialog", dialog => dialog.accept());
+  await page.click("#wlDel");
+  await page.selectOption("#wlSel", "MOEX");
+  assert.deepEqual(await state(), original);
+  await page.evaluate(symbols => {
+    app.state.watchlists.Main = symbols;
+    app.persist();
+    app.flushSave();
+  }, mainSymbols);
+}
+
+async function checkIndicatorMenu(page) {
+  const uid = await page.evaluate(() => app.active.addIndicator("ema", { length: 4 }));
+  const open = async () => {
+    await page.locator(".popup.menu").getByText(/Настройки индикатора/).click();
+    return page.inputValue('#modalCard [data-k="length"]');
+  };
+  const atSeries = async id => {
+    const { x, y } = await page.evaluate(id => {
+      const p = app.active;
+      const plot = p.indSeries.get(id);
+      const rect = p.chart.panes()[plot.pane].getHTMLElement().getBoundingClientRect();
+      const i = p.shown.length - 12, s = plot.series[0];
+      return { x: rect.left + p.chart.timeScale().logicalToCoordinate(i),
+        y: rect.top + s.priceToCoordinate(s.dataByIndex(i).value) };
+    }, id);
+    await page.mouse.click(x, y, { button: "right" });
+    return open();
+  };
+  const [ema, rsi] = await page.evaluate(() => app.active.cfg.indicators.map(i => i.uid));
+  assert.equal(await atSeries(ema), "21");
+  await page.keyboard.press("Escape");
+  assert.equal(await atSeries(uid), "4");
+  await page.fill('#modalCard [data-k="length"]', "8");
+  await page.click("#modalCard [data-ok]");
+  await page.locator(`.legend [data-uid="${uid}"] .name`).click({ button: "right" });
+  assert.equal(await open(), "8");
+  await page.keyboard.press("Escape");
+  assert.equal(await atSeries(rsi), "14");
+  await page.keyboard.press("Escape");
+  await page.evaluate(uid => app.active.removeIndicator(uid), uid);
+}
+
+async function checkDrawingSettings(page) {
+  const chart = page.locator(".chart").first();
+  const position = { x: 260, y: 112 };
+  const open = async () => {
+    await chart.click({ button: "right", position });
+    await page.locator(".popup.menu").getByText("Настройки рисунка", { exact: true }).click();
+    await page.waitForSelector(".drawing-settings");
+  };
+  await page.evaluate(() => app.setTool("hline"));
+  await chart.click({ position });
+  const read = () => page.evaluate(() => app.getDrawings(app.active.cfg.symbol).at(-1));
+  const before = await read();
+  assert.equal(before.type, "hline");
+  await open();
+  await page.selectOption(".drawing-settings [data-width]", "5");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await read(), before);
+  await open();
+  await page.click(".drawing-settings summary");
+  await page.click('.drawing-settings [data-swatch="#009688"]');
+  await page.selectOption(".drawing-settings [data-width]", "3");
+  await page.selectOption(".drawing-settings [data-style]", "dotted");
+  await page.fill(".drawing-settings [data-opacity]", "65");
+  await page.fill(".drawing-settings [data-caption]", "Уровень 1");
+  await page.click("#modalCard [data-ok]");
+  assert.deepEqual(await read(), { ...before, color: "#009688", style: "dotted", width: 3, opacity: 65, label: "Уровень 1" });
+  await open();
+  assert.equal(await page.inputValue("#drawingColor"), "#009688");
+  assert.equal(await page.inputValue(".drawing-settings [data-caption]"), "Уровень 1");
+  await page.click("#modalCard [data-cancel]");
+  await page.evaluate(() => {
+    const p = app.active;
+    p.drawings.setItems(p.drawings.items.slice(0, -1));
+    app.saveDrawings(p.cfg.symbol, p.drawings.items);
+  });
+}
+
 async function checkLineStyles(page) {
   let uid = await page.evaluate(() => app.active.addIndicator("macd"));
   const expand = key => page.locator('.plot-row:has([data-c="' + key + '"]) summary').click();
@@ -273,6 +401,7 @@ async function checkLineStyles(page) {
     const { lineStyle, lineType } = s.options();
     return [lineStyle, lineType];
   }), uid);
+  const macdDefaults = (await appearance()).slice(1);
   await open();
   assert.equal(await page.locator(".plot-stroke:not([hidden]) [data-line-style]").count(), 2);
   assert.equal(await page.locator("[data-opacity]").count(), 3);
@@ -297,7 +426,7 @@ async function checkLineStyles(page) {
   const hex = row.locator("[data-c]");
   assert.equal(await page.locator('#modalCard input[type="color"]').count(), 0);
   assert.equal(await row.locator("[data-swatch]").count(), 80);
-  assert.equal(await row.locator('[data-swatch][aria-pressed="true"]').getAttribute("data-swatch"), "#2962ff");
+  assert.equal(await row.locator('[data-swatch][aria-pressed="true"]').getAttribute("data-swatch"), macdDefaults[0][1]);
   await row.locator('[data-swatch="#2962ff"]').press("ArrowDown");
   await page.keyboard.press("Enter");
   assert.equal(await hex.inputValue(), "#bbdefb");
@@ -320,7 +449,7 @@ async function checkLineStyles(page) {
   await page.locator('[data-opacity="signal"]').press("Home");
   assert.equal(await page.inputValue('[data-opacity-value="signal"]'), "0");
   await page.click("#modalCard [data-ok]");
-  const expected = [[3, "rgba(255,152,0,0.64)", true], [1, "rgba(0,0,0,0)", false]];
+  const expected = [[3, "rgba(255,152,0,0.64)", true], [1, "rgba(255,109,0,0)", false]];
   assert.deepEqual((await appearance()).slice(1), expected);
   const histColor = await page.evaluate(uid => app.active.indSeries.get(uid).series[0].data().find(d => d.color).color, uid);
   assert.match(histColor, /,0\.25\)$/);
@@ -347,7 +476,7 @@ async function checkLineStyles(page) {
   await open();
   await page.click("#modalCard [data-reset]");
   assert.deepEqual((await styles()).slice(1), [[0, 0], [0, 0]]);
-  assert.deepEqual((await appearance()).slice(1), [[1, "#2962ff", true], [1, "#ff6d00", true]]);
+  assert.deepEqual((await appearance()).slice(1), macdDefaults);
   assert.equal(await page.evaluate((uid) => app.active.cfg.indicators.find(x => x.uid === uid).shift, uid), 0);
   await page.evaluate((uid) => app.active.removeIndicator(uid), uid);
 
@@ -363,8 +492,9 @@ async function checkLineStyles(page) {
   assert.deepEqual(await styles(), [[2, 0], [4, 0]]);
   await open();
   const high = page.locator('[data-line-style="high"]');
-  const defaults = [[4, "rgba(41,98,255,0.6)", false], [1, "#2962ff", false]];
-  assert.deepEqual(await appearance(), defaults);
+  const defaults = await appearance();
+  assert.match(defaults[0][1], /^rgba\(.*0\.6\)$/);
+  assert.notEqual(await page.inputValue('[data-c="high"]'), await page.inputValue('[data-c="low"]'));
   await expand("high");
   await page.fill('[data-c="high"]', "F0a");
   await page.check('[data-line-width="high"][value="2"]');
@@ -439,6 +569,36 @@ async function checkPlotTypes(page) {
   assert.deepEqual(checks, { line: 0, linemarkers: 0, step: 1, curved: 2, dots: 0,
     histogram: "Histogram", area: "Area", baseline: "Baseline", bars: "Bar", candles: "Candlestick",
     band: 0, cloud: 0 });
+
+  const custom = await page.evaluate(async () => {
+    const { registerIndicator } = await import("./lib/indicators.js");
+    const def = registerIndicator({
+      id: "custom:plottest", name: "Test plots", overlay: false,
+      outputs: [
+        { key: "price", kind: "candles", color: "#009688" },
+        { key: "osc", kind: "area", gradient: true, colorBy: "value", baseValue: 5, color: "#123456", downColor: "#abcdef" },
+        { key: "slope", kind: "line", colorBy: "direction", color: "#123456", downColor: "#abcdef" },
+      ],
+      calc(bars) {
+        const values = bars.map((_, i) => [5, 1, 8, NaN, 9][i % 5]);
+        return { price: bars, osc: values, slope: values };
+      },
+    });
+    const p = app.active, uid = p.addIndicator(def.id);
+    const [price, osc, slope] = p.indSeries.get(uid).series.map(s => s.data());
+    const result = {
+      wicks: price[4].high === p.shown[4].high && price[4].low === p.shown[4].low,
+      close: p.indResults[uid].price[4] === price[4].close,
+      area: [osc[0].lineColor, osc[1].lineColor, osc[2].topColor, osc[3].bottomColor],
+      slope: [slope[0].color, slope[1].color],
+    };
+    p.removeIndicator(uid);
+    return result;
+  });
+  assert.deepEqual(custom, {
+    wicks: true, close: true, slope: ["#abcdef", "#123456"],
+    area: ["#123456", "#abcdef", "rgba(0,0,0,0)", "rgba(0,0,0,0)"],
+  });
 }
 
 async function checkEhlers(page) {
@@ -552,6 +712,64 @@ async function checkZigZag(page) {
     app.active.render(true);
     app.persist();
   });
+}
+
+async function checkTimeframeSwitch(page) {
+  const result = await page.evaluate(async () => {
+    const { api } = await import("./js/api.js");
+    const p = app.active;
+    p.stopLive();
+    const saved = { cfg: p.cfg, bars: p.bars, mtf: p.mtf, mtfLoading: p.mtfLoading };
+    const original = api.candles;
+    const frames = [];
+    const painted = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const inspect = () => {
+      // Check the chart itself: the registry alone cannot reveal leaked lines.
+      const expected = new Set([p.main, p.volume, ...[...p.indSeries.values()].flatMap(plot => plot.series)]);
+      const times = new Set(p.times);
+      const actual = p.chart.panes().flatMap(pane => pane.getSeries());
+      return {
+        extra: actual.filter(s => !expected.has(s)).length,
+        stale: actual.some(s => s.data().some(row => !times.has(row.time))),
+        hourly: p.indSeries.has("hourly"),
+        error: !!p.indResults.hourly.error,
+      };
+    };
+    try {
+      p.cfg = { ...p.cfg, indicators: [
+        { uid: "ehlers", id: "ehlersstochastic" },
+        { uid: "hourly", id: "adaptivestochastic", tf: "1h" },
+        { uid: "after", id: "rsi" },
+        { uid: "overlay", id: "ema" },
+      ] };
+      for (const tf of ["1h", "1D", "1h", "1D", "1h"]) {
+        p.cfg.tf = tf;
+        p.bars = Array.from({ length: 160 }, (_, i) => {
+          const close = 250 + Math.sin(i / 5);
+          return { time: 1704067200 + i * (tf === "1D" ? 86400 : 3600),
+            open: close, close, high: close + 1, low: close - 1, volume: 100 };
+        });
+        p.mtf = {};
+        p.mtfLoading = {};
+        p.render(true);
+        await painted();
+        frames.push(inspect());
+      }
+      p.cfg.indicators[1].tf = "1D";
+      api.candles = () => { throw new Error("Synchronous provider failure"); };
+      p.render(true);
+      await painted();
+      frames.push(inspect());
+      return frames;
+    } finally {
+      api.candles = original;
+      Object.assign(p, saved);
+      p.render(true);
+    }
+  });
+  const visible = { extra: 0, stale: false, hourly: true, error: false };
+  const unavailable = { extra: 0, stale: false, hourly: false, error: true };
+  assert.deepEqual(result, [visible, unavailable, visible, unavailable, visible, unavailable]);
 }
 
 async function checkHourlyIndicator(page) {
@@ -717,6 +935,58 @@ async function checkLiveChart(page) {
     assert.equal(view.volume, 555);
     assert.deepEqual(view.history, { from: 710, to: 810 });
   }
+
+  const latest = page.locator(".pane.active .chart-latest");
+  const view = () => page.evaluate(() => {
+    const pane = app.active;
+    const ts = pane.chart.timeScale();
+    return {
+      margin: ts.getVisibleLogicalRange().to - ts.timeToIndex(pane.times.at(-1), false),
+      spacing: ts.options().barSpacing,
+      price: pane.main.priceScale().getVisibleRange(),
+      offset: ts.scrollPosition(),
+      replay: pane.replay?.index,
+    };
+  });
+  const history = await view();
+  assert.ok(history.margin < 0);
+  await latest.click();
+  await latest.waitFor({ state: "hidden" });
+  const end = await view();
+  assert.ok(Math.abs(end.margin - 8) < 0.01);
+  assert.equal(end.spacing, history.spacing);
+  assert.deepEqual(end.price, history.price);
+
+  // The target is the current replay candle even with future indicator points.
+  await page.evaluate(() => {
+    const pane = app.active;
+    pane.cfg.indicators.push({ uid: "forward", id: "ichimoku", params: {} });
+    pane.startReplay(500);
+    pane.chart.timeScale().setVisibleLogicalRange({ from: 200, to: 282 });
+  });
+  await latest.waitFor();
+  const replayHistory = await view();
+  await latest.click();
+  await latest.waitFor({ state: "hidden" });
+  const replayEnd = await view();
+  assert.equal(replayEnd.replay, 500);
+  assert.ok(replayEnd.offset < 0 && Math.abs(replayEnd.margin - 8) < 0.01);
+  assert.equal(replayEnd.spacing, replayHistory.spacing);
+  await page.selectOption('.replay-bar [data-r="speed"]', "5");
+  for (const [language, back, exit] of [["en", "Step back", "Exit"], ["ru", "Назад", "Выход"]]) {
+    await page.evaluate(() => app.openSettings());
+    await page.selectOption("#sLang", language);
+    await page.click("#modalCard [data-ok]");
+    assert.equal(await page.getAttribute('.replay-bar [data-r="back"]', "title"), back);
+    assert.equal(await page.textContent('.replay-bar [data-r="exit"]'), exit);
+    assert.equal(await page.inputValue('.replay-bar [data-r="speed"]'), "5");
+    assert.equal((await view()).replay, 500);
+  }
+  await page.evaluate(() => {
+    app.active.cfg.indicators.pop();
+    app.active.stopReplay();
+    app.active.stopLive();
+  });
 }
 
 function respondISS(u) {
@@ -769,11 +1039,54 @@ function respondISS(u) {
     ],
   };
 }
+async function checkCandleArchive(browser) {
+  if (!process.getBuiltinModule?.("node:sqlite")) return;
+  const dir = await mkdtemp(join(tmpdir(), "qt-archive-"));
+  try {
+    for (const mode of ["cold", "warm", "failed"]) {
+      const local = await preview({ proxy: true, cacheFile: join(dir, "cache.db") });
+      const page = await browser.newPage({ serviceWorkers: "block" });
+      try {
+        const dates = [], states = [];
+        page.on("response", r => {
+          if (r.url().includes("__ohlcv?")) states.push(r.headers()["x-qt-cache"]);
+        });
+        await page.route("**/*", route => {
+          const u = new URL(route.request().url());
+          if (!u.href.startsWith(local.url)) return route.abort();
+          if (u.pathname === "/__ohlcv" && mode === "failed") return route.abort();
+          if (u.pathname !== "/__preview") return route.continue();
+          const target = new URL(u.searchParams.get("url"));
+          if (target.pathname.endsWith("/candles.json")) dates.push(target.searchParams.get("from"));
+          return route.fulfill({ json: [{}, respondISS(target)] });
+        });
+        await page.goto(local.url);
+        await page.waitForFunction(() => window.app?.active.bars.length === 1000, null, {timeout: 8000});
+        if (mode === "cold") {
+          await page.waitForFunction(() => performance.getEntriesByType("resource")
+            .filter(r => r.name.includes("__ohlcv?")).length >= 2, null, {timeout: 5000});
+          assert.deepEqual(states, ["MISS", "STORED"]);
+        }
+        if (mode === "warm") {
+          assert.deepEqual(states, ["HIT"]);
+          assert.ok(dates.length && dates.every(d => d === "2026-09-01"));
+          await page.evaluate(async () => (await import("./browser/providers.js")).clearHistory());
+        } else assert.ok(dates.some(d => d < "2026-09-01"));
+      } finally {
+        await page.close();
+        local.server.closeAllConnections();
+        await new Promise(resolve => local.server.close(resolve));
+      }
+    }
+    console.log("Passed: SQLite candles across profiles, fresh trading date and cache-outage fallback");
+  } finally { await rm(dir, {recursive: true, force: true}); }
+}
+
 let browser;
 try {
   const path = "__preview?url=" + encodeURIComponent("https://iss.moex.com/iss/securities/SBER.json");
   assert.equal((await fetch(url + path)).status, 404);
-  const local = await preview({ proxy: true });
+  const local = await preview({ proxy: true, cacheFile: null });
   try {
     assert.equal((await fetch(local.url + path, { method: "POST" })).status, 403);
     assert.equal(
@@ -787,6 +1100,7 @@ try {
     await new Promise((resolve) => local.server.close(resolve));
   }
   browser = await chromium.launch({ executablePath: process.env.QT_TEST_CHROMIUM || undefined });
+  await checkCandleArchive(browser);
   const page = await browser.newPage({
     viewport: { width: 1280, height: 800 },
     locale: "ru-RU",
@@ -799,6 +1113,7 @@ try {
   await page.route("**/*", (route) => {
     const address = route.request().url();
     const u = new URL(address);
+    if (u.pathname.endsWith("/__ohlcv")) unexpected.push(address);
     if (address.startsWith(url) && !address.includes("/api/")) return route.continue();
     if (u.hostname === "iss.moex.com")
       return route.fulfill({
@@ -832,6 +1147,8 @@ try {
   assert.equal(await page.evaluate(() => app.active.bars.length), 1000);
   assert.equal(await page.evaluate(() => app.active.provider), "MOEX ISS");
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+  await checkWatchlistMenu(page);
+  await checkIndicatorMenu(page);
   const historyRequests = [];
   const trackHistory = (request) => {
     const url = new URL(request.url());
@@ -892,11 +1209,14 @@ try {
   assert.ok(cryptoPages.length === 2 && cryptoPages[1] <= 5);
   await page.unroute(bybit);
   await checkLiveChart(page);
+  await checkTimeframeSwitch(page);
   await checkHourlyIndicator(page);
   await checkZigZag(page);
   await checkEhlers(page);
+  await checkDrawingSettings(page);
   await checkLineStyles(page);
   await checkPlotTypes(page);
+  await (await import("./test-ai-ui.js")).checkAssistant(page);
   await page.context().setOffline(true);
   await page.reload();
   await main();
@@ -939,6 +1259,26 @@ try {
   await click("#snapshotSave");
   await esc();
   await click('[data-tab="tester"]');
+  await click("#tJS");
+  assert.equal(await page.locator("#jsInputs input").count(),3);
+  const example = await page.inputValue("#jsCode");
+  await page.fill("#jsCode",example + `
+    if (typeof fetch !== "undefined" || typeof document !== "undefined") throw Error("sandbox");
+    if (barIndex === 10) plotshape("BUY",low[0]);
+    bgcolor("#2962ff11");
+    plot(timeframe("1h").close,"Hour");
+    if (!barIndex) log("Started");`);
+  await click("#tRun");
+  await page.waitForSelector("#tEq");
+  assert.equal(await page.evaluate(() => app.active.strategyVisuals.plots.length),3);
+  assert.equal(await page.evaluate(() => app.active.strategyVisuals.shapes.length),1);
+  await click('[data-view="Quant checks"]');
+  await click("[data-run]");
+  await page.waitForSelector(".quant-verdict");
+  await click("#tClear");
+  assert.equal(await page.evaluate(() => app.active.strategyVisuals),null);
+  await click('[data-view="Strategy"]');
+  await click("#tBuilder");
   await click("#tRun");
   await page.waitForSelector("#tEq");
   await click('[data-view="Statistics"]');
@@ -1094,6 +1434,14 @@ try {
   assert.ok(settings.workspaces["My workspace"]);
   assert.ok(!JSON.stringify(settings).includes("relay.example.org"));
   assert.ok(!JSON.stringify(settings).includes("MOEX test"));
+  const full = await page.evaluate(async () => {
+    const { snapshot, parseBackup } = await import("./js/terminal-backup.js");
+    const data = parseBackup(JSON.stringify(await snapshot(app)));
+    return [!!data.state.workspaces["My workspace"], data.imports.some(i => i.info.name === "PRICES"),
+      data.custom.some(i => i.file === "ema-ribbon-squeeze.js"), data.alerts.length > 0,
+      data.sources.address.includes("relay.example.org")];
+  });
+  assert.deepEqual(full, [true, true, true, true, true]);
   settings.settings.zone = "UTC";
   page.once("dialog", (dialog) => dialog.accept());
   await Promise.all([
@@ -1237,6 +1585,7 @@ try {
   await blocked.close();
   assert.deepEqual(unexpected, []);
   assert.deepEqual(errors, []);
+  await (await import("./test-terminal-backup.js")).checkTerminalBackup(browser, url);
   console.log(
     "Passed: static subpath, IndexedDB, offline reload, settings export/import, blocked ISS recovery, MOEX Passport and access markers, proxy routing, CSV, custom scripts, assets, Russian localization, HowTo, symbol browser, instrument tabs, workspace persistence, reload, templates, strategy report, drafts, alerts, live chart scaling, chart actions, replay, responsive toolbar",
   );

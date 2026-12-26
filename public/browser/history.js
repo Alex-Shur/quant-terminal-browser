@@ -1,6 +1,76 @@
 // Reuse only complete, continuous date ranges. Keep the original creation date
 // when expanding a series so that exchange corrections are eventually picked up.
 import { historyVersion, recall, remember } from "./store.js";
+import { localURL, unverifiedMOEX } from "./sources.js";
+import { t } from "../js/i18n.js";
+
+// Only the local market server advertises this endpoint. Never send history to
+// a configured third-party proxy. Keep IndexedDB first, including on GitHub Pages.
+const archive = localURL && document.querySelector('meta[name="qt-ohlcv-cache"]')?.content === "1"
+  ? new URL("../__ohlcv", import.meta.url).href : "";
+let retryAfter = 0;
+const writes = new Set();
+
+async function archiveRequest(key, value) {
+  if (!archive || Date.now() < retryAfter) return;
+  try {
+    let path = "/clear";
+    if (key) {
+      const parts = JSON.parse(key);
+      // A local port is not a market. Keep different providers and boards separate.
+      if (parts[1].startsWith(localURL + "?")) parts[1] = new URL(parts[1]).searchParams.get("url");
+      const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(parts)));
+      path = "?key=" + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+    }
+    const response = await fetch(archive + path, {
+      method: value || !key ? "POST" : "GET",
+      headers: { "X-QT": "1", ...(value && { "Content-Type": "application/json" }) },
+      body: value ? JSON.stringify(value) : undefined,
+      cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
+      signal: AbortSignal.timeout(value ? 5000 : 1200),
+    });
+    if (!response.ok) throw Error("Archive unavailable");
+    if (response.status === 200 && !value && key) return await response.json();
+  } catch {
+    retryAfter = Date.now() + 30000;
+    if (!key) throw Error(t("Could not clear the shared SQLite cache"));
+  }
+}
+
+export async function clearArchive() {
+  if (!archive) return;
+  await Promise.allSettled([...writes]);
+  retryAfter = 0;
+  await archiveRequest(null);
+}
+
+async function loadHistory(key, usable) {
+  const version = historyVersion;
+  const entry = await recall(key);
+  if (!archive || usable(entry?.value)) return entry;
+  const value = await archiveRequest(key);
+  if (version !== historyVersion || !usable(value)) return;
+  await remember(key, current => usable(current) ? null : value);
+  return { at: Date.now(), value };
+}
+
+async function saveHistory(key, merge) {
+  if (!archive) return remember(key, merge);
+  const version = historyVersion;
+  let next, merged = false;
+  await remember(key, current => {
+    merged = true;
+    next = merge(current);
+    return next;
+  });
+  if (version !== historyVersion || (key.startsWith('["moex:') && unverifiedMOEX)) return;
+  if (!merged) next = merge(null); // browser storage may be unavailable
+  if (next) {
+    const write = archiveRequest(key, next);
+    writes.add(write);
+    void write.finally(() => writes.delete(write));
+  }
+}
 
 const maxAge = 30 * 86400_000;
 const maxBars = 120000;
@@ -45,7 +115,7 @@ export async function dateHistory(key, midnight) {
     record.from < record.until &&
     record.bars[0].time >= midnight(record.from) &&
     record.bars.at(-1).time < midnight(record.until);
-  const old = (await recall(key))?.value;
+  const old = (await loadHistory(key, usable))?.value;
   const saved = usable(old) ? old : null;
   const added = [];
   const slice = (rows, from, until) => {
@@ -69,7 +139,7 @@ export async function dateHistory(key, midnight) {
     },
     async commit() {
       if (!added.length || version !== historyVersion) return;
-      await remember(key, (current) => {
+      await saveHistory(key, (current) => {
         // Other charts may have extended the same series while our pages loaded.
         const pieces = [...added];
         const existing = usable(current) ? current : null;
@@ -119,7 +189,7 @@ export async function pagedHistory(
   const initialKey = key();
   // Do not open an archive for every quote or short live-price poll.
   const persist = want >= 200;
-  const entry = persist ? await recall(initialKey) : null;
+  const entry = persist ? await loadHistory(initialKey, valid) : null;
   let previous = valid(entry?.value) ? entry.value : null;
   const rows = new Map();
   let before,
@@ -181,7 +251,7 @@ export async function pagedHistory(
       )
         return out;
     }
-    await remember(venue, (current) => {
+    await saveHistory(venue, (current) => {
       let since = Date.now(),
         bars = closed;
       if (valid(current)) {

@@ -2,7 +2,11 @@ import { t } from "./i18n.js";
 import { esc, fmtPct } from "./api.js";
 
 // The worker has the built-in indicators. User-authored modules live in the page.
-async function runChecks({ bars, strat, subBars }) {
+async function runChecks({ bars, strat, subBars, tf, symbol }) {
+  if (strat.kind === "js") {
+    const {runJS} = await import("./strategy-runner.js");
+    return runJS({bars,strat,subBars,tf,symbol,checks:true});
+  }
   if (!globalThis.Worker || JSON.stringify(strat).includes("custom:")) {
     const { quantChecks } = await import("../lib/strategy-checks.js");
     return quantChecks(bars, strat, { subBars });
@@ -82,17 +86,17 @@ function render(q) {
           })
         : "";
     html += `<h4>${t("Walk-forward")}</h4><p class="hint-text">${t("Positive periods")} · ${wf.positiveFolds} / ${wf.folds.length}</p>
-      <table class="t"><thead><tr><th class="l">${t("Stretch")}</th><th>${t("Settings picked")}</th><th>${t("Return")}</th><th>${t("Sharpe")}</th></tr></thead><tbody>${wf.folds.map((f) => `<tr><td class="l">${day(f.from)} to ${day(f.to)}</td><td>${f.chosen.join(" / ") || "as set"}</td><td class="${f.testReturnPct >= 0 ? "up" : "down"}">${fmtPct(f.testReturnPct)}</td><td>${f.testSharpe.toFixed(2)}</td></tr>`).join("")}</tbody></table>`;
+      <table class="t"><thead><tr><th class="l">${t("Stretch")}</th><th>${t("Settings picked")}</th><th>${t("Return")}</th><th>${t("Sharpe")}</th></tr></thead><tbody>${wf.folds.map((f) => `<tr><td class="l">${day(f.from)} to ${day(f.to)}</td><td>${esc(f.chosen.join(" / ") || "as set")}</td><td class="${f.testReturnPct >= 0 ? "up" : "down"}">${fmtPct(f.testReturnPct)}</td><td>${f.testSharpe.toFixed(2)}</td></tr>`).join("")}</tbody></table>`;
   }
 
   if (q.tunables.length === 2) {
     const [a, b] = q.tunables;
     const cell = (v) => q.variants.find((x) => x.values[0] === v[0] && x.values[1] === v[1]);
     html += `<h4>${t("Nearby settings")}</h4><p class="hint-text">${t("Net return for each combination of parameters. Your choice is outlined.")}</p>
-      <table class="t heat"><thead><tr><th class="l">${esc(a.label)} \\ ${esc(b.label)}</th>${b.values.map((v) => `<th>${v}</th>`).join("")}</tr></thead><tbody>${a.values
+      <table class="t heat"><thead><tr><th class="l">${esc(a.label)} \\ ${esc(b.label)}</th>${b.values.map((v) => `<th>${esc(v)}</th>`).join("")}</tr></thead><tbody>${a.values
         .map(
           (va) =>
-            `<tr><td class="l"><b>${va}</b></td>${b.values
+            `<tr><td class="l"><b>${esc(va)}</b></td>${b.values
               .map((vb) => {
                 const v = cell([va, vb]);
                 const n = v?.netPct ?? 0,
@@ -106,7 +110,7 @@ function render(q) {
         .join("")}</tbody></table>`;
   } else if (q.tunables.length === 1) {
     const [a] = q.tunables;
-    html += `<h4>${t("Nearby settings")}</h4><table class="t"><thead><tr><th class="l">${esc(a.label)}</th>${q.variants.map((v) => `<th>${v.values[0]}${v.isBase ? " (yours)" : ""}</th>`).join("")}</tr></thead><tbody><tr><td class="l">${t("Net return")}</td>${q.variants.map((v) => `<td class="${v.netPct >= 0 ? "up" : "down"}">${fmtPct(v.netPct)}</td>`).join("")}</tr></tbody></table>`;
+    html += `<h4>${t("Nearby settings")}</h4><table class="t"><thead><tr><th class="l">${esc(a.label)}</th>${q.variants.map((v) => `<th>${esc(v.values[0])}${v.isBase ? " (yours)" : ""}</th>`).join("")}</tr></thead><tbody><tr><td class="l">${t("Net return")}</td>${q.variants.map((v) => `<td class="${v.netPct >= 0 ? "up" : "down"}">${fmtPct(v.netPct)}</td>`).join("")}</tr></tbody></table>`;
   }
 
   const mc = q.monteCarlo;

@@ -127,6 +127,16 @@
   <path d="M9 3v18" />
   <path d="M15 3v18" />
 </symbol>
+<symbol id="stop" viewBox="0 0 24 24">
+  <rect x="4" y="4" width="16" height="16" rx="2" fill="currentColor" stroke="none" />
+</symbol>
+<symbol id="send" viewBox="0 0 24 24">
+  <path fill="currentColor" stroke="none" d="M21.8 2.2a1 1 0 0 0-1.1-.2L2.5 9.5a1 1 0 0 0 .1 1.9l6.1 2 8.6-7-7 8.6 2.1 6.4a1 1 0 0 0 1.9.1L22 3.3a1 1 0 0 0-.2-1.1Z" />
+</symbol>
+<symbol id="copy" viewBox="0 0 24 24">
+  <rect x="8" y="8" width="13" height="13" rx="2.5" />
+  <path d="M5 16a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2" />
+</symbol>
 <symbol id="check" viewBox="0 0 24 24">
   <path d="M20 6 9 17l-5-5" />
 </symbol>

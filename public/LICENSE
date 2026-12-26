@@ -1,21 +1,104 @@
-MIT License
+Quant Terminal Community License 1.0
 
-Copyright (c) 2026 Lewis Jackson
+Copyright (c) 2026 Alex Shurenberg
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+1. Scope
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+"Terminal" means Quant Terminal Browser. "Covered Material" means the original
+code, documentation and assets in this distribution that Alex Shurenberg or
+another copyright holder expressly offers under this license, including their
+copyrightable changes to existing files. Each such holder is a "Licensor"
+only for the rights they control.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+The original Quant Terminal by Lewis Jackson remains under MIT. Prior MIT
+grants, including those for earlier versions of this project, remain in
+effect. See LICENSE-MIT for the earlier MIT notice and permission terms.
+Third-party material and files with separate license notices retain their
+own terms. See NOTICE for credits and component licenses. In mixed files
+this license covers only the contributions offered under it. It does not
+limit rights granted independently under MIT or any other license.
+
+2. Free community use
+
+Subject to these terms, each Licensor grants you a worldwide, royalty-free,
+non-exclusive license for the duration of their copyright to use, study,
+copy, modify, distribute and host the Covered Material for noncommercial
+purposes. You may carry out the activities expressly permitted below even
+when they generate income as specified.
+
+You may use the Terminal for personal analysis, education, research and
+testing. You may analyze, manage and trade your own funds as an individual
+and keep any profits. You may publish your own analysis. You may share
+copies and modifications for free and operate a free public instance,
+subject to sections 4 and 5.
+
+You may accept voluntary donations that give donors no preferential access,
+features, services or other benefits in exchange.
+
+3. Independent indicators and strategies
+
+You may create, test, advertise, distribute, license and SELL your own
+independent indicators and trading strategies for the Terminal, including
+for a one-time fee or a subscription. You may use the Terminal to develop,
+demonstrate and support those products. You set their prices and license
+terms and may keep their source code private. No royalty, revenue share or
+separate permission from a Licensor is required under this license.
+
+An independent indicator or strategy is a separately supplied work that
+does not incorporate or modify Covered Material. Calling the Terminal's
+APIs, using its script or strategy formats, or requiring the Terminal to
+run does not by itself make a work part of the Terminal. This exception
+does not cover a paid copy, fork, bundle or hosted instance of the Terminal.
+You may direct customers to a separate free copy of the Terminal. You must
+have the necessary rights to any third-party content in your product.
+
+4. Commercial restrictions
+
+Except as permitted in sections 2 and 3, you may not use Covered Material
+for commercial purposes, directly or indirectly. In particular you may not
+
+- sell, rent, sublicense for a fee or otherwise charge for the Terminal,
+  a modified version, any of its features or access to it
+- offer it as a paid hosted service, place it behind a paid membership,
+  monetize it through advertising or include it in a paid bundle
+- integrate it into a commercial product or provide a commercial white-label
+  version, even if the Terminal itself is listed as free
+- use it for business operations such as brokerage, professional management
+  of other people's funds or institutional trading.
+
+5. Sharing and hosting
+
+When you distribute Covered Material or make it available as a hosted
+service, you must provide it free of charge, preserve copyright, attribution
+and license notices, and provide this license, LICENSE-MIT, NOTICE and the
+applicable third-party notices with the copy or through accessible links
+on the service.
+
+Identify your changes and their dates. License your modifications to Covered
+Material under this same license without additional restrictions. Give
+recipients and users free access to the corresponding editable source of
+the version you provide, including your changes and the scripts needed to
+build it, with the copy or through a clearly visible download link. Private
+changes that you neither distribute nor host for others need not be published.
+These requirements do not extend to independent works under section 3.
+
+6. Other rights and termination
+
+This license grants no rights to market data, external services, model
+weights or trademarks. Their respective terms apply. Nothing here restricts
+rights you have under applicable law without a license.
+
+Your rights under this license end automatically upon violation. They are
+automatically reinstated if you cure the violation within 30 days after
+first receiving notice of it from a Licensor. Termination does not affect
+the rights of recipients who comply with this license.
+
+7. Disclaimer
+
+To the extent permitted by law, the Covered Material is provided "as is",
+without any express or implied warranty, including merchantability, fitness
+for a particular purpose, accuracy or non-infringement. No Licensor is
+liable for losses or damages arising from its use, including trading losses
+or loss of data. The Terminal does not provide financial advice.
+
+The English text controls in case of differences with a translation.

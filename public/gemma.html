@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>AI Lab · Quant Terminal</title>
+    <link rel="icon" href="./icon.svg" />
+    <link rel="stylesheet" href="./gemma/lab.css" />
+    <script type="module" src="./gemma/lab.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap row">
+        <a class="brand row" href="./"
+          ><img src="./icon.svg" width="27" height="27" alt="" />Quant Terminal</a
+        >
+        <span class="slash">/</span><span class="sub">AI Lab</span>
+        <a class="right back" href="./">К терминалу ↗</a>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="row heading">
+        <div>
+          <h1>Gemma 4 и MoE</h1>
+          <p>Локальный тест в браузере · LiteRT-LM и wllama</p>
+        </div>
+        <button id="gpu" class="pill right" aria-controls="diagnostics" aria-expanded="false">
+          <i></i><span>Проверка WebGPU…</span> ⌄
+        </button>
+      </div>
+      <section id="diagnostics" hidden>
+        <div class="row">
+          <b>Диагностика WebGPU</b><button id="retry" class="right minor">Проверить ещё раз</button>
+        </div>
+        <p id="gpuNote"></p>
+        <div id="features"></div>
+        <small
+          >Выбор адаптера делает браузер. CUDA не требуется. Размер буфера не равен объёму свободной
+          VRAM. При отсутствии адаптера проверьте аппаратное ускорение и <code>chrome://gpu</code> или
+          <code>about:support</code>.</small
+        >
+      </section>
+      <div class="grid">
+        <section class="config">
+          <h2>Параметры модели</h2>
+          <fieldset id="setup">
+            <legend>Движок</legend>
+            <select id="engine" aria-label="Движок">
+              <option value="litert">LiteRT-LM · WebGPU</option>
+              <option value="wllama">wllama · GGUF</option>
+            </select>
+            <div class="row"><small id="build"></small></div>
+            <small id="wNote" hidden></small>
+            <div class="row"><small>Модель</small></div>
+            <div class="pair">
+              <label class="choice"
+                ><input type="radio" name="model" value="E2B" checked /><b>E2B</b
+                ><small id="sizeE2B">2,39 ГБ</small></label
+              >
+              <label class="choice"
+                ><input type="radio" name="model" value="E4B" /><b>E4B</b
+                ><small id="sizeE4B">3,36 ГБ</small></label
+              >
+              <label class="choice" hidden>
+                <input type="radio" name="model" value="LFM2" /><b>LFM2</b><small>8B-A1B · MoE</small
+                ><small id="sizeLFM2"></small>
+              </label>
+              <label class="choice" hidden>
+                <input type="radio" name="model" value="LFM2.5" /><b>LFM2.5</b
+                ><small>8B-A1B · MoE</small><small id="sizeLFM2.5"></small>
+              </label>
+              <label class="choice" hidden>
+                <input type="radio" name="model" value="MiniCPM5" /><b>MiniCPM5</b
+                ><small>15B-A2.5B · MoE</small><small id="sizeMiniCPM5"></small>
+              </label>
+            </div>
+            <div class="pair">
+              <label
+                >Контекст<select id="context">
+                  <option value="8192">8 192</option>
+                  <option value="16384">16 384</option>
+                  <option value="32768">32 768</option>
+                </select></label
+              >
+              <label
+                >Макс. вывод<select id="output">
+                  <option>256</option>
+                  <option selected>512</option>
+                  <option>1024</option>
+                  <option>2048</option>
+                </select></label
+              >
+            </div>
+            <label class="switch"
+              ><span id="visionLabel">Изображения</span><input id="vision" type="checkbox" checked
+            /></label>
+            <label class="switch"
+              >Кешировать модель<input id="useCache" type="checkbox" checked
+            /></label>
+          </fieldset>
+          <div class="loadArea">
+            <button id="load" class="primary" disabled>Загрузить E2B</button>
+            <progress id="progress" max="1" hidden></progress>
+            <div class="row status">
+              <span id="status" role="status">Модель не загружена</span
+              ><span id="clock" class="right"></span>
+            </div>
+            <p id="error" role="alert" hidden></p>
+            <div class="row">
+              <small id="cacheStatus">Кеш не проверен</small
+              ><button class="minor right" id="removeCache" hidden>Удалить из кеша</button>
+            </div>
+            <details id="source">
+              <summary>Выбрать локальный файл модели</summary>
+              <p>
+                Можно выбрать скачанный файл
+                <a id="weights" target="_blank" rel="noopener noreferrer">с Hugging Face ↗</a> вместо
+                загрузки по сети.
+              </p>
+              <p id="fileHint" hidden></p>
+              <input id="local" type="file" accept=".litertlm" />
+              <button id="forget" class="minor" hidden>Отменить выбор</button>
+            </details>
+          </div>
+          <small
+            >wllama входит в терминал. LiteRT загружается с jsDelivr, веса моделей — с Hugging Face или с устройства. Текст и изображения
+            обрабатываются на устройстве.</small
+          >
+        </section>
+        <section class="work">
+          <div class="row">
+            <h2>Тестовый запрос</h2>
+            <button id="clear" class="minor right">Очистить</button>
+          </div>
+          <div id="presets" class="row">
+            <button data-test="ru">Русский язык</button>
+            <button data-test="tool">Вызов функции</button>
+            <button data-test="image">График</button>
+            <button data-test="long">Длинный контекст</button>
+          </div>
+          <div class="editor">
+            <div id="preview" hidden>
+              <img alt="Вложение к запросу" /><button
+                class="minor"
+                id="drop"
+                title="Убрать изображение"
+                aria-label="Убрать изображение"
+              >
+                ×
+              </button>
+            </div>
+            <textarea
+              id="prompt"
+              rows="4"
+              placeholder="Напишите запрос или выберите тест выше…"
+              aria-label="Запрос"
+            ></textarea>
+            <div class="row actions">
+              <input type="file" id="image" hidden accept="image/png,image/jpeg" />
+              <button id="attach" class="minor" title="Прикрепить PNG или JPEG">＋ Снимок</button>
+              <span id="length" class="sub"></span>
+              <button id="run" class="primary right" disabled title="Ctrl + Enter">▶ Запустить</button>
+            </div>
+          </div>
+          <div id="flags" class="row">
+            <label><input id="stream" type="checkbox" checked /> Streaming</label>
+            <label><input id="thinking" type="checkbox" /> Thinking</label>
+            <label title="Доступна одна локальная функция с тестовыми данными"
+              ><input id="tools" type="checkbox" /> Tools</label
+            >
+          </div>
+          <small id="thinkingNote" hidden
+            >В LFM2.5 Thinking включён всегда. На обдумывание и ответ отводится общий лимит
+            «Макс. вывод». По умолчанию это 2 048 токенов.</small
+          >
+          <small id="hint"></small>
+          <div class="row resultHead">
+            <h2>Ответ</h2>
+            <span id="runtime"></span
+            ><button id="copy" class="minor right" disabled>Скопировать</button>
+          </div>
+          <div id="toolLog" hidden></div>
+          <div id="answer" tabindex="0" aria-label="Ответ модели"></div>
+          <div class="metrics">
+            <div>Первый токен<b id="first">—</b></div>
+            <div>Скорость<b id="speed">—</b></div>
+            <div>Ввод / вывод<b id="tokens">—</b></div>
+            <div>Время запроса<b id="elapsed">—</b></div>
+          </div>
+        </section>
+      </div>
+      <section class="history">
+        <div class="row">
+          <h2>Сравнение запусков</h2>
+          <button id="export" class="right minor" disabled>↓ JSON</button
+          ><button id="reset" class="minor" disabled>Сбросить</button>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Движок</th>
+                <th>Модель</th>
+                <th>Тест</th>
+                <th>Streaming</th>
+                <th>Контекст</th>
+                <th>Загрузка</th>
+                <th>Первый токен</th>
+                <th>Токенов/с</th>
+                <th>Ввод / вывод</th>
+                <th>Время</th>
+              </tr>
+            </thead>
+            <tbody id="results"></tbody>
+          </table>
+        </div>
+        <p id="empty">
+          Повторите один тест с разными моделями или движками. Результаты останутся до перезагрузки страницы.
+        </p>
+        <small
+          >Каждый запуск начинает новый диалог. При вызове функции скорость и токены относятся к
+          последнему ответу, время — ко всему запросу. Экспорт содержит метрики без текста и
+          изображений.</small
+        >
+      </section>
+    </main>
+  </body>
+</html>

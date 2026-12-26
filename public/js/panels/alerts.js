@@ -41,7 +41,7 @@ export function alertsPanel(app, side, showSide) {
         .slice(0, 30)
         .map(
           (e) =>
-            `<div class="card"><div>${esc(e.text)}</div><div class="sub">${new Date(e.at).toLocaleString()}${e.webhook ? ` · webhook ${esc(e.webhook)}` : ""}</div></div>`,
+            `<div class="card"><div>${esc(e.text)}</div><div class="sub">${new Date(e.at).toLocaleString(document.documentElement.lang)}${e.webhook ? ` · webhook ${esc(e.webhook)}` : ""}</div></div>`,
         )
         .join("") || `<div class="pad hint-text">${t("Nothing has fired yet.")}</div>`;
     $("#alList").onclick = async (e) => {

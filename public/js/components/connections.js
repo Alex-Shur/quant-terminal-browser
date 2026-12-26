@@ -36,7 +36,7 @@ export function sourceSettingsHtml() {
       </div>
       <p class="hint-text">${t("Requests go directly to each source unless selected below. Only use a proxy you trust. It can read and change market data.")}</p>
       <label class="field">${t("Proxy URL")}<input class="in" id="proxyUrl" type="url" autocomplete="off" placeholder="https://example.org/proxy?url={url}"></label>
-      <p class="hint-text" id="previewNote" hidden>${t("Local test proxy. If the MOEX certificate is not trusted, the proxy can read public ISS data without verifying it.")}</p>
+      <p class="hint-text" id="previewNote" hidden>${t("Local proxy may skip certificate checks for public MOEX ISS and six MOEX RSS feeds. Data may be altered in transit.")}</p>
       <div class="proxy-picks">${sources.map(([id, name]) => `<label><input type="checkbox" data-proxy="${id}">${name}</label>`).join("")}</div>
       <p class="hint-text">${t("Only public HTTPS requests use the proxy. Changing these options reloads the tab. Save drafts first.")}</p>
       <div id="proxyError" role="alert" class="down"></div>
@@ -50,6 +50,7 @@ export function bindSourceSettings(card) {
   const url = card.querySelector("#proxyUrl");
   const inputs = [...card.querySelectorAll("[data-proxy]")];
   const moex = inputs.find((input) => input.dataset.proxy === "moex");
+  const moexRss = inputs.find((input) => input.dataset.proxy === "moexrss");
   passport.checked = moexPassport;
   url.value = proxy.address;
   for (const input of inputs) input.checked = proxy.selected.includes(input.dataset.proxy);
@@ -62,7 +63,7 @@ export function bindSourceSettings(card) {
   };
   const display = () => {
     const preview = Boolean(localURL) && url.value.trim() === localURL;
-    card.querySelector("#previewNote").hidden = !preview || passport.checked;
+    card.querySelector("#previewNote").hidden = !preview || (passport.checked && !moexRss.checked);
     for (const input of inputs) {
       input.disabled =
         (input === moex && passport.checked) || (preview && !previewSources.has(input.dataset.proxy));
@@ -71,6 +72,7 @@ export function bindSourceSettings(card) {
     if (!passport.checked) moex.checked = useProxyForMOEX;
   };
   let revision = 0;
+  moexRss.onchange = display;
   passport.onchange = () => {
     revision++;
     result.textContent = "";

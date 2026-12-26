@@ -206,3 +206,11 @@
   #instrumentTabs > #howToBtn { padding: 0 6px; }
   #howToBtn svg { display: none; }
 }
+.guide-credits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px;
+  font-size: 12px;
+}
+.guide-credits a { color: var(--highlight); }

@@ -225,7 +225,7 @@ export function start(intervalMs = 15000) {
     evaluate()
       .catch(() => {})
       .finally(() => {
-        timer = setTimeout(tick, intervalMs);
+        if (timer !== null) timer = setTimeout(tick, intervalMs);
       });
   timer = setTimeout(tick, 2000);
 }
@@ -233,4 +233,5 @@ export function start(intervalMs = 15000) {
 export function stop() {
   clearTimeout(timer);
   timer = null;
+  return running?.catch(() => {});
 }

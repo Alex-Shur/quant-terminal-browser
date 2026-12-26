@@ -1,6 +1,6 @@
 import { read } from "./store.js";
 
-// Only public market reads are eligible. Webhooks, local files and sockets never
+// Only public data and web search are eligible. Webhooks, local files and sockets never
 // go through this route. The user must explicitly select every proxied source.
 export const sources = [
   ["yahoo", "Yahoo Finance", ["query1.finance.yahoo.com"]],
@@ -8,6 +8,9 @@ export const sources = [
   ["calendar", "Fair Economy", ["nfs.faireconomy.media"]],
   ["cointelegraph", "Cointelegraph RSS", ["cointelegraph.com"]],
   ["moex", "MOEX ISS", ["iss.moex.com"]],
+  ["moexrss", "MOEX RSS", ["www.moex.com"]],
+  ["finam", "Finam RSS", ["www.finam.ru"]],
+  ["finmarket", "Finmarket RSS", ["www.finmarket.ru"]],
   [
     "binance",
     "Binance",
@@ -18,6 +21,8 @@ export const sources = [
   ["coinbase", "Coinbase", ["api.exchange.coinbase.com"]],
   ["kraken", "Kraken", ["api.kraken.com"]],
   ["coingecko", "CoinGecko", ["api.coingecko.com"]],
+  ["duckduckgo", "DuckDuckGo", ["html.duckduckgo.com"]],
+  ["webfetch", "Web Fetch", []],
 ];
 
 const localPreview =
@@ -25,7 +30,8 @@ const localPreview =
   location.hostname === "127.0.0.1" &&
   document.querySelector('meta[name="qt-local-preview"]')?.content === "moex";
 export const localURL = localPreview ? new URL("../__preview", import.meta.url).href : "";
-export const previewSources = new Set(["moex", "yahoo", "nasdaq", "calendar", "cointelegraph"]);
+const newsSources = ["moexrss", "finam", "finmarket"];
+export const previewSources = new Set(["moex", ...newsSources, "yahoo", "nasdaq", "calendar", "cointelegraph"]);
 export let unverifiedMOEX = false;
 export const proxyKey = localPreview ? "preview-proxy" : "proxy";
 export function validateProxy(value) {
@@ -42,7 +48,7 @@ export function validateProxy(value) {
   return pattern;
 }
 
-export const proxy = read(proxyKey, { address: localURL, selected: localPreview ? ["moex"] : [] });
+export const proxy = read(proxyKey, { address: localURL, selected: localPreview ? ["moex", ...newsSources] : [] });
 // Ignore retired providers in settings saved by earlier versions.
 proxy.selected = proxy.selected.filter((id) => sources.some(([key]) => key === id));
 export const moexPassport = proxy.moexPassport === true;
@@ -68,6 +74,16 @@ export function marketURL(input, config = proxy) {
     !config.selected.includes(source[0])
   )
     return target.href;
+  return proxyURL(target, config);
+}
+
+// Keep page reads separate from market proxy choices and Passport credentials.
+export function pageProxy(input, config = proxy) {
+  if (!config.address || config.address === localURL || !config.selected.includes("webfetch")) return;
+  return proxyURL(new URL(input), config);
+}
+
+function proxyURL(target, config) {
   const pattern = validateProxy(config.address);
   if (pattern.includes("{url}")) return pattern.replace("{url}", encodeURIComponent(target.href));
   const endpoint = new URL(pattern);
@@ -97,7 +113,7 @@ export async function marketFetch(url, options = {}, config = proxy) {
   });
   if (
     localURL &&
-    request.startsWith(localURL + "?") &&
+    isISS(target) && request.startsWith(localURL + "?") &&
     response.headers.get("X-Preview-TLS") === "unverified"
   )
     unverifiedMOEX = true;

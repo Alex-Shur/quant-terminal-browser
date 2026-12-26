@@ -215,12 +215,14 @@ test('synthetic candles and direction use original intervals and restart after g
   assert.deepEqual(Object.keys(input), ['v', 'breaks']);
 });
 
-test('all JS examples in both HowTo guides pass the custom indicator validator', async () => {
+test('all custom indicator examples in both HowTo guides pass validation', async () => {
   for (const file of ['HowTo.md', 'HowTo.en.md']) {
     const guide = readFileSync(new URL('../public/' + file, import.meta.url), 'utf8');
     const examples = [...guide.matchAll(/```js\n([\s\S]*?)\n```/g)];
-    assert.equal(examples.length, 6);
+    assert.equal(examples.length, 8);
+    assert.equal(examples.filter(([,code])=>code.includes('export default')).length,6);
     for (const [, code] of examples) {
+      if (!code.includes('export default')) continue;
       const { default: def } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
       assert.deepEqual(I.indicatorProblems(def), [], file + ': ' + def.name);
     }
@@ -275,4 +277,23 @@ test('RSI Candle Colours: each candle takes the colour of the RSI zone it closed
   // custom indicators can colour candles the same way
   const ok = { name: 'Up red', outputs: [{ key: 'value' }], calc: (b) => ({ value: b.map((x) => x.close), barColors: b.map((x) => (x.close > x.open ? '#f00' : null)) }) };
   assert.deepEqual(I.indicatorProblems(ok), []);
+});
+
+test('chart tabs keep their own palette and custom output colours take precedence', () => {
+  const tab = { indicators: [{ id: 'ema' }] };
+  const other = { indicators: [] };
+  I.appendIndicator(other, { id: 'ema' });
+  I.appendIndicator(tab, { id: 'ema' });
+  assert.notEqual(tab.indicators[1].autoColors.value, other.indicators[0].autoColors.value);
+  const saved = JSON.parse(JSON.stringify(tab));
+  const id = 'custom:palette-test';
+  I.registerIndicator({ id, name: 'Palette', outputs: [{ key: 'a' }, { key: 'b', color: '#123456' }, { key: 'c' }],
+    calc: bars => ({ a: bars.map(b => b.high), b: bars.map(b => b.low), c: bars.map(b => b.close) }) });
+  I.appendIndicator(saved, { id });
+  const colors = saved.indicators.at(-1).autoColors;
+  assert.deepEqual(Object.keys(colors), ['a', 'c']);
+  assert.notEqual(colors.a, colors.c);
+  assert.equal(saved.indicatorColorIndex, 4);
+  I.appendIndicator(tab, { id: 'sma' });
+  assert.equal(tab.indicators.at(-1).autoColors.value, colors.a);
 });

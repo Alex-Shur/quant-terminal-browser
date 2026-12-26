@@ -1,5 +1,12 @@
-Quant Terminal
-Copyright (c) 2026 Lewis Jackson. MIT licence (see LICENSE).
+Quant Terminal Browser
+Copyright (c) 2026 Alex Shurenberg. Quant Terminal Community License 1.0
+for original contributions offered under LICENSE. See LICENSE.ru.md for
+the Russian translation. Earlier MIT grants remain in effect.
+Original Quant Terminal copyright (c) 2026 Lewis Jackson, MIT (LICENSE-MIT).
+
+Browser edition changes through 2026-12-26 include MOEX integration,
+local storage and proxies, the AI assistant, additional indicators,
+JavaScript strategy tools and documentation.
 
 This product includes TradingView Lightweight Charts(TM)
 (vendor/lightweight-charts.standalone.production.js),
@@ -21,3 +28,27 @@ Inter variable and JetBrains Mono (Latin and Cyrillic subsets via Fontsource)
 are bundled under the SIL Open Font License 1.1. See fonts/*.LICENSE.
 Interface icons from lucide-static 0.515.0, used as an SVG sprite.
 See icons/lucide.LICENSE for the ISC and MIT notices.
+
+The HowTo reader includes markdown-it 14.4.0, copyright (c) 2014 Vitaly Puzrin
+and Alex Kocharin, under the MIT license (vendor/markdown-it.LICENSE).
+
+AI side panel and tool result handling adapted for Quant Terminal from
+GoogleChromeLabs/webmcp-extension (extension/sidepanel/App.tsx and services/toolResults.ts).
+Copyright 2026 Google LLC, Apache License 2.0 (vendor/webmcp-extension.LICENSE).
+https://github.com/GoogleChromeLabs/webmcp-extension
+
+Indicator draft checks use Acorn 8.15.0 (vendor/acorn.js).
+Copyright 2012-2022 Acorn contributors, MIT (vendor/acorn.LICENSE).
+
+JavaScript sandbox adapted from llama.cpp b13494 (ui/apps/chat sandbox service,
+harness and worker), copyright (c) 2023-2026 The ggml authors.
+MIT license (vendor/llama-cpp.LICENSE).
+https://github.com/ggml-org/llama.cpp
+
+The browser assistant and AI Lab use @wllama/wllama 4.1.0, copyright (c) 2024
+Xuan Son NGUYEN, under the MIT license (vendor/wllama/LICENCE).
+The distributed JavaScript and WebAssembly files come from a local build of
+https://github.com/smalinin/wllama at 0da1a4eb3dedb6828d13b884ddea8ac8630fc35e
+(esm/index.js and esm/wasm/wllama.wasm) with llama.cpp 08c00f2be and local fixes for Tarkh tool calls and the Neutrino WebGPU KV cache.
+See also vendor/llama-cpp.LICENSE.
+Model weights are obtained separately and remain subject to their own terms.

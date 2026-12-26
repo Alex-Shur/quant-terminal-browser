@@ -34,10 +34,10 @@ export function library(app, template = false) {
     const name = input.value.trim();
     if (!name || name in Object.prototype) return input.focus();
     if (Object.hasOwn(items, name) && !confirm(t("Replace saved configuration?"))) return;
-    const { type, log, indicators, tf } = app.active.cfg;
+    const { type, log, indicators, tf, indicatorColorIndex } = app.active.cfg;
     items[name] = structuredClone(
       template
-        ? { type, log, indicators, tf }
+        ? { type, log, indicators, tf, indicatorColorIndex }
         : {
             panes: app.panes.map((p) => p.tabs.config()),
             layout: app.state.layout,
@@ -71,7 +71,7 @@ export function library(app, template = false) {
       app.closeModal();
       app.setTool("cursor");
       if (template) {
-        Object.assign(app.active.cfg, saved);
+        Object.assign(app.active.cfg, { indicatorColorIndex: undefined }, saved);
         app.active.load();
         app.syncToolbar();
       } else {

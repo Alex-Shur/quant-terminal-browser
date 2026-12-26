@@ -1,3 +1,5 @@
+import { runJS } from "../strategy-runner.js";
+import { strategyEditor, exampleJS } from "../components/strategy-editor.js";
 import { sameRun, drawdown } from "../components/metrics.js";
 import { api, download, esc, fmtPrice, fmtNum, fmtPct, ticker } from "../api.js";
 import {
@@ -8,13 +10,13 @@ import {
   toOperand,
   defaultRule,
 } from "../components/rules.js";
-import { backtest, tradesCsv, EXAMPLE_STRATEGIES, magnifierTf } from "../../lib/backtest.js";
+import { backtest, tradesCsv, EXAMPLE_STRATEGIES, STRATEGY_DEFAULTS, magnifierTf } from "../../lib/backtest.js";
 import { parseTf } from "../../lib/series.js";
 import { mountQuantChecks } from "../quantui.js";
 import { $, css, icon } from "../components/ui.js";
 import { t } from "../i18n.js";
 const LW = window.LightweightCharts;
-export function testerPanel(app, bottom) {
+export function testerPanel(app, bottom, restored) {
   let lastResult = null,
     equityChart = null;
   function timings(r) {
@@ -41,17 +43,20 @@ export function testerPanel(app, bottom) {
   ];
   let view = "Strategy",
     revision = 0;
+  let scripting = false, draft = {code:exampleJS,inputs:{}}, pending;
   function cleanup() {
     if ($("#tRun")) readTester();
     equityChart?.remove();
     equityChart = null;
   }
   function invalidate() {
+    pending?.abort();
     revision++;
     if (lastResult) {
       const p = lastResult.pane;
       lastResult = null;
       p.extraMarkers = [];
+      p.strategyVisuals = null;
       if (app.panes.includes(p) && !p.loading) p.render(false);
     }
     if (views.indexOf(view) > 1) view = "Strategy";
@@ -81,20 +86,7 @@ export function testerPanel(app, bottom) {
   const tState = {
     preset: "ex:EMA cross (9/21)",
     groups: null,
-    settings: {
-      direction: "long",
-      stopLossPct: 0,
-      takeProfitPct: 0,
-      trailingStopPct: 0,
-      exitMatch: "all",
-      maxBarsInTrade: 0,
-      initialCapital: 10000,
-      positionPct: 100,
-      feePct: 0.1,
-      slippagePct: 0.05,
-      spreadPct: 0,
-      intrabar: "worst",
-    },
+    settings: { ...STRATEGY_DEFAULTS },
   };
   // Imported strategies are text from anywhere: settings come back as plain numbers or a known option.
   const cleanSetting = (k, v) =>
@@ -117,9 +109,13 @@ export function testerPanel(app, bottom) {
       tState.settings[k] = cleanSetting(k, s[k] || 0);
     tState.settings.exitMatch = s.exitMatch === "any" ? "any" : "all";
   }
-  if (!tState.groups) strategyToUi(EXAMPLE_STRATEGIES["EMA cross (9/21)"]);
+  if (restored) loadStrategy(restored.strategy, restored.preset);
+  else strategyToUi(EXAMPLE_STRATEGIES["EMA cross (9/21)"]);
 
   function readTester() {
+    const script = () => ({...tState.settings,kind:"js",code:draft.code,inputs:{...draft.inputs}});
+    if (!bottom.querySelector("#tRun"))
+      return scripting ? script() : { ...compileRules(tState.groups), ...tState.settings };
     const groups = {};
     for (const k of ["entryLong", "exitLong", "entryShort", "exitShort"])
       groups[k] = readRules(bottom.querySelector(`[data-g="${k}"]`));
@@ -127,7 +123,30 @@ export function testerPanel(app, bottom) {
     bottom.querySelectorAll("[data-s]").forEach((el) => {
       tState.settings[el.dataset.s] = el.type === "number" ? Number(el.value) : el.value;
     });
-    return { ...compileRules(groups), ...tState.settings };
+    return scripting ? script() : { ...compileRules(groups), ...tState.settings };
+  }
+
+  function loadStrategy(strategy, preset = "") {
+    tState.preset = preset;
+    scripting = strategy.kind === "js";
+    if (scripting) draft = {code:String(strategy.code),inputs:{...strategy.inputs}};
+    strategyToUi(strategy);
+    for (const key of ["initialCapital", "positionPct", "feePct", "slippagePct", "spreadPct", "intrabar"])
+      if (strategy[key] != null) tState.settings[key] = cleanSetting(key, strategy[key]);
+  }
+  function applyStrategy(strategy, preset = "") {
+    invalidate();
+    view = "Strategy";
+    loadStrategy(strategy, preset);
+    renderTester();
+  }
+
+  function saveStrategy(name, strategy) {
+    app.state.strategies = { ...app.state.strategies, [name]: strategy };
+    tState.preset = "sv:" + name;
+    app.persist();
+    renderTester();
+    app.toast(t("Saved") + " · " + name);
   }
 
   function renderTester() {
@@ -148,7 +167,9 @@ export function testerPanel(app, bottom) {
           "",
         )}</optgroup>${saved.length ? `<optgroup label="${t("Saved")}">${saved.map((n) => `<option value="sv:${esc(n)}">${esc(n)}</option>`).join("")}</optgroup>` : ""}</select><button class="btn primary" id="tRun">${t("Run on chart")}</button></div></div>
       <div id="tRules" class="lab-body">
-        <div class="rule-grid">${[
+        <div class="subtabs"><button id="tBuilder" class="${scripting ? "" : "active"}">${t("Rule builder")}</button><button id="tJS" class="${scripting ? "active" : ""}">JavaScript</button></div>
+        <div id="jsEditor"></div>
+        <div class="rule-grid" ${scripting ? 'style="display:none"' : ""}>${[
           ["entryLong", "Buy (enter long) when"],
           ["exitLong", "Sell (exit long) when"],
           ["entryShort", "Enter short when"],
@@ -203,22 +224,19 @@ export function testerPanel(app, bottom) {
       const v = e.target.value;
       if (!v) return;
       const s = v.startsWith("ex:") ? EXAMPLE_STRATEGIES[v.slice(3)] : app.state.strategies[v.slice(3)];
-      invalidate();
-      tState.preset = v;
-      strategyToUi(s);
-      tState.name = v.slice(3);
-      for (const k of [
-        "initialCapital",
-        "positionPct",
-        "feePct",
-        "slippagePct",
-        "spreadPct",
-        "intrabar",
-      ])
-        if (s[k] != null) tState.settings[k] = cleanSetting(k, s[k]);
-      renderTester();
+      applyStrategy(s, v);
     };
     $("#tRun").onclick = runTester;
+    $("#tJson").hidden = scripting;
+    if (scripting) strategyEditor($("#jsEditor"),draft);
+    for (const id of ["#tBuilder","#tJS"]) $(id).onclick = () => {
+      if (scripting === (id === "#tJS")) return;
+      readTester();
+      invalidate();
+      scripting = !scripting;
+      tState.preset = "";
+      renderTester();
+    };
     let impKind = "bars";
     const pickFile = (kind) => {
       impKind = kind;
@@ -231,7 +249,7 @@ export function testerPanel(app, bottom) {
       const f = e.target.files[0];
       if (!f) return;
       try {
-        app.toast(`Reading ${f.name}…`);
+        app.toast(`${t("Reading file")} ${f.name}…`);
         const text = await f.text();
         const r = await (impKind === "bars" ? api.importBars(f.name, text) : api.importSignal(f.name, text));
         if (impKind === "bars") {
@@ -273,14 +291,7 @@ export function testerPanel(app, bottom) {
     $("#tSave").onclick = () => {
       const name = prompt(t("Save strategy"));
       if (!name) return;
-      app.state.strategies = {
-        ...(app.state.strategies || {}),
-        [name]: readTester(),
-      };
-      tState.preset = "sv:" + name;
-      app.persist();
-      renderTester();
-      app.toast(t("Saved") + " · " + name);
+      saveStrategy(name, readTester());
     };
     $("#tJson").onclick = () => {
       const card = app.modal(
@@ -294,22 +305,10 @@ export function testerPanel(app, bottom) {
       card.querySelector("#tJOk").onclick = () => {
         try {
           const s = JSON.parse(card.querySelector("#tJ").value);
-          invalidate();
-          tState.preset = "";
-          strategyToUi(s);
-          for (const k of [
-            "initialCapital",
-            "positionPct",
-            "feePct",
-            "slippagePct",
-            "spreadPct",
-            "intrabar",
-          ])
-            if (s[k] != null) tState.settings[k] = cleanSetting(k, s[k]);
+          applyStrategy(s);
           app.closeModal();
-          renderTester();
         } catch (e) {
-          app.toast(`Invalid JSON: ${e.message}`, "err");
+          app.toast(`${t("Invalid JSON")} · ${e.message}`, "err");
         }
       };
     };
@@ -323,14 +322,15 @@ export function testerPanel(app, bottom) {
     const request = ++revision;
     let strat;
     try {
+      if (scripting) $("#jsCheck").click();
       strat = readTester();
     } catch (e) {
       return app.toast(e.message, "err");
     }
-    if (!strat.entryLong.length && !strat.entryShort.length)
+    if (strat.kind !== "js" && !strat.entryLong.length && !strat.entryShort.length)
       return app.toast("Add at least one entry condition.", "err");
     try {
-      const bars = p.replay ? p.bars.slice(0, p.replay.index + 1) : p.bars;
+      const bars = p.bars.slice(0, p.replay ? p.replay.index + 1 : p.bars.length);
       let subBars = null;
       if (strat.intrabar === "magnifier") {
         const sec = parseTf(p.cfg.tf).seconds;
@@ -340,14 +340,21 @@ export function testerPanel(app, bottom) {
             "This chart is already as fine as the bar magnifier goes, so it uses the OHLC path.",
           );
         else {
-          app.toast(`Loading ${m.tf} bars for the bar magnifier…`);
+          app.toast(`${t("Loading bars for the bar magnifier")} · ${m.tf}…`);
           const span = bars.at(-1).time - bars[0].time + sec;
           const r = await api.candles(p.cfg.symbol, m.tf, Math.ceil(span / m.seconds) + 10);
           subBars = r.candles.filter((c) => c.time >= bars[0].time && c.time < bars.at(-1).time + sec);
         }
       }
       if (request !== revision || !sameRun(run, app.active)) return;
-      const r = backtest(bars, strat, { subBars });
+      pending?.abort();
+      pending = new AbortController();
+      if (strat.kind === "js") $("#jsStatus").textContent = t("Running…");
+      const r = strat.kind === "js" ? await runJS({bars,strat,subBars,tf:run.tf,symbol:run.symbol},pending.signal)
+        : backtest(bars, strat, { subBars });
+      if (request !== revision || !sameRun(run, app.active) || !$("#tRun")) return;
+      if ($("#jsStatus")) $("#jsStatus").textContent = t("Done");
+      p.strategyVisuals = r.visuals ? {...r.visuals,bars} : null;
       lastResult = { ...r, ...run, bars: bars.slice(), strat, subBars };
       p.extraMarkers = r.trades.flatMap((t) => [
         {
@@ -369,6 +376,11 @@ export function testerPanel(app, bottom) {
       view = "Overview";
       updateView();
     } catch (e) {
+      if (request !== revision) return;
+      if ($("#jsStatus")) {
+        $("#jsStatus").className = "down";
+        $("#jsStatus").textContent = e.message;
+      }
       app.toast(e.message, "err");
     }
   }
@@ -387,7 +399,7 @@ export function testerPanel(app, bottom) {
         parseTf(r.tf).seconds >= 86400 ? { timeZone: "UTC" } : options,
       );
     const stat = (k, v, cls = "") =>
-      `<div class="stat"><div class="k">${k}</div><div class="v ${cls}">${v ?? "—"}</div></div>`;
+      `<div class="stat"><div class="k">${k}</div><div class="v ${cls}">${esc(v ?? "—")}</div></div>`;
     const pc = (v) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${v}%`);
     out.scrollTop = 0;
     out.innerHTML = `<div class="result-head">
@@ -397,8 +409,11 @@ export function testerPanel(app, bottom) {
     $("#tCsv").onclick = () => download(`${ticker(r.symbol)}-${r.tf}-trades.csv`, tradesCsv(r.trades));
     $("#tClear").onclick = () => {
       r.pane.extraMarkers = [];
+      r.pane.strategyVisuals = null;
       r.pane.render(false);
     };
+    if (view === "Overview" && r.logs?.length)
+      out.insertAdjacentHTML("beforeend", `<details><summary>${t("Strategy log")} (${r.logs.length})</summary><pre>${esc(r.logs.join("\n"))}</pre></details>`);
     if (view === "Quant checks") {
       out.insertAdjacentHTML("beforeend", `<div id="tQuant"></div>`);
       mountQuantChecks($("#tQuant"), r);
@@ -423,7 +438,7 @@ export function testerPanel(app, bottom) {
           rows
             .map(
               (tr) =>
-                `<tr><td>${t(tr.side)}</td><td>${stamp(tr.entryTime)}</td><td>${stamp(tr.exitTime)}</td><td>${fmtPrice(tr.entryPrice)}</td><td>${fmtPrice(tr.exitPrice)}</td><td class="${tr.pnl >= 0 ? "up" : "down"}">${fmtPct(tr.pnlPct)}</td><td>${tr.bars}</td><td>${esc(t(tr.exitReason))}</td></tr>`,
+                `<tr><td>${esc(t(tr.side))}</td><td>${stamp(tr.entryTime)}</td><td>${stamp(tr.exitTime)}</td><td>${fmtPrice(tr.entryPrice)}</td><td>${fmtPrice(tr.exitPrice)}</td><td class="${tr.pnl >= 0 ? "up" : "down"}">${fmtPct(tr.pnlPct)}</td><td>${esc(tr.bars)}</td><td>${esc(t(tr.exitReason))}</td></tr>`,
             )
             .join(""),
         );
@@ -513,5 +528,6 @@ export function testerPanel(app, bottom) {
     equityChart.timeScale().fitContent();
   }
 
-  return { renderTester, cleanup, changedPane };
+  const snapshot = () => ({ preset: tState.preset, strategy: readTester() });
+  return { renderTester, cleanup, changedPane, readTester, applyStrategy, saveStrategy, snapshot };
 }

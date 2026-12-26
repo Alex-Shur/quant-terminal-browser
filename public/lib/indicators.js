@@ -2966,6 +2966,48 @@ function pivotsOf(bars, period) {
 
 export const BY_ID = Object.fromEntries(INDICATORS.map((d) => [d.id, d]));
 
+// Use swatches from the style editor. Persist the cursor with each chart tab.
+const palette = [
+  "#2962ff", "#ffb74d", "#009688", "#e91e63", "#9575cd",
+  "#4caf50", "#f23645", "#00bcd4", "#fbc02d", "#9c27b0",
+  "#64b5f6", "#f57c00", "#4db6ac", "#f06292", "#673ab7",
+  "#81c784", "#f77c80", "#0097a7", "#ffeb3b", "#ba68c8",
+];
+
+function automaticOutputs(id) {
+  const outputs = BY_ID[id]?.outputs || [];
+  if (id.startsWith("custom:")) return outputs.filter(o => !o.color);
+  // Preserve specialised palettes (e.g. Supertrend up/down, spectrogram)
+  // and grouped lines such as the two edges of a channel.
+  if (id === "acp") return [];
+  return outputs.filter(o => o.kind === "line" &&
+    (outputs.length === 1 || o.color === "#2962ff" || o.color === "#3e98ff"));
+}
+
+export function setIndicatorColor(ind, color) {
+  const outputs = BY_ID[ind.id]?.outputs || [];
+  const grouped = ind.id.startsWith("custom:") ? [] : automaticOutputs(ind.id);
+  const main = grouped[0] || outputs.find(o => o.kind === "line") || outputs[0];
+  if (!main) throw new Error("Indicator has no colourable output");
+  ind.colors = { ...ind.colors };
+  for (const out of grouped.length ? grouped : [main]) ind.colors[out.key] = color;
+}
+
+export function appendIndicator(cfg, ind) {
+  const outputs = automaticOutputs(ind.id).filter(o => !ind.colors?.[o.key]);
+  if (outputs.length) {
+    // Older layouts have no cursor. Account for the initial EMA without recolouring it.
+    const index = Number.isSafeInteger(cfg.indicatorColorIndex) && cfg.indicatorColorIndex >= 0
+      ? cfg.indicatorColorIndex % palette.length
+      : cfg.indicators.filter(i => automaticOutputs(i.id).some(o => !i.colors?.[o.key])).length % palette.length;
+    const custom = ind.id.startsWith("custom:");
+    ind.autoColors = Object.fromEntries(outputs.map((out, i) =>
+      [out.key, palette[(index + (custom ? i : 0)) % palette.length]]));
+    cfg.indicatorColorIndex = (index + (custom ? outputs.length : 1)) % palette.length;
+  }
+  cfg.indicators.push(ind);
+}
+
 export function defaults(id) {
   const def = BY_ID[id];
   return Object.fromEntries((def?.inputs || []).map((i) => [i.key, i.default]));
@@ -3215,7 +3257,6 @@ export function registerIndicator(def) {
         key: "value",
         label: def.name || def.id,
         kind: "line",
-        color: "#ff9800",
       },
     ],
     ...def,

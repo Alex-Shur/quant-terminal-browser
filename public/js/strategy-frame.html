@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Strategy sandbox</title>
+<script>
+"use strict";
+if (parent !== window && window.origin === "null") {
+  addEventListener("message", function start(e) {
+    if (e.source !== parent || e.origin !== location.origin || e.data !== "qt-strategy" || !e.ports[0]) return;
+    removeEventListener("message", start);
+    const port = e.ports[0], urls = Object.create(null);
+    let worker, timer;
+    function finish(reply) {
+      clearTimeout(timer);
+      worker?.terminate();
+      for (const url of Object.values(urls)) URL.revokeObjectURL(url);
+      port.postMessage(reply);
+      port.close();
+    }
+    port.onmessage = ({ data }) => {
+      try {
+        const { modules, timeout, job } = data;
+        urls.worker = URL.createObjectURL(new Blob([modules], {type:"text/javascript"}));
+        worker = new Worker(urls.worker);
+        worker.onerror = e => finish({error: e.message || "Strategy worker failed"});
+        timer = setTimeout(() => finish({error: "Strategy time limit exceeded"}), timeout);
+        const channel = new MessageChannel();
+        channel.port1.onmessage = e => finish(e.data);
+        worker.postMessage(job, [channel.port2]);
+      } catch (e) { finish({error: e.message}); }
+    };
+    port.postMessage("ready");
+  });
+}
+</script>

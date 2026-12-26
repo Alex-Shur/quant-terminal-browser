@@ -35,6 +35,7 @@ const START_PORT = Number(process.env.PORT) || 3777;
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".wasm": "application/wasm",
   ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json",
@@ -152,7 +153,12 @@ function serveStatic(res, baseDir, rel) {
     res.writeHead(200, {
       "Content-Type": MIME[path.extname(file)] || "application/octet-stream",
       // Only the app's own script files run: text that slips into the page as HTML can't execute.
-      ...(path.extname(file) === ".html" ? { "Content-Security-Policy": CSP } : {}),
+      ...(path.extname(file) === ".html" ? {
+        // Only the isolated worker host has its own script policy (see its CSP meta tag).
+        "Content-Security-Policy": file === path.join(PUBLIC, "js/ai/sandbox-frame.html")
+          ? "sandbox allow-scripts; frame-ancestors 'self'; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:"
+          : CSP,
+      } : {}),
       "Cache-Control": rel.startsWith("vendor/")
         ? "public, max-age=86400"
         : "no-cache",

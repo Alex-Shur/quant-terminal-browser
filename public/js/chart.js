@@ -1,5 +1,6 @@
+import { strategyLayer } from "./components/strategy-layer.js";
 import { InstrumentTabs, restoreTabView } from "./components/instrument-tabs.js";
-import { plotOptions, plotOpacity } from "./components/indicator-style.js";
+import { legendColor, plotOptions, plotOpacity } from "./components/indicator-style.js";
 import { plotConfig, isBand } from "../lib/plots.js";
 import { seriesType, seriesStyle, seriesData } from "./components/plot-series.js";
 import { PlotBand } from "./components/plot-band.js";
@@ -10,7 +11,7 @@ import { moexPassport } from "../browser/sources.js";
 import { passportHint } from "./components/connections.js";
 // One chart: candles + volume + any number of indicators, drawings, compare symbols, replay and live data.
 import { api, fmtPrice, fmtPct, esc, ticker, exchange } from "./api.js";
-import { BY_ID, compute, defaults, periodKey } from "../lib/indicators.js";
+import { BY_ID, compute, defaults, periodKey, appendIndicator } from "../lib/indicators.js";
 import {
   parseTf,
   barEnd,
@@ -26,7 +27,7 @@ import {
   kagi,
   pointFigure,
 } from "../lib/series.js";
-import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC } from "./drawings.js";
+import { DrawingLayer, segmentDistance, TOOL_BY_ID, constrain45, snapToOHLC } from "./drawings.js";
 import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volume-profile.js";
 import { chartLook } from "../lib/look.js";
 
@@ -129,6 +130,7 @@ export class ChartPane {
   themeOptions() {
     const L = this.look();
     return {
+      localization: { locale: document.documentElement.lang, priceFormatter: (p) => fmtPrice(p) },
       layout: {
         background: { type: "solid", color: L.bg },
         textColor: css("--text"),
@@ -161,7 +163,6 @@ export class ChartPane {
         timeVisible: true,
         secondsVisible: false,
       },
-      localization: { priceFormatter: (p) => fmtPrice(p) },
     });
     this.chart.subscribeCrosshairMove((p) => this.onCrosshair(p));
     this.chart.subscribeClick((p) => {
@@ -192,6 +193,44 @@ export class ChartPane {
     this.chartEl.addEventListener("dblclick", () => { this.liveView = null; }, true);
     this.drawings = new DrawingLayer(this);
     this.makeMainSeries();
+    this.setupLatestButton();
+  }
+
+  setupLatestButton() {
+    const ts = this.chart.timeScale();
+    const button = this.latestButton = document.createElement("button");
+    button.type = "button";
+    button.className = "chart-latest";
+    button.hidden = true;
+    button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5 6 6 6-6 6m8-12 6 6-6 6"/></svg>';
+    this.el.append(button);
+    const position = () => {
+      button.style.right = this.chart.priceScale("right").width() + 10 + "px";
+      button.style.bottom = ts.height() + 10 + "px";
+    };
+    ts.subscribeSizeChange(position);
+    ts.subscribeVisibleLogicalRangeChange((range) => this.updateLatestButton(range));
+    button.onclick = () => {
+      const range = ts.getVisibleLogicalRange();
+      const last = this.lastCandleIndex();
+      if (!range || last == null) return;
+      this.app.setActive(this);
+      this.liveView = null;
+      // Shift only the time axis. Leave some room after the candle even at high zoom.
+      const margin = Math.min(ts.options().rightOffset, (range.to - range.from) / 4);
+      ts.scrollToPosition(ts.scrollPosition() + (last - range.to) + margin, false);
+    };
+  }
+
+  lastCandleIndex() {
+    // Compare series and projections can extend the time axis past the replay cursor.
+    const time = this.times.at(-1);
+    return this.loading || time == null ? null : this.chart.timeScale().timeToIndex(time, false);
+  }
+
+  updateLatestButton(range = this.chart.timeScale().getVisibleLogicalRange()) {
+    const last = this.lastCandleIndex();
+    this.latestButton.hidden = !range || last == null || range.to >= last;
   }
 
   applyTheme() {
@@ -278,6 +317,7 @@ export class ChartPane {
         wickDownColor: down,
       });
     this.main.attachPrimitive(this.drawings);
+    this.main.attachPrimitive(strategyLayer(this));
     this.markers = LW.createSeriesMarkers(this.main, []);
     this.mainType = t;
     if (
@@ -359,16 +399,19 @@ export class ChartPane {
     this.loadToken?.abort();
     const token = (this.loadToken = new AbortController());
     this.loading=true;
+    this.latestButton.hidden = true;
     this.updatedAt=null;
     this.cachedAt = null;
     this.moexAccess = null;
     this.extraMarkers=[];
+    this.strategyVisuals = null;
     clearInterval(this.replayTimer);
     this.markers?.setMarkers([]);
     this.app.panels?.onPaneLoading?.();
     this.stopLive();
     this.msgEl.classList.remove("load-error", "tab-loading");
     const loader = chartLoader(this.msgEl, this.cfg, token.signal);
+    this.translateMessage = loader.translate;
     try {
       if (tab) {
         this.mtf = {};
@@ -402,7 +445,6 @@ export class ChartPane {
       this.moexAccess = r.moexAccess;
       this.cachedAt = r.cachedAt;
       this.notes = (r.notes || []).filter((note) => !note.startsWith("Public MOEX ISS data may be delayed."));
-      if (r.cachedAt) this.notes.unshift(t("Saved history") + " · " + new Date(r.cachedAt).toLocaleString());
       this.bars = r.candles;
       this.mtfLoading={};
       this.mtf = {};
@@ -415,9 +457,9 @@ export class ChartPane {
       await this.loadCompare(token.signal);
       if (token !== this.loadToken) return;
       loader.close();
-      this.showMsg(
-        this.bars.length ? "" : t("No data for this symbol and timeframe."),
-      );
+      this.translateMessage = this.bars.length ? null : () => this.showMsg(t("No data for this symbol and timeframe."));
+      this.showMsg("");
+      this.translateMessage?.();
       this.loading=false;
       this.updatedAt = this.cachedAt || Date.now();
       this.render(!keepView);
@@ -430,20 +472,23 @@ export class ChartPane {
       this.loading=false;
       this.bars = [];
       this.render(true);
-      let message = e.message;
-      if (this.cfg.symbol.startsWith("MOEX:") && (e.upstream || !navigator.onLine)) {
-        if (moexPassport) {
-          this.moexAccess = passportError(e);
-          message = passportHint(this.moexAccess);
-        } else message = t("MOEX did not respond. Check the connection and certificate trust in this browser.");
-      }
-      this.showMsg(t("Could not load chart") + " " + this.cfg.symbol + " · " + this.cfg.tf + "\n" + message);
-      const retry = document.createElement("button");
-      retry.className = "btn primary";
-      retry.textContent = t("Retry");
-      retry.onclick = () => this.load();
-      this.msgEl.appendChild(retry);
-      this.msgEl.classList.add("load-error");
+      const upstream = this.cfg.symbol.startsWith("MOEX:") && (e.upstream || !navigator.onLine);
+      const access = upstream && moexPassport ? passportError(e) : null;
+      if (access) this.moexAccess = access;
+      const error = e.message;
+      this.translateMessage = () => {
+        const message = access ? passportHint(access) : upstream
+          ? t("MOEX did not respond. Check the connection and certificate trust in this browser.")
+          : t(error);
+        this.showMsg(t("Could not load chart") + " " + this.cfg.symbol + " · " + this.cfg.tf + "\n" + message);
+        const retry = document.createElement("button");
+        retry.className = "btn primary";
+        retry.textContent = t("Retry");
+        retry.onclick = () => this.load();
+        this.msgEl.appendChild(retry);
+        this.msgEl.classList.add("load-error");
+      };
+      this.translateMessage();
       this.app.checkHealth();
     }
   }
@@ -580,6 +625,9 @@ export class ChartPane {
         .timeScale()
         .setVisibleLogicalRange({ from: n - w + 8, to: n + 8 });
     }
+    this.latestButton.title = t("Go to latest candle");
+    this.latestButton.setAttribute("aria-label", this.latestButton.title);
+    this.updateLatestButton();
     this.updateLegend();
   }
 
@@ -619,7 +667,12 @@ export class ChartPane {
   computeIndicator(ind, bars) {
     const params = this.indicatorParams(ind);
     const src = String(params.source || "");
-    if (ind.tf && parseTf(ind.tf).seconds !== parseTf(this.cfg.tf).seconds) {
+    // Validate here: a synchronous failure in loadMtf must not start another
+    // render while the current pass is still rebuilding the series map.
+    const intervalDiff = ind.tf ? parseTf(ind.tf).seconds - parseTf(this.cfg.tf).seconds : 0;
+    if (intervalDiff < 0)
+      return { error: t("Indicator timeframe is below chart timeframe") + " (" + this.cfg.tf + ")" };
+    if (intervalDiff > 0) {
       const h = this.mtf[ind.tf];
       if (!h) { this.loadMtf(ind.tf); return { pending: true }; }
       if (h.error) return { error: h.error };
@@ -655,24 +708,27 @@ export class ChartPane {
   }
 
   async loadMtf(tf) {
-    const token=this.loadToken;
-    this.mtfLoading ||= {};
-    if (this.mtfLoading[tf]) return;
-    this.mtfLoading[tf] = true;
+    const token = this.loadToken;
+    const loading = (this.mtfLoading ||= {});
+    const through = this.bars.at(-1)?.time;
+    if (loading[tf] || through == null) return;
+    loading[tf] = true;
+    let result;
     try {
-      if (parseTf(tf).seconds < parseTf(this.cfg.tf).seconds) throw new Error(`Pick a timeframe at or above the chart's (${this.cfg.tf})`);
-      const through = this.bars.at(-1).time;
-      const r = await api.candles(this.cfg.symbol, tf, 2000);
-      if(token!==this.loadToken)return;
+      const r = await api.candles(this.cfg.symbol, tf, 2000, { signal: token?.signal });
       const tail = r.candles.at(-1);
       const end = tail && barEnd(tail.time, tf);
       const nextClose = end > through ? end : barEnd(bucketStart(through, tf), tf);
-      this.mtf[tf] = { bars: r.candles, at: Date.now(), nextClose };
+      result = { bars: r.candles, nextClose };
     } catch (e) {
-      if(token!==this.loadToken)return;
-      this.mtf[tf] = { error: e.message, at: Date.now() };
+      // A provider can throw before returning a promise. Finish the current render first.
+      await Promise.resolve();
+      result = { error: e.message };
     }
-    delete this.mtfLoading[tf];
+    // A tab preview and the final data can share a load token but have different caches.
+    if (token !== this.loadToken || loading !== this.mtfLoading) return;
+    delete loading[tf];
+    this.mtf[tf] = { ...result, at: Date.now() };
     this.renderIndicators();
     this.updateLegend();
   }
@@ -825,7 +881,7 @@ export class ChartPane {
         const v = params[x.key] ?? x.default;
         if (ind.id === "zigzag" && x.key === "deviation") return v + "%";
         if (x.type !== "time") return v;
-        return v ? new Date(v * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : x.key === "to" ? "latest" : "pick a bar";
+        return v ? new Date(v * 1000).toLocaleDateString(document.documentElement.lang, { day: "numeric", month: "short", year: "numeric" }) : x.key === "to" ? t("latest") : t("pick a bar");
       })
       .join(" ");
     const src = String(ind.params?.source || "");
@@ -833,14 +889,82 @@ export class ChartPane {
     if (src.startsWith("ind:")) {
       const parent = this.cfg.indicators.find((x) => x.uid === src.split(":")[1]);
       const pd = parent && BY_ID[parent.id];
-      on = pd ? ` on ${(/\(([^)]+)\)$/.exec(pd.name)?.[1].split(" / ")[0] || pd.name)} ${this.indicatorParamsLabel(parent)}` : " on (missing)";
+      on = pd ? ` ${t("on")} ${(/\(([^)]+)\)$/.exec(pd.name)?.[1].split(" / ")[0] || pd.name)} ${this.indicatorParamsLabel(parent)}` : " " + t("on (missing)");
     }
     const shift = Number.isSafeInteger(ind.shift) && ind.shift ? ` ${t("Shift")} ${ind.shift > 0 ? "+" : ""}${ind.shift}` : "";
     return `${nums}${on}${ind.tf && ind.tf !== this.cfg.tf ? ` (${ind.tf})` : ""}${shift}`;
   }
 
+  indicatorLabel(ind) {
+    const name = BY_ID[ind.id]?.name || ind.id;
+    const short = /\(([^)]+)\)$/.exec(name)?.[1].split(" / ")[0] || name;
+    return (short + " " + this.indicatorParamsLabel(ind)).trim();
+  }
+
+  // Resolve the actual instance, including repeated studies with different inputs.
+  indicatorAt(event) {
+    const row = event.target.closest(".legend .ind[data-uid]");
+    if (row && this.legendEl.contains(row))
+      return this.cfg.indicators.find(ind => ind.uid === row.dataset.uid);
+    if (!this.chartEl.contains(event.target)) return;
+    const panes = this.chart.panes();
+    const index = panes.findIndex(p => p.getHTMLElement()?.contains(event.target));
+    if (index < 0) return;
+    const rect = panes[index].getHTMLElement().getBoundingClientRect();
+    const ts = this.chart.timeScale(), x = event.clientX - rect.left, y = event.clientY - rect.top;
+    if (x < 0 || x > ts.width() || y < 0 || y > panes[index].getHeight()) return;
+    const plots = [...this.indSeries].filter(([, plot]) => plot.pane === index);
+    if (!plots.length) return;
+    const find = uid => this.cfg.indicators.find(ind => ind.uid === uid);
+    if (index > 0 && plots.length === 1) return find(plots[0][0]);
+    const logical = ts.coordinateToLogical(x);
+    if (logical == null) return;
+    const center = Math.round(logical);
+    const hover = this.hoveredPlot;
+    let closest, nativeHit, distance = 6;
+    for (const [uid, plot] of plots) {
+      const ind = find(uid);
+      if (!ind) continue;
+      plot.series.forEach((series, i) => {
+        if (!plotOpacity(ind, plot.outs[i])) return;
+        if (hover?.series === series && Math.abs(hover.x - event.clientX) <= 1 &&
+            Math.abs(hover.y - event.clientY) <= 1) nativeHit = ind;
+        const { kind, baseValue } = plot.configs[i];
+        const test = (a, b) => {
+          const d = segmentDistance(x, y, a, b);
+          if (d < distance) { distance = d; closest = ind; }
+        };
+        // The native hover can miss a line between bars or behind a candle.
+        let prev;
+        for (let j = center - 1; j <= center + 1; j++) {
+          const data = series.dataByIndex(j);
+          const px = ts.logicalToCoordinate(j);
+          const low = kind === "histogram" ? baseValue : data?.low ?? data?.value;
+          const high = data?.high ?? data?.value;
+          if (px == null || !Number.isFinite(low) || !Number.isFinite(high)) { prev = null; continue; }
+          const pt = { x: px, y: series.priceToCoordinate(high) };
+          if (pt.y == null) { prev = null; continue; }
+          if (["histogram", "candles", "bars"].includes(kind)) {
+            const bottom = series.priceToCoordinate(low);
+            if (bottom != null) test(pt, { x: px, y: bottom });
+          } else if (prev && kind !== "dots") {
+            if (kind === "step") {
+              const corner = { x: px, y: prev.y };
+              test(prev, corner);
+              test(corner, pt);
+            } else test(prev, pt);
+          } else test(pt, pt);
+          prev = pt;
+        }
+      });
+    }
+    return closest || nativeHit;
+  }
+
   // ---------- legend ----------
   onCrosshair(p) {
+    this.hoveredPlot = p.hoveredSeries && p.sourceEvent
+      ? { series: p.hoveredSeries, x: p.sourceEvent.clientX, y: p.sourceEvent.clientY } : null;
     for (const plot of this.indSeries.values()) plot.spectrum?.pointer(p);
     if (this.app.tool !== "cursor" && this.drawings.temp && p.point) {
       const pts = this.drawings.temp.points;
@@ -872,28 +996,27 @@ export class ChartPane {
       html += `<span class="ohlc ${cls}"><span><b>O</b>${fmtPrice(b.open)}</span><span><b>H</b>${fmtPrice(b.high)}</span><span><b>L</b>${fmtPrice(b.low)}</span><span><b>C</b>${fmtPrice(b.close)}</span><span>${fmtPct(chg)}</span></span>`;
     html += "</div>";
     for (const sym of this.cfg.compare) {
-      html += `<div class="row ind" data-compare="${esc(sym)}"><span class="name">${esc(ticker(sym))} (compare)</span><span class="acts"><button data-act="rmcompare" title="${t("Remove")}">${ICON.x}</button></span></div>`;
+      html += `<div class="row ind" data-compare="${esc(sym)}"><span class="name">${esc(ticker(sym))} (${t("compare")})</span><span class="acts"><button data-act="rmcompare" title="${t("Remove")}">${ICON.x}</button></span></div>`;
     }
     for (const ind of this.cfg.indicators) {
       const def = BY_ID[ind.id];
       if (!def) continue;
       const res = this.indResults[ind.uid] || {};
-      const params = this.indicatorParamsLabel(ind);
       let vals;
       if (res.error) vals = `<span class="down">${esc(res.error)}</span>`;
-      else if (res.pending) vals = `<span class="muted">loading…</span>`;
+      else if (res.pending) vals = `<span class="muted">${t("Loading…")}</span>`;
       else if (this.indSeries.get(ind.uid)?.noLeg)
         vals = `<span class="link" data-act="settings" title="${t("Settings")}">${t("No legs · Settings")}</span>`;
       else vals = def.outputs.map((o) => {
         const v = res[o.key]?.[i];
         return Number.isFinite(v)
-          ? `<span style="color:${ind.id === "acp" ? "var(--text)" : ind.colors?.[o.key] || o.color}">${fmtPrice(v)}</span>`
+          ? `<span style="color:${ind.id === "acp" ? "var(--text)" : esc(legendColor(ind, o, res, i))}">${fmtPrice(v)}</span>`
           : "";
       }).join(" ");
-      const short =
-        /\(([^)]+)\)$/.exec(def.name)?.[1].split(" / ")[0] || def.name;
-      html += `<div class="row ind" data-uid="${ind.uid}" style="${ind.hidden ? "opacity:.45" : ""}"><span class="name">${esc(short)} ${esc(params)}</span><span class="vals">${vals}</span><span class="acts"><button data-act="settings" title="${t("Settings")}">${ICON.gear}</button><button data-act="hide" title="${t("Show/hide")}">${ICON.eye}</button><button data-act="remove" title="${t("Remove")}">${ICON.x}</button></span></div>`;
+      html += `<div class="row ind" data-uid="${ind.uid}" style="${ind.hidden ? "opacity:.45" : ""}"><span class="name">${esc(this.indicatorLabel(ind))}</span><span class="vals">${vals}</span><span class="acts"><button data-act="settings" title="${t("Settings")}">${ICON.gear}</button><button data-act="hide" title="${t("Show/hide")}">${ICON.eye}</button><button data-act="remove" title="${t("Remove")}">${ICON.x}</button></span></div>`;
     }
+    if (this.cachedAt)
+      html += `<div class="row note">${t("Saved history")} · ${new Date(this.cachedAt).toLocaleString(document.documentElement.lang)}</div>`;
     for (const note of this.notes || [])
       html += `<div class="row note">${esc(note)}</div>`;
     this.legendEl.innerHTML = html;
@@ -925,7 +1048,7 @@ export class ChartPane {
   // ---------- indicators ----------
   addIndicator(id, params = {}) {
     const uid = newUid();
-    this.cfg.indicators.push({ uid, id, params });
+    appendIndicator(this.cfg, { uid, id, params });
     this.render(false);
     this.app.persist();
     return uid;
@@ -962,7 +1085,7 @@ export class ChartPane {
       this.app.setTool("cursor");
       this.render(false);
       this.app.persist();
-      this.app.toast("Anchored.");
+      this.app.toast(t("Anchored."));
       return;
     }
     if (tool === "replay-pick") {
@@ -1282,9 +1405,28 @@ export class ChartPane {
     const offset = this.liveView?.offset;
     const ts = this.chart.timeScale();
     if (offset < 0 && ts.scrollPosition() !== offset) ts.scrollToPosition(offset, false);
+    if (appended) this.updateLatestButton();
   }
 
   // ---------- bar replay ----------
+  translateReplay(bar = this.el.querySelector(".replay-bar")) {
+    if (!bar) return;
+    const follower = bar.classList.contains("follower");
+    bar.querySelector(".hint").textContent = t(follower ? "Synced replay" : "Replay");
+    if (follower) return;
+    const actions = { back: "Step back", play: "Play / pause", fwd: "Step forward",
+      speed: "Speed", pick: "Pick a new start bar", exit: "Back to live" };
+    for (const [action, title] of Object.entries(actions))
+      bar.querySelector(`[data-r="${action}"]`).title = t(title);
+    bar.querySelector('[data-r="pick"]').textContent = t("Jump to…");
+    bar.querySelector('[data-r="exit"]').textContent = t("Exit");
+    const sync = bar.querySelector("label");
+    if (sync) {
+      sync.title = t("Replay every chart in the layout to the same moment");
+      sync.querySelector("span").textContent = t("All charts");
+    }
+  }
+
   startReplay(index) {
     this.stopLive();
     this.replay = {
@@ -1296,14 +1438,15 @@ export class ChartPane {
     if (!bar) {
       bar = document.createElement("div");
       bar.className = "replay-bar";
-      bar.innerHTML = `<span class="hint">${t("Replay")}</span>
-        <button data-r="back" title="${t("Step back")}">&#9664;&#9664;</button>
-        <button data-r="play" title="${t("Play / pause")}">&#9654;</button>
-        <button data-r="fwd" title="${t("Step forward")}">&#9654;&#9654;</button>
-        <select data-r="speed" title="${t("Speed")}"><option value="0.5">0.5x</option><option value="1">1x</option><option value="2" selected>2x</option><option value="5">5x</option><option value="10">10x</option></select>
-        <button data-r="pick" title="${t("Pick a new start bar")}">${t("Jump to…")}</button>
-        ${this.app.panes.length > 1 ? `<label class="hint" title="${t("Replay every chart in the layout to the same moment")}"><input type="checkbox" data-r="sync" ${this.app.settings.syncReplay ? "checked" : ""}> ${t("All charts")}</label>` : ""}
-        <button data-r="exit" title="${t("Back to live")}">${t("Exit")}</button>`;
+      bar.innerHTML = `<span class="hint"></span>
+        <button data-r="back">&#9664;&#9664;</button>
+        <button data-r="play">&#9654;</button>
+        <button data-r="fwd">&#9654;&#9654;</button>
+        <select data-r="speed"><option value="0.5">0.5x</option><option value="1">1x</option><option value="2" selected>2x</option><option value="5">5x</option><option value="10">10x</option></select>
+        <button data-r="pick"></button>
+        ${this.app.panes.length > 1 ? `<label class="hint"><input type="checkbox" data-r="sync" ${this.app.settings.syncReplay ? "checked" : ""}> <span></span></label>` : ""}
+        <button data-r="exit"></button>`;
+      this.translateReplay(bar);
       this.el.appendChild(bar);
       bar.addEventListener("click", (e) => {
         const r = e.target.closest("[data-r]")?.dataset.r;

@@ -40,7 +40,7 @@ textarea {
   font: inherit;
   color: inherit;
 }
-svg {
+svg:where(:not(#tv-attr-logo > svg)) {
   width: 18px;
   height: 18px;
   fill: none;
@@ -88,6 +88,32 @@ svg {
 .pane .chart {
   position: absolute;
   inset: 0;
+}
+.chart-latest {
+  position: absolute;
+  right: 82px;
+  bottom: 36px;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--highlight);
+  box-shadow: var(--shadow);
+}
+.chart-latest:is(:hover, :focus-visible) {
+  border-color: currentColor;
+  background: var(--hover);
+}
+.chart-latest svg {
+  stroke-width: 2.25;
+}
+.pane:has(.replay-bar) .chart-latest {
+  transform: translateY(-48px);
 }
 /* Lightweight Charts reserves 1px for each pane divider. Paint 2px without
    changing its height calculation or covering the native resize handle. */
@@ -621,6 +647,40 @@ table.t tbody tr:hover {
   cursor: pointer;
   color: var(--muted);
 }
+.backup-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 7px 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+.backup-summary dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--highlight);
+}
+.backup-code summary {
+  cursor: pointer;
+  color: var(--highlight);
+  margin-bottom: 8px;
+}
+.backup-code pre {
+  max-height: 180px;
+  overflow: auto;
+  padding: 8px;
+  background: var(--bg);
+}
+.backup-trust {
+  display: block;
+  line-height: 1.5;
+}
+#restoreStatus {
+  overflow-wrap: anywhere;
+}
 .modal-body {
   padding: 12px 14px;
   overflow: auto;
@@ -996,6 +1056,18 @@ table.t tbody tr:hover {
 }
 
 /* news */
+.news-filters {
+  display: grid;
+  gap: 7px;
+  padding: 0 10px;
+}
+.news-filters .in {
+  width: 100%;
+  min-width: 0;
+}
+.news-filters + [data-note] {
+  white-space: pre-line;
+}
 a.card.news {
   display: block;
   color: inherit;
@@ -1488,3 +1560,17 @@ table.t th {
 #feed:hover {
   text-decoration: underline;
 }
+
+.drawing-settings > :is(.field:has(.chart-color), .field:has([data-caption]), canvas) {
+  grid-column: 1 / -1;
+}
+.drawing-settings canvas { width: 100%; max-width: 360px; justify-self: center; }
+.drawing-settings .field:has([data-opacity]) { grid-column: 1 / -1; display: block; }
+.drawing-settings [data-opacity] { display: block; accent-color: var(--accent); }
+
+.menu button[aria-haspopup] svg:last-child { margin-left: auto; }
+.menu button[aria-expanded="true"] { background: var(--hover); }
+.menu.submenu { max-width: min(320px, calc(100vw - 12px)); }
+.menu.submenu button { overflow-wrap: anywhere; }
+.menu.submenu svg { flex-shrink: 0; color: var(--accent); }
+.menu.submenu [aria-checked="false"] svg { visibility: hidden; }

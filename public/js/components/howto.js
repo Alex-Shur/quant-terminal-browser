@@ -6,7 +6,7 @@ let uiLanguage, guideLanguage;
 // The guides share their section order. Text lengths and scroll offsets differ.
 let readingPosition = { section: 0, progress: 0 };
 
-export async function openHowTo(app, requestedLanguage) {
+export async function openHowTo(app, requestedLanguage, sectionIndex) {
   if (uiLanguage !== document.documentElement.lang) {
     uiLanguage = document.documentElement.lang;
     guideLanguage = uiLanguage === "ru" ? "ru" : "en";
@@ -62,13 +62,15 @@ export async function openHowTo(app, requestedLanguage) {
     article.innerHTML = md.render(text);
     addContents(root, article, t);
     addSearch(root, article, t);
+    if (sectionIndex != null)
+      article.querySelectorAll("h1,h2,h3,h4,h5,h6")[sectionIndex]?.scrollIntoView({ block: "start" });
   } catch (e) {
     if (!root.isConnected) return;
     article.textContent = t("Could not open the guide") + " · " + filename + " · " + e.message + " ";
     const retry = document.createElement("button");
     retry.className = "btn";
     retry.textContent = t("Retry");
-    retry.onclick = () => openHowTo(app);
+    retry.onclick = () => openHowTo(app, lang, sectionIndex);
     article.append(retry);
   } finally {
     article.removeAttribute("aria-busy");
@@ -89,6 +91,22 @@ function addContents(root, article, t) {
     select.add(new Option(button.textContent, i));
     return button;
   });
+  const credits = document.createElement("div");
+  credits.className = "guide-credits";
+  const ru = root.lang === "ru";
+  for (const [file, label] of [
+    ["LICENSE", ru ? "Лицензия EN" : "License EN"],
+    ["LICENSE.ru.md", "RU"],
+    ["LICENSE-MIT", "MIT"],
+    ["NOTICE", ru ? "Авторы" : "Credits"],
+  ]) {
+    const link = document.createElement("a");
+    link.href = new URL("../../" + file, import.meta.url);
+    link.download = file;
+    link.textContent = label;
+    credits.append(link);
+  }
+  nav.append(credits);
   select.onchange = () => buttons[select.selectedIndex].click();
   article.onclick = (event) => {
     const link = event.target.closest("a[href]");

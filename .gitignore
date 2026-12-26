@@ -10,3 +10,6 @@ custom/signal-*.js
 .env
 .env.*
 *.log
+.venv/
+__pycache__/
+*.py[cod]

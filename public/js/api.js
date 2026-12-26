@@ -18,7 +18,7 @@ export function fmtPrice(v) {
   const a = Math.abs(v);
   if (a >= 1e6) return fmtNum(v);
   const d = a >= 1000 ? 2 : a >= 1 ? (a >= 100 ? 2 : 4) : a >= 0.01 ? 6 : 8;
-  return v.toLocaleString(undefined, {
+  return v.toLocaleString(globalThis.document?.documentElement?.lang || undefined, {
     minimumFractionDigits: Math.min(d, 2),
     maximumFractionDigits: d,
   });

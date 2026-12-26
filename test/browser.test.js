@@ -10,7 +10,9 @@ import {
   passportAccess,
   checkPassport,
 } from "../public/browser/sources.js";
-import { permitted } from "../scripts/preview.js";
+import { permitted, preview } from "../scripts/preview.js";
+import { gguf, ggufFiles, ggufQuantization, savedGGUF, wAsset, wModule, wVersion } from "../public/gemma/models.js";
+import { runWllama } from "../public/gemma/wllama.js";
 import { api } from "../public/js/api.js";
 import { parseBars } from "../public/browser/imports.js";
 
@@ -33,7 +35,7 @@ test("static application uses local files under the repository path", () => {
     "vendor",
   ]) {
     for (const name of fs.readdirSync(new URL(dir + "/", root))) {
-      if (!/\.(js|css|svg|woff2)$/.test(name)) continue;
+      if (!/\.(js|css|svg|png|woff2)$/.test(name)) continue;
       const asset = dir + "/" + name;
       assert.ok(worker.includes('"' + asset + '"'), asset);
       if (name.endsWith(".js") && dir !== "vendor") {
@@ -243,6 +245,9 @@ test("MOEX search ranks exact tickers and company names above fixings", async ()
 test("local proxy checkboxes match the limited server routes", () => {
   const paths = {
     moex: "/iss/securities.json",
+    moexrss: "/export/news.aspx?cat=100",
+    finam: "/analysis/conews/rsspoint/",
+    finmarket: "/rss/mainnews.asp",
     yahoo: "/v8/finance/chart/AAPL",
     nasdaq: "/api/quote/AAPL/historical",
     calendar: "/ff_calendar_thisweek.json",
@@ -255,6 +260,69 @@ test("local proxy checkboxes match the limited server routes", () => {
         permitted(new URL("https://" + host + (paths[id] || "/iss/securities.json"))),
         previewSources.has(id),
       );
+});
+
+test("MOEX news routes are restricted to ISS and the selected RSS feeds", () => {
+  for (const id of [100, 101, 102, 104, 122, 300])
+    assert.ok(permitted(new URL("https://www.moex.com/export/news.aspx?cat=" + id)));
+  assert.ok(permitted(new URL("https://iss.moex.com/iss/sitenews.json?iss.meta=off")));
+  for (const url of ["https://www.moex.com/export/news.aspx?cat=99",
+    "https://www.moex.com/export/news.aspx?cat=100&url=x", "https://www.moex.com/n1",
+    "https://www.finam.ru/analysis/", "https://www.finmarket.ru/rss/mainnews.asp?other=1"])
+    assert.equal(permitted(new URL(url)), false);
+});
+
+test("MOEX combines ISS and Windows-1251 RSS, with partial failures, caching and market-wide refresh", async t => {
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  const seen = [];
+  globalThis.fetch = async (url, opts) => {
+    seen.push(url);
+    assert.equal(opts.credentials, "omit");
+    if (url.includes("sitenews")) return Response.json({sitenews: {
+      columns: ["title", "published_at", "id"], data: [["Новость", "2026-03-20 12:00:00", 123]],
+    }}, {headers: {"X-Preview-TLS": "unverified"}});
+    if (url.includes("finmarket")) return new Response(Buffer.concat([
+      Buffer.from('<?xml version="1.0" encoding="windows-1251"?><rss><channel><item><title>'),
+      Buffer.from([0xd1, 0xe1, 0xe5, 0xf0]),
+      Buffer.from('</title><link>https://www.finmarket.ru/main/article/11</link>' +
+        '<pubDate>Fri, 20 Mar 2026 12:01:00 +0300</pubDate></item></channel></rss>'),
+    ]));
+    if (url.includes("cat=102")) return new Response("<rss><channel></channel></rss>");
+    return new Response("denied", {status: 403});
+  };
+  const first = await api.info.news("MOEX:SBER@TQBR");
+  assert.deepEqual(first.items.map(n => n.title), ["Сбер", "Новость"]);
+  assert.equal(first.items[1].time, Date.UTC(2026, 2, 20, 9));
+  assert.equal(first.items[1].url, "https://www.moex.com/n123");
+  assert.deepEqual(first.unverified, ["iss"]);
+  assert.deepEqual(first.failed, ["finam"]);
+  assert.equal(seen.length, 3);
+  await api.info.news("MOEX:GAZP", {feed: "iss"});
+  assert.equal(seen.length, 3);
+  await api.info.news("MOEX:GAZP", {feed: "iss", refresh: true});
+  assert.equal(seen.length, 4);
+  await api.info.news("MOEX:SBER", {feed: "iss"});
+  assert.equal(seen.length, 4);
+  const empty = await api.info.news("MOEX:SBER", {feed:"102"});
+  assert.deepEqual(empty.failed, []);
+  assert.deepEqual(empty.items, []);
+});
+
+test("MOEX falls back to public RSS, strips markup, ignores unsafe links and stops after 50 items", async t => {
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  globalThis.fetch = async url => {
+    if (!url.endsWith("?cat=100")) return new Response("blocked", {status: 403});
+    const items = Array.from({length: 55}, (_, i) =>
+      "<item><title><![CDATA[<b>MOEX</b>]]></title><link>" +
+      (i === 0 ? "https://other.invalid/n10" : "/n" + i) + "</link></item>");
+    return new Response("<rss><channel>" + items.join("") + "</channel></rss>");
+  };
+  const r = await api.info.news("MOEX:SBER", { refresh: true });
+  assert.equal(r.items.length, 49);
+  assert.equal(r.items[0].title, "MOEX");
+  assert.equal(r.items[0].url, "https://www.moex.com/n1");
 });
 
 test("inaccessible news and calendars show errors instead of empty feeds", async () => {
@@ -286,4 +354,199 @@ test("crypto news requests only Cointelegraph and recovers after a failed reques
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test("only the model lab and its worker require cross-origin isolation", async (t) => {
+  const { server, url } = await preview({ mount: "/quant-terminal-browser/" });
+  t.after(() => server.close());
+  for (const path of ["gemma.html", "gemma/worker.js", "index.html"]) {
+    const response = await fetch(url + path);
+    assert.equal(response.status, 200);
+    const isolated = path !== "index.html";
+    assert.equal(response.headers.get("cross-origin-opener-policy"), isolated ? "same-origin" : null);
+    assert.equal(response.headers.get("cross-origin-embedder-policy"), isolated ? "require-corp" : null);
+    await response.text();
+  }
+});
+
+test("wllama matches complete, versioned GGUF weights and keeps vision optional", async () => {
+  assert.equal(ggufFiles("E4B", true).length, 2);
+  assert.equal(ggufFiles("LFM2", true).length, 1);
+  assert.equal(ggufFiles("MiniCPM5", true).length, 1);
+  const [file] = ggufFiles("E2B", false);
+  const cache = {
+    getNameFromURL: (url) => url,
+    getMetadata: () => ({ originalURL: file.url, originalSize: file.size }),
+    getSize: () => file.size,
+  };
+  assert(await savedGGUF(cache, file));
+  assert.equal(await savedGGUF(cache, ggufFiles("E4B")[0]), false);
+  cache.getSize = () => file.size - 1;
+  assert.equal(await savedGGUF(cache, file), false);
+});
+
+test("local GGUF comparisons distinguish quantizations without storing file names", () => {
+  assert.equal(ggufQuantization("LFM2.5-8B-A1B-UD-Q4_K_S.gguf"), "UD-Q4_K_S");
+  assert.equal(ggufQuantization("LFM2.5-8B-A1B-Q4_K_M.gguf"), "Q4_K_M");
+  assert.equal(ggufQuantization("MiniCPM5-15B-A2.5B-MIX-Q4_K_M.gguf"), "MIX-Q4_K_M");
+  assert.equal(ggufQuantization("custom.gguf"), null);
+});
+
+test("LFM2.5 has separate text weights, fixed thinking and its own sampling settings", async () => {
+  const files = ggufFiles("LFM2.5", true);
+  assert.equal(files.length, 1);
+  assert.equal(files[0].size, 5155564768);
+  assert.match(
+    files[0].url,
+    /LiquidAI\/LFM2\.5-8B-A1B-GGUF\/resolve\/[a-f0-9]{40}\/LFM2\.5-8B-A1B-Q4_K_M\.gguf$/,
+  );
+  assert.notEqual(files[0].url, ggufFiles("LFM2")[0].url);
+  assert.equal(gguf["LFM2.5"].fixedThinking, true);
+  assert.equal(gguf["LFM2.5"].defaultOutput, 2048);
+  assert.equal(gguf.LFM2.fixedThinking, false);
+  const options = [];
+  const runtime = {
+    async createChatCompletion(params) {
+      options.push(params);
+      return { choices: [{ message: { content: "ok" }, finish_reason: "stop" }] };
+    },
+  };
+  for (const model of ["LFM2.5", "LFM2", "E2B"]) {
+    await runWllama(
+      runtime,
+      { model, text: "TEST", thinking: false, output: 256 },
+      new AbortController().signal,
+      () => {},
+      "test",
+      {},
+    );
+  }
+  assert.equal(options[0].temperature, 0.2);
+  assert.equal(options[0].top_k, 80);
+  assert.equal(options[0].repeat_penalty, 1.05);
+  assert.equal(options[0].chat_template_kwargs, undefined);
+  assert.equal(options[1].temperature, undefined);
+  assert.deepEqual(options[2].chat_template_kwargs, { enable_thinking: false });
+});
+
+test("wllama assembles tool calls and emits just the final text and timings", async () => {
+  const events = [];
+  const runtime = {
+    async *createChatCompletion({ messages }) {
+      if (messages.length === 2) {
+        for (const args of ['{"symbol":', '"TEST"}']) {
+          const name = args[0] === "{" ? "quote" : "";
+          const call = { index: 0, function: { name, arguments: args } };
+          yield { choices: [{ delta: { tool_calls: [call] } }] };
+        }
+      } else {
+        assert.equal(messages.at(-1).role, "tool");
+        assert.deepEqual(JSON.parse(messages.at(-1).content), { price: 206 });
+        yield { choices: [{ delta: { content: "206" }, finish_reason: "stop" }] };
+        yield { usage: { prompt_tokens: 40, completion_tokens: 5 }, timings: { predicted_per_second: 32 } };
+      }
+    },
+  };
+  await runWllama(
+    runtime,
+    { text: "TEST", stream: true, output: 256, tools: true },
+    new AbortController().signal,
+    (type, data) => events.push({ type, ...data }),
+    "test",
+    { name: "quote", execute: ({ symbol }) => ({ price: symbol === "TEST" ? 206 : 0 }) },
+  );
+  assert.equal(events[0].part, "206");
+  assert.equal(events[1].stats.output, 5);
+  assert.equal(events[1].stats.speed, 32);
+});
+
+test("WebGPU worker and the paired wllama build load under a GitHub Pages subpath", async (t) => {
+  const { server, url } = await preview({ mount: "/quant-terminal-browser/" });
+  t.after(() => server.close());
+  const { Wllama, CacheManager } = await wModule();
+  assert.equal(typeof Wllama.prototype.createChatCompletion, "function");
+  assert.equal(typeof CacheManager, "function");
+  const sw = await (await fetch(url + "sw.js")).text();
+  assert.ok(sw.includes("?v=" + wVersion));
+  const asset = file => "vendor/wllama/" + file + "?v=" + wVersion;
+  for (const file of ["index.js", "wllama.wasm"]) assert.ok(wAsset(file).endsWith(asset(file)));
+  for (const path of ["js/ai/minicpm-worker.js", asset("index.js")]) {
+    const script = await fetch(url + path);
+    assert.equal(script.status, 200);
+    assert.match(script.headers.get("content-type"), /javascript/);
+    await script.text();
+  }
+  const wasm = await fetch(url + asset("wllama.wasm"));
+  assert.equal(wasm.headers.get("content-type"), "application/wasm");
+  assert.deepEqual([...new Uint8Array(await wasm.arrayBuffer(), 0, 4)], [0, 97, 115, 109]);
+});
+
+test("SQLite proxy archives only validated public candles, across restarts", async t => {
+  const { openCandleCache, pageKey } = await import("../scripts/ohlcv-cache.js");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const folder = fs.mkdtempSync(join(tmpdir(), "qt-candles-"));
+  const file = join(folder, "test.sqlite3");
+  const iss = "https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/securities/SBER/candles.json";
+  const page = pageKey(new URL(iss + "?till=2020-05-01&interval=1&start=0"));
+  assert.equal(page.ttl, 7 * 86400000);
+  assert.deepEqual(page, pageKey(new URL(iss + "?interval=1&start=0&till=2020-05-01")));
+  assert.notEqual(page.key, pageKey(new URL(iss + "?interval=1&start=500&till=2020-05-01")).key);
+  assert.equal(pageKey(new URL(iss + "?interval=1")).ttl, 5000);
+  const yahoo = new URL("https://query1.finance.yahoo.com/v8/finance/chart/AAPL?interval=1d&range=3mo");
+  assert.equal(pageKey(yahoo).ttl, 5000);
+  assert.equal(pageKey(yahoo, false), undefined);
+  assert.equal(pageKey(new URL(iss + "?interval=1"), false), undefined);
+  assert.equal(pageKey(new URL(iss + "?interval=1&token=secret")), undefined);
+  assert.equal(pageKey(new URL("https://iss.moex.com/iss/sitenews.json")), undefined);
+  const headers = { "X-QT": "1", "Content-Type": "application/json" };
+  const path = "__ohlcv?key=" + "a".repeat(64);
+  const record = { since: Date.now(), bars: [{time: 1, open: 100, close: 99, low: 98, high: 101, volume: 0}] };
+  let local;
+  const close = async () => {
+    local.server.closeAllConnections();
+    await new Promise(resolve => local.server.close(resolve));
+  };
+  t.after(async () => {
+    if (local?.server.listening) await close();
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+  local = await preview({ proxy: true, cacheFile: null });
+  assert.doesNotMatch(await (await fetch(local.url)).text(), /qt-ohlcv-cache/);
+  assert.equal((await fetch(local.url + path, {headers})).status, 404);
+  await close();
+  if (!process.getBuiltinModule?.("node:sqlite")) return;
+  const db = await openCandleCache(file);
+  assert.ok(db);
+  db.putPage(page, Buffer.from('{"error":"unavailable"}'), false);
+  assert.equal(db.get(page.key), undefined);
+  const candles = {candles: [{...record.bars[0], begin: "2020-05-01"}]};
+  db.putPage(page, Buffer.from(JSON.stringify(candles)), false);
+  db.close();
+  local = await preview({ proxy: true, cacheFile: file });
+  const result = await fetch(local.url + "__preview?url=" + encodeURIComponent(iss + "?till=2020-05-01&interval=1&start=0"));
+  assert.equal(result.headers.get("X-QT-Cache"), "HIT");
+  assert.deepEqual(await result.json(), candles);
+  assert.equal((await fetch(local.url + path)).status, 403);
+  const send = body => fetch(local.url + path, { method: "POST", headers, body: JSON.stringify(body) });
+  assert.equal((await send({...record, bars: [...record.bars,...record.bars]})).status, 400);
+  assert.equal((await send(record)).headers.get("X-QT-Cache"), "STORED");
+  await close();
+  local = await preview({ proxy: true, cacheFile: file });
+  assert.deepEqual(await (await fetch(local.url + path, {headers})).json(), record);
+  assert.equal((await fetch(local.url + "__ohlcv/clear", {method:"POST", headers})).status, 204);
+  assert.equal((await fetch(local.url + path, {headers})).status, 204);
+});
+
+test("Pages distributes the same community terms, prior MIT grants and component notices", () => {
+  const root = new URL("../", import.meta.url);
+  const read = name => fs.readFileSync(new URL(name, root), "utf8");
+  for (const name of ["LICENSE", "LICENSE.ru.md", "LICENSE-MIT", "NOTICE"]) {
+    const expected = name === "NOTICE" ? read(name).replaceAll("public/", "") : read(name);
+    assert.equal(read("public/" + name), expected);
+    assert.ok(read("public/sw.js").includes('"' + name + '"'));
+  }
+  assert.match(read("LICENSE"), /^Quant Terminal Community License 1\.0/);
+  assert.match(read("LICENSE-MIT"), /Copyright \(c\) 2026 Lewis Jackson/);
+  assert.equal(JSON.parse(read("package.json")).license, "SEE LICENSE IN LICENSE");
 });

@@ -1,0 +1,2660 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { sandboxInput, trustedHosts } from "../public/js/ai/sandbox.js";
+import { pythonPackages, pythonInput } from "../public/js/ai/python.js";
+import { chatTranscript } from "../public/js/ai/chat-export.js";
+import { guardSettings, textDetector, LoopError } from "../public/js/ai/guard.js";
+import { readModelStream, timedGeneration } from "../public/js/ai/stream.js";
+import { BY_ID, INDICATORS, compute, registerIndicator } from "../public/lib/indicators.js";
+import { terminalTools } from "../public/js/ai/tools.js";
+import { modes, registry, registerWebMCP } from "../public/js/ai/registry.js";
+import { inspectDraft } from "../public/js/ai/drafts.js";
+import { runAgent, modelBase, applyTokenLimit } from "../public/js/ai/agent.js";
+import { defaultRolePrompt, rolePromptLimit, rolePrompts } from "../public/js/ai/prompts.js";
+import { collectionEdits, readCollection, visibleGroups } from "../public/js/ai/prompt-collection.js";
+import { localBase, localModel, modelRoute, recentHistory, request } from "../public/js/ai/agent.js";
+import { localModel as relay, cloudTarget } from "../scripts/local-model.js";
+import { providers, providerProtocol } from "../public/js/ai/model-url.js";
+import { searchRelay } from "../scripts/web-search.js";
+import { fetchRelay, publicAddress } from "../scripts/web-fetch.js";
+import { pageLimit, pageURL, webFetch, sandboxPage } from "../public/js/ai/web-fetch.js";
+import { Readable } from "node:stream";
+import { resultURL, searchTarget, readPage } from "../public/js/ai/search.js";
+import { createWebClient } from "../public/js/ai/web-client.js";
+import { domainList, searchParams } from "../public/js/ai/search.js";
+import { readWebSettings } from "../public/js/ai/web-settings.js";
+import {
+  compactDefaults,
+  newConversation,
+  compactCount,
+  contextStats,
+  shouldCompact,
+  compactConversation,
+} from "../public/js/ai/compact.js";
+globalThis.crypto ??= webcrypto;
+
+test("chat export keeps early messages, snapshots pending calls in order and embeds charts", () => {
+  const log = chatTranscript();
+  const date = new Date("2026-01-02T03:04:05Z");
+  log.message("user", "**First**");
+  for (let i = 0; i < 120; i++) log.message("reply", "Message " + i);
+  const finish = log.tool({ name: "run_python", origin: "AI", args: { code: 'print("```")' } });
+  log.tool({ name: "other", origin: "WebMCP", args: {} })({ error: "Denied" }, true);
+  const partial = log.markdown(date, "Still writing");
+  assert.match(partial, /\*\*First\*\*[\s\S]*Message 119[\s\S]*run_python[\s\S]*In progress[\s\S]*Denied[\s\S]*Still writing/);
+  finish({ content: "output", image: "data:image/png;base64,AAAA" });
+  const md = log.markdown(date);
+  assert.ok(md.includes('````python\nprint("```")\n````'));
+  assert.match(md, /output[\s\S]*!\[Chart\]\[qt-plot-1\][\s\S]*\*\*Error\*\*[\s\S]*Denied/);
+  assert.ok(md.includes("[qt-plot-1]: data:image/png;base64,AAAA"));
+  assert.doesNotMatch(md, /In progress|Still writing/);
+  const late = log.tool({ name: "late", origin: "WebMCP", args: {} });
+  log.clear();
+  late({ content: "stale" });
+  assert.doesNotMatch(log.markdown(date), /First|late|stale|qt-plot/);
+});
+
+function fixture(approve = () => true) {
+  const bars = Array.from({ length: 500 }, (_, i) => ({
+    time: i * 60,
+    open: 100 + Math.cos(i / 4),
+    high: 102,
+    low: 98,
+    close: 100 + Math.sin(i / 4),
+    volume: 100,
+  }));
+  const p = {
+    cfg: { symbol: "MOEX:SBER", tf: "1m", type: "candles", indicators: [] },
+    shown: bars,
+    bars,
+    chart: { timeScale: () => ({ getVisibleLogicalRange: () => ({ from: 2.2, to: 5.7 }) }) },
+    render() {},
+    indicatorParams: (i) => i.params,
+    drawings: { items: [], update() {} },
+    indResults: {},
+  };
+  const app = {
+    active: p,
+    persist() {},
+    saveDrawings() {},
+    state: { activeWatchlist: "A", watchlists: { A: ["MOEX:SBER"] } },
+  };
+  const api = {
+    alerts: {
+      list: async () => [{ symbol: "MOEX:SBER", active: true, webhook: "secret", message: "secret" }],
+    },
+    quotes: async () => ({ "MOEX:SBER": { changePct: 1 } }),
+    custom: { list: async () => [{ file: "existing.js" }], source: async () => "existing" },
+  };
+  const tools = terminalTools(app, api, approve);
+  return { tools, p, app, exec: (n, args = {}, mode = "analyst") => tools.execute(n, args, { mode }) };
+}
+
+test("Python is opt-in, respects replay and scopes permission to the caller", async () => {
+  const { p, app } = fixture();
+  const approvals = [];
+  const tools = terminalTools(app, {}, event => {
+    approvals.push(event.origin);
+    return event.origin === "AI" ? "session" : false;
+  }, undefined, undefined, undefined, undefined, input => input);
+  const run = (args = {}, origin = "AI") => tools.execute("run_python",
+    {code: "df.tail()", ...args}, {mode: "analyst", origin});
+  assert.deepEqual(pythonPackages(["untrusted"]), ["numpy", "pandas", "matplotlib"]);
+  assert.equal(tools.list("developer").some(t => t.name === "run_python"), false);
+  await assert.rejects(run(), /disabled/);
+  tools.setEnabled("run_python", true);
+  tools.setCandleLimit(50);
+  await assert.rejects(run({barCount: 51}), /Invalid/);
+  assert.deepEqual(approvals, []);
+  p.shown = p.bars.slice(0, 11);
+  p.shown[10].secret = "private";
+  p.replay = true;
+  const input = await run({barCount: 2});
+  assert.equal(input.data.symbol, "MOEX:SBER");
+  assert.equal(input.data.tf, "1m");
+  assert.deepEqual(input.data.frames["1m"].map(b => b.time), [540, 600]);
+  assert.ok(!JSON.stringify(input).includes("private"));
+  assert.deepEqual((await run()).data.frames, {});
+  await assert.rejects(run({barCount: 1, tf: "1h"}), /replay/);
+  await assert.rejects(run({}, "WebMCP"), /denied/);
+  assert.deepEqual(approvals, ["AI", "WebMCP"]);
+  assert.equal(tools.hasSession("run_javascript", "AI"), false);
+  tools.setEnabled("run_python", false);
+  assert.equal(tools.hasSession("run_python", "AI"), false);
+  assert.throws(() => pythonInput({code: " ", barCount: 0}, null, 50), /Python/);
+});
+
+test("JavaScript needs approval and receives a bounded OHLCV copy up to the replay cursor", async () => {
+  const { p, exec } = fixture(() => false);
+  const code = "return bars.length";
+  await assert.rejects(exec("run_javascript", { code }, "chat"), /mode/);
+  await assert.rejects(exec("run_javascript", { code }), /denied/);
+  await assert.rejects(exec("run_javascript", { code, barCount: 5001 }), /Invalid/);
+  await assert.rejects(exec("run_javascript", { code, timeout_ms: 30001 }), /Invalid/);
+  assert.throws(() => sandboxInput({ code: " " }, p), /Expected/);
+  assert.deepEqual(sandboxInput({ code }, p), { code, timeout_ms: 10000, bars: [] });
+  p.shown = p.bars.slice(0, 11);
+  p.shown[10].secret = "not shared";
+  const { bars } = sandboxInput({ code, barCount: 3 }, p);
+  assert.deepEqual(
+    bars.map((b) => b.time),
+    [480, 540, 600],
+  );
+  assert.deepEqual(Object.keys(bars[2]), ["time", "open", "high", "low", "close", "volume"]);
+  bars[2].close = -1;
+  assert.notEqual(p.bars[10].close, -1);
+  p.loading = true;
+  assert.throws(() => sandboxInput({ code, barCount: 1 }, p), /loading/);
+});
+
+test("JS grants apply only to the approved caller and survive neither revocation nor stale approvals", async () => {
+  const { app, p } = fixture();
+  const prompts = [];
+  let stale = true;
+  const tools = registry(app, ({ name, origin }) => {
+    prompts.push([name, origin]);
+    if (stale) p.cfg.tf = "1h";
+    return name === "run_javascript" ? "session" : false;
+  });
+  tools.add(
+    "run_javascript",
+    "test",
+    { code: { type: "string", maxLength: 100 } },
+    ["code"],
+    (a) => a.code,
+    { privateData: true },
+  );
+  tools.add("other", "test", {}, [], () => true, { privateData: true });
+  const run = (origin = "AI", code = "one", mode = "analyst") =>
+    tools.execute("run_javascript", { code }, { mode, origin });
+  await assert.rejects(run(), /changed/);
+  assert.equal(tools.hasSession("run_javascript", "AI"), false);
+  stale = false;
+  assert.equal(await run(), "one");
+  assert.equal(await run("AI", "two"), "two");
+  assert.equal(prompts.length, 2);
+  await assert.rejects(run("AI", "", "analyst"), /Invalid/);
+  await assert.rejects(run("AI", "other", "chat"), /mode/);
+  await assert.rejects(tools.execute("other", {}, { mode: "analyst" }), /denied/);
+  assert.equal(tools.hasSession("run_javascript", "WebMCP"), false);
+  await run("WebMCP");
+  assert.equal(prompts.length, 4);
+  tools.revokeSession("run_javascript", "AI");
+  assert.equal(tools.hasSession("run_javascript", "WebMCP"), true);
+  await run();
+  assert.equal(prompts.length, 5);
+});
+
+test("drawing tools share validated styles and resolve presets before saving", async () => {
+  const { exec, p } = fixture();
+  const level = opts => exec("draw_horizontal_line", { price: 99, ...opts }, "agent");
+  for (const opts of [{ width: 0 }, { width: 6 }, { width: 2.5 }, { color: "red" }, { color: "#12345g" },
+    { kind: "other" }, { style: "other" }, { opacity: -1 }, { opacity: 101 }, { label: "a\nb" },
+    { label: "a".repeat(81) }]) await assert.rejects(level(opts), /Invalid/);
+  assert.equal(p.drawings.items.length, 0);
+  assert.equal((await level({})).color, "#f59e0b");
+  assert.equal((await level({ kind: "support" })).color, "#22c55e");
+  assert.equal((await level({ kind: "resistance" })).color, "#ef4444");
+  const bounds = { from: 60, to: 120, price1: 98, price2: 102 };
+  assert.equal((await exec("draw_line", bounds, "agent")).color, "#2962ff");
+  const style = { color: "#AB12cd", width: 5, opacity: 0, style: "dotted", label: "Зона" };
+  for (const name of ["draw_horizontal_line", "draw_line", "draw_trendline", "draw_zone"]) {
+    const args = name === "draw_horizontal_line" ? { price: 99 } : bounds;
+    await exec(name, { ...args, kind: "support", ...style }, "agent");
+    for (const [k, v] of Object.entries(style)) assert.equal(p.drawings.items.at(-1)[k], v);
+  }
+});
+
+test("drawing grants cover only drawings, per caller, until revoked or disabled", async () => {
+  const { app, p } = fixture();
+  let reply = true;
+  let prompts = 0;
+  const tools = terminalTools(app, {}, () => { prompts++; return reply; });
+  const bounds = { from: 60, to: 120, price1: 98, price2: 102 };
+  const level = (origin = "AI") =>
+    tools.execute("draw_horizontal_line", { price: 100 }, { mode: "agent", origin });
+  await level();
+  assert.equal(tools.hasSession("drawings", "AI"), false);
+  reply = "session";
+  await level();
+  reply = false;
+  await level();
+  for (const name of ["draw_line", "draw_trendline", "draw_zone"])
+    await tools.execute(name, bounds, { mode: "agent" });
+  assert.equal(prompts, 2);
+  assert.equal(p.drawings.items.length, 6);
+  await assert.rejects(level("WebMCP"), /denied/);
+  await assert.rejects(tools.execute("add_indicator", { id: "ema" }, { mode: "agent" }), /denied/);
+  await assert.rejects(tools.execute("draw_zone", bounds, { mode: "analyst" }), /mode/);
+  tools.revokeSession("drawings", "AI");
+  await assert.rejects(level(), /denied/);
+  reply = "session";
+  await level("WebMCP");
+  assert.equal(tools.hasSession("draw_zone", "WebMCP"), true);
+  assert.equal(tools.hasSession("draw_zone", "AI"), false);
+  tools.setEnabled("draw_line", false);
+  assert.equal(tools.hasSession("drawings", "WebMCP"), false);
+  await assert.rejects(tools.execute("draw_trendline", bounds, { mode: "agent" }), /disabled/);
+});
+
+test("timeframe approval is scoped to the caller, tool and current terminal session", async () => {
+  const { app, p } = fixture();
+  const prompts = [];
+  const changes = [];
+  app.setTf = (tf) => {
+    changes.push(tf);
+    p.cfg.tf = tf;
+  };
+  let reply = true;
+  const tools = terminalTools(app, {}, ({ name, origin }) => {
+    prompts.push([name, origin]);
+    return reply;
+  });
+  const switchTf = (tf, origin = "AI", mode = "agent") =>
+    tools.execute("set_timeframe", { tf }, { mode, origin });
+  await switchTf("5m");
+  assert.equal(tools.hasSession("set_timeframe", "AI"), false);
+  reply = "session";
+  await switchTf("1h");
+  await switchTf("1D", "AI", "developer");
+  assert.equal(prompts.length, 2);
+  assert.deepEqual(changes, ["5m", "1h", "1D"]);
+  await assert.rejects(switchTf("0m"), /Invalid/);
+  await assert.rejects(switchTf("2h", "AI", "analyst"), /mode/);
+  reply = false;
+  await assert.rejects(switchTf("15m", "WebMCP"), /denied/);
+  await assert.rejects(tools.execute("open_tab", { symbol: "MOEX:SBER" }, { mode: "agent" }), /denied/);
+  await assert.rejects(tools.execute("run_javascript", { code: "return 1" }, { mode: "agent" }), /denied/);
+  await assert.rejects(tools.execute("capture_chart", {}, { mode: "agent" }), /denied/);
+  assert.equal(p.cfg.tf, "1D");
+  reply = "session";
+  await switchTf("30m", "WebMCP");
+  tools.revokeSession("set_timeframe", "AI");
+  reply = false;
+  await assert.rejects(switchTf("1m"), /denied/);
+  await switchTf("5m", "WebMCP");
+  assert.equal(p.cfg.tf, "5m");
+  const fresh = terminalTools(app, {}, () => false);
+  assert.equal(fresh.hasSession("set_timeframe", "WebMCP"), false);
+});
+
+test("stale or cancelled timeframe approvals never grant access", async () => {
+  const { app, p } = fixture();
+  const ctrl = new AbortController();
+  const tools = terminalTools(app, {}, ({ origin }) => {
+    if (origin === "AI") p.loadToken = 123;
+    else ctrl.abort();
+    return "session";
+  });
+  const call = (origin) =>
+    tools.execute("set_timeframe", { tf: "1D" }, { mode: "agent", origin, signal: ctrl.signal });
+  await assert.rejects(call("AI"), /changed/);
+  await assert.rejects(call("WebMCP"), /abort/i);
+  assert.equal(tools.hasSession("set_timeframe", "AI"), false);
+  assert.equal(tools.hasSession("set_timeframe", "WebMCP"), false);
+  assert.equal(p.cfg.tf, "1m");
+});
+
+test("local HowTo indexes each language once, searches API and examples and pages without chart access", async t => {
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  let loads = 0;
+  globalThis.fetch = async url => {
+    assert.match(url.pathname, /\/public\/HowTo(\.en)?\.md$/);
+    loads++;
+    return new Response(await readFile(url));
+  };
+  const tools = terminalTools({ get active() { throw Error("Unexpected chart access"); } }, {});
+  const run = (name, args) => tools.execute(name, args, { mode: "chat" });
+  const names = ["get_help_contents", "search_help", "read_help_section"];
+  assert.deepEqual(tools.list("chat").map(t => t.name), names);
+  assert.equal(loads, 0);
+  await assert.rejects(run("get_active_chart", {}), /unavailable/);
+  for (const language of ["ru", "en"]) {
+    const [toc, hits] = await Promise.all([
+      run("get_help_contents", { language }), run("search_help", { language, query: "ta.ema" }),
+    ]);
+    assert.ok(toc.sections.length > 20);
+    const chapter = toc.sections.find(s => s.title === hits[0].parent);
+    const children = await run("get_help_contents", { section: chapter.id });
+    assert.ok(children.sections.some(s => s.id === hits[0].id));
+    const section = await run("read_help_section", { section: hits[0].id, page: hits[0].page });
+    assert.match(section.markdown, /ta\.ema\(s, n\)/);
+    assert.equal(section.link, "#howto-" + hits[0].id);
+    const first = await run("read_help_section", { section: chapter.id, include_subsections: true });
+    assert.equal(first.next_page, 2);
+    const second = await run("read_help_section", { section: chapter.id, include_subsections: true, page: 2 });
+    assert.notEqual(first.markdown, second.markdown);
+    assert.ok(second.markdown.length <= 4800);
+  }
+  const hits = await run("search_help", { language: "ru", query: "индикатор с заливкой между линиями" });
+  assert.ok(hits.some(h => h.title.includes("Облако")));
+  assert.equal(loads, 2);
+  await assert.rejects(run("read_help_section", { section: "../foo" }), /Invalid/);
+  await assert.rejects(run("search_help", { language: "xx", query: "test" }), /Invalid/);
+  for (const name of names) {
+    tools.setEnabled(name, false);
+    await assert.rejects(run(name, {}), /disabled/);
+    assert.ok(tools.list("developer").every(tool => tool.name !== name));
+  }
+  assert.equal(tools.list("chat").length, 0);
+});
+
+test("single registry, chart replay and visible range boundaries", async () => {
+  const { p, tools, exec } = fixture();
+  assert.equal(tools.list("chat").length, 3);
+  assert.equal(tools.list("developer").length, 64);
+  p.replay = { index: 10 };
+  p.shown = p.bars.slice(0, 11);
+  assert.equal((await exec("get_active_chart")).last.time, 600);
+  assert.equal((await exec("get_candles")).candles.length, 11);
+  assert.deepEqual(
+    (await exec("get_visible_candles")).candles.map((b) => b.time),
+    [180, 240, 300],
+  );
+  assert.equal(
+    (await exec("calculate_indicator", { id: "ema", params: { length: 2 } })).at(-1).time,
+    600,
+  );
+  await assert.rejects(exec("get_candles", { tf: "1h" }), /replay/);
+  await assert.rejects(exec("get_quotes", { symbols: ["MOEX:SBER"] }), /replay/);
+  await assert.rejects(exec("web_search", { query: "SBER" }), /replay/);
+  await assert.rejects(exec("extract_tables", { url: "https://example.com/" }), /replay/);
+  await assert.rejects(exec("web_fetch", { url: "https://example.org/" }), /replay/);
+  await assert.rejects(exec("get_candles", { limit: 3001 }), /Invalid/);
+  await assert.rejects(exec("get_active_chart", { token: "secret" }), /Unknown/);
+  p.loading = true;
+  await assert.rejects(exec("get_candles"), /loading/);
+});
+test("candle limit applies to the active chart, viewport and other timeframes per terminal", async () => {
+  const { p, app } = fixture();
+  p.shown = Array.from({ length: 4200 }, (_, i) => ({ ...p.bars[0], time: i * 60 }));
+  p.chart.timeScale = () => ({ getVisibleLogicalRange: () => ({ from: 0, to: 4199 }) });
+  const api = {
+    candles: async (symbol, tf, limit) => {
+      assert.deepEqual([symbol, tf, limit], ["MOEX:SBER", "1h", 4000]);
+      return { candles: p.shown };
+    },
+  };
+  const tools = terminalTools(app, api);
+  const read = (name, args = {}) => tools.execute(name, args, { mode: "analyst" });
+  for (const name of ["get_candles", "get_visible_candles"]) {
+    const { candles } = await read(name);
+    assert.equal(candles.length, 3000);
+    assert.equal(candles[0].time, 1200 * 60);
+    assert.equal(candles.at(-1).time, 4199 * 60);
+    await assert.rejects(read(name, { limit: 3001 }), /Invalid/);
+  }
+  tools.setCandleLimit(4000);
+  assert.equal((await read("get_candles", { tf: "1h" })).candles.length, 4000);
+  assert.equal((await read("get_visible_candles", { limit: 3500 })).candles.length, 3500);
+  assert.equal(p.cfg.tf, "1m");
+  tools.setCandleLimit(5);
+  assert.equal((await read("get_candles")).candles.length, 5);
+  await assert.rejects(read("get_visible_candles", { limit: 6 }), /Invalid/);
+  assert.equal((await fixture().exec("get_candles")).candles.length, 500);
+  assert.equal(tools.setCandleLimit(10000), 10000);
+  for (const invalid of [0, 10001, 1.5, "invalid"]) assert.equal(tools.setCandleLimit(invalid), 3000);
+});
+function stochasticChart() {
+  const { p, app } = fixture();
+  p.cfg.tf = "5m";
+  p.cfg.indicators = [
+    { id: "ehlersstochastic", uid: "e", params: { length: 17, shortPeriod: 7, source: "hl2" } },
+    { id: "adaptivestochastic", uid: "a", tf: "1h", shift: 1, params: { smoothing: 5 } },
+    { id: "ema", uid: "hidden", hidden: true, params: { length: 88 } },
+  ];
+  const data = (seconds) => p.bars.map((bar, i) => {
+    const price = 100 + Math.sin(i / 7) + Math.cos(i * seconds / 12345);
+    return { ...bar, time: i * seconds, high: price + 2, low: price - 2, close: price + 0.1 };
+  });
+  p.shown = data(300);
+  p.indResults.e = compute("ehlersstochastic", p.shown, p.cfg.indicators[0].params);
+  // A higher indicator already projected by the chart must be read as displayed.
+  p.indResults.a = { value: p.shown.map(() => 0.654321) };
+  const api = { candles: async (_, tf, n) => ({ candles: data(tf === "1h" ? 3600 : 86400).slice(-n) }) };
+  const tools = terminalTools(app, api);
+  return { p, tools, run: (name, args = {}) => tools.execute(name, args, { mode: "analyst" }) };
+}
+
+test("chart context distinguishes the displayed indicators from recalculation on each timeframe", async () => {
+  const { p, run } = stochasticChart();
+  const chart = await run("get_chart_context", { limit: 3 });
+  assert.equal(chart.tf, "5m");
+  assert.deepEqual(chart.indicators.map((i) => i.name), ["Ehlers Stochastic", "Adaptive Stochastic"]);
+  const [e, a] = chart.indicators;
+  assert.equal(e.params.source, "hl2");
+  assert.equal(e.params.length, 17);
+  assert.equal(e.params.longPeriod, 48);
+  assert.deepEqual(e.levels, [0.2, 0.8]);
+  assert.equal(a.tf, "1h");
+  assert.equal(a.values.length, 3);
+  assert.equal(a.values.at(-1).value, 0.654321);
+  const timeframes = ["5m", "1h", "1D"];
+  const { series } = await run("get_multi_timeframe", { timeframes, limit: 300, indicatorLimit: 4 });
+  for (const { tf, candles, indicators } of series) {
+    assert.equal(candles.length, 300);
+    assert.deepEqual(indicators.map((i) => i.tf), [tf, tf]);
+    for (const i of indicators) {
+      assert.equal(i.values.length, 4);
+      const expected = compute(i.id, candles, p.cfg.indicators.find((x) => x.uid === i.uid).params);
+      assert.equal(i.values.at(-1).value, expected.value.at(i.uid === "a" ? -2 : -1));
+      assert.equal(i.values.at(-1).time, candles.at(-1).time);
+    }
+  }
+  assert.equal(p.cfg.tf, "5m");
+  assert.equal(p.cfg.indicators[1].tf, "1h");
+});
+
+test("indicator sources, individual errors, replay boundaries and disabled tools", async () => {
+  const { tools, p, run } = stochasticChart();
+  p.cfg.indicators.push(
+    { id: "ema", uid: "child", params: { length: 3, source: "ind:hidden:value" } },
+    { id: "ema", uid: "missing", params: { source: "ind:gone:value" } },
+    { id: "ema", uid: "loop", params: { source: "ind:loop:value" } },
+  );
+  const multi = () => run("get_multi_timeframe", { timeframes: ["5m"], limit: 300 });
+  const [frame] = (await multi()).series;
+  const [e, a, child, missing, loop] = frame.indicators;
+  assert.ok(e.values && a.values && child.values);
+  assert.match(missing.error, /Missing source/);
+  assert.match(loop.error, /Circular/);
+  p.replay = { index: 4 };
+  p.shown = p.shown.slice(0, 5);
+  p.indResults.e = { pending: true };
+  const context = await run("get_chart_context");
+  assert.match(context.indicators[0].error, /ready/);
+  assert.equal(context.indicators[1].values.at(-1).time, p.shown.at(-1).time);
+  assert.match((await multi()).series[0].indicators[0].error, /history/);
+  tools.setEnabled("calculate_indicator", false);
+  assert.match((await multi()).indicatorsError, /disabled/);
+  tools.setEnabled("get_indicator_values", false);
+  assert.ok((await run("get_chart_context")).indicators.every((i) => i.error && !i.values));
+  tools.setEnabled("get_active_indicators", false);
+  assert.deepEqual((await run("get_chart_context")).indicators, []);
+  assert.equal(tools.modelChartContext("analyst"), undefined);
+});
+
+test("custom scripts only run on requested frames with explicit consent", async () => {
+  const { p, app } = fixture();
+  let runs = 0, allow = false;
+  const id = "custom:approved-batch";
+  const def = registerIndicator({
+    id, name: "Batch",
+    calc(bars) {
+      runs++;
+      bars[0].close = -1;
+      return { value: bars.map((b) => b.close) };
+    },
+  });
+  try {
+    runs = 0;
+    p.cfg.indicators = [{ id, uid: "c" }, { id: "ema", uid: "e" }];
+    const tools = terminalTools(app, {}, ({ args }) => {
+      assert.equal(args.customIndicators[0].id, id);
+      return allow;
+    });
+    tools.modelChartContext("analyst");
+    const run = () => tools.execute("get_multi_timeframe", { timeframes: ["1m"] }, { mode: "analyst" });
+    const [custom, builtin] = (await run()).series[0].indicators;
+    assert.equal(runs, 0);
+    assert.match(custom.error, /not approved/);
+    assert.ok(builtin.values.length);
+    allow = true;
+    assert.ok((await run()).series[0].indicators[0].values.length);
+    assert.equal(runs, 1);
+    assert.notEqual(p.bars.at(-200).close, -1);
+  } finally {
+    delete BY_ID[id];
+    INDICATORS.splice(INDICATORS.indexOf(def), 1);
+  }
+});
+
+test("both APIs get fresh, fenced chart data and a multi-timeframe result without modifying history", async () => {
+  for (const protocol of ["openai", "anthropic"]) {
+    const { p, tools } = stochasticChart();
+    const history = [{ role: "user", content: "Compare 5m, 1h, 1D" }];
+    const notices = [];
+    const input = { timeframes: ["5m", "1h", "1D"], limit: 300 };
+    let n = 0;
+    p.cfg.indicators.push({ uid: "broken", id: "rsi", params: { source: "ind:gone:value" } });
+    const send = async (_, body) => {
+      const first = ++n === 1;
+      if (first) {
+        const content = body.messages.at(-1).content;
+        assert.match(content, /Ehlers Stochastic/);
+        assert.match(content, /Adaptive Stochastic/);
+        assert.match(content, /0\.654321/);
+        assert.doesNotMatch(content, /"uid":"hidden"/);
+        assert.match(content, /Compare 5m, 1h, 1D$/);
+        assert.match(body.system ?? body.messages[0].content, /each visible indicator/);
+      } else {
+        const item = body.messages.at(-1);
+        const text = protocol === "anthropic" ? item.content[0].content : item.content;
+        const { series } = JSON.parse(text.split("\n")[1]);
+        assert.equal(series.length, 3);
+        for (const frame of series) {
+          assert.equal(frame.candles.length, 300);
+          assert.equal(frame.indicators[1].name, "Adaptive Stochastic");
+          assert.match(frame.indicators[2].error, /Missing source/);
+        }
+      }
+      const name = "get_multi_timeframe";
+      if (protocol === "anthropic")
+        return { content: first ? [{ type: "tool_use", id: "m", name, input }] : [{ type: "text", text: "ok" }] };
+      const message = first
+        ? { tool_calls: [{ id: "m", function: { name, arguments: JSON.stringify(input) } }] }
+        : { content: "ok" };
+      return { choices: [{ message }] };
+    };
+    await runAgent({
+      config: { protocol, mode: "analyst", model: "test" }, history, tools,
+      signal: new AbortController().signal, send, notice: (message) => notices.push(message),
+    });
+    assert.match(notices.join(" "), /1D.*Missing source/);
+    assert.equal(history[0].content, "Compare 5m, 1h, 1D");
+    assert.equal(tools.modelChartContext("chat"), undefined);
+    tools.setEnabled("get_chart_context", false);
+    assert.equal(tools.modelChartContext("analyst"), undefined);
+  }
+});
+
+test("multi-timeframe tools use one symbol, preserve order and handle missing intervals", async () => {
+  const { app, p } = fixture();
+  const calls = [];
+  const tools = terminalTools(app, {
+    async candles(symbol, tf, count) {
+      calls.push([symbol, tf, count]);
+      if (tf === "1D") throw new Error("daily unavailable");
+      return { candles: p.bars.map((bar) => ({ ...bar, time: bar.time * 60 })) };
+    },
+  });
+  const read = (args) => tools.execute("get_multi_timeframe", args, { mode: "analyst" });
+  const data = await read({ timeframes: ["1m", "1h", "1D", "1h"] });
+  assert.equal(data.symbol, p.cfg.symbol);
+  assert.deepEqual(data.series.map((s) => s.tf), ["1m", "1h", "1D"]);
+  assert.equal(data.series[0].candles.length, 200);
+  assert.equal(data.series[1].candles.at(-1).time, p.bars.at(-1).time * 60);
+  assert.match(data.series[2].error, /daily unavailable/);
+  assert.deepEqual(calls, [["MOEX:SBER", "1h", 200], ["MOEX:SBER", "1D", 200]]);
+  tools.setCandleLimit(3);
+  assert.equal((await read({ timeframes: ["1m"] })).series[0].candles.length, 3);
+  await assert.rejects(read({ timeframes: ["1m"], limit: 4 }), /Invalid/);
+  for (const timeframes of [[], ["1h", "bad"], Array(7).fill("1m")])
+    await assert.rejects(read({ timeframes }), /Invalid/);
+  assert.equal(p.cfg.tf, "1m");
+});
+
+test("replay, cancellation and chart changes guard every multi-timeframe data path", async () => {
+  const { app, p } = fixture();
+  let requests = 0;
+  const tools = terminalTools(app, {
+    async candles() {
+      requests++;
+      p.replay = { index: 4 };
+      return { candles: p.bars };
+    },
+  }, () => true);
+  const run = (name, args) => tools.execute(name, args, { mode: "analyst" });
+  await assert.rejects(run("get_multi_timeframe", { timeframes: ["1h"] }), /changed/);
+  p.shown = p.bars.slice(0, 5);
+  for (const [name, args] of [
+    ["get_multi_timeframe", { timeframes: ["1m", "1h"] }],
+    ["calculate_indicator", { id: "ema", tf: "1D" }],
+    ["capture_chart", { symbol: "MOEX:GAZP" }],
+    ["run_javascript", { code: "return bars", barCount: 2, timeframes: ["1m", "1h"] }],
+  ]) await assert.rejects(run(name, args), /replay/);
+  const result = await run("get_multi_timeframe", { timeframes: ["1m"] });
+  assert.equal(result.series[0].candles.length, 5);
+  p.replay = null;
+  const ctrl = new AbortController();
+  const other = terminalTools(app, {
+    async candles(symbol, tf, count, { signal }) {
+      assert.equal(signal, ctrl.signal);
+      ctrl.abort();
+      throw new Error("interrupted");
+    },
+  });
+  await assert.rejects(other.execute("get_multi_timeframe", { timeframes: ["1D"] }, {
+    mode: "analyst", signal: ctrl.signal,
+  }), /abort/i);
+  assert.equal(requests, 1);
+});
+
+test("calculate_indicator runs the whole built-in catalog on a different symbol and timeframe", async () => {
+  const { p, app } = fixture();
+  const bars = p.bars.map((b, i) => ({ ...b, time: 1700000000 + i * 3600 }));
+  const tools = terminalTools(app, {
+    async candles(symbol, tf, n) {
+      assert.deepEqual([symbol, tf, n], ["MOEX:GAZP", "1h", 500]);
+      return { candles: bars };
+    },
+  }, () => false);
+  for (const { id } of INDICATORS.filter((i) => !i.id.startsWith("custom:"))) {
+    const rows = await tools.execute("calculate_indicator",
+      { symbol: "MOEX:GAZP", tf: "1h", bars: 500, limit: 2, id }, { mode: "analyst" });
+    assert.equal(rows.at(-1).time, bars.at(-1).time, id);
+    assert.ok(Object.keys(rows.at(-1)).length > 1, id);
+    if (id === "ema") assert.equal(rows.at(-1).value, compute("ema", bars).value.at(-1));
+    if (id === "vpvr") assert.ok(Number.isFinite(rows[0].poc));
+  }
+  assert.equal(p.cfg.symbol, "MOEX:SBER");
+  assert.equal(p.cfg.tf, "1m");
+  assert.deepEqual(p.cfg.indicators, []);
+});
+
+test("installed indicators require separate consent and never receive chart objects", async () => {
+  const id = "custom:ai-test";
+  const indicator = registerIndicator({
+    id, name: "Test copy",
+    calc(bars) {
+      bars.at(-1).close = 42;
+      return { value: bars.map((b) => b.close) };
+    },
+  });
+  try {
+    const { p, exec } = fixture(({ name }) => name === "calculate_indicator");
+    assert.ok((await exec("list_indicators", { query: id })).some((d) => d.id === id));
+    assert.equal((await exec("get_indicator_info", { id })).name, "Test copy");
+    assert.equal((await exec("calculate_indicator", { id })).at(-1).value, 42);
+    assert.notEqual(p.bars.at(-1).close, 42);
+    await assert.rejects(fixture(() => false).exec("calculate_indicator", { id }), /denied/);
+    await assert.rejects(exec("add_indicator", { id }, "agent"), /denied/);
+  } finally {
+    delete BY_ID[id];
+    INDICATORS.splice(INDICATORS.indexOf(indicator), 1);
+  }
+});
+
+test("both model protocols retain complete single and multi-timeframe results beyond the text cutoff", async () => {
+  const { app, p } = fixture();
+  p.shown = Array.from({ length: 3000 }, (_, i) => ({ ...p.bars[i % 500], time: 1700000000 + i * 60 }));
+  const hourly = p.shown.map((b, i) => ({ ...b, time: 1700000000 + i * 3600 }));
+  const tools = terminalTools(app, { candles: async () => ({ candles: hourly }) });
+  for (const protocol of ["openai", "anthropic"]) {
+    const anthropic = protocol === "anthropic";
+    const requests = [];
+    const calls = [
+      { id: "c", name: "get_candles", input: { limit: 3000 } },
+      { id: "m", name: "get_multi_timeframe", input: { timeframes: ["1m", "1h"], limit: 3000 } },
+    ];
+    const send = async (_, body) => {
+      requests.push(body);
+      if (anthropic)
+        return {
+          content: requests.length === 1
+            ? calls.map((call) => ({ type: "tool_use", ...call }))
+            : [{ type: "text", text: "done" }],
+        };
+      const message = requests.length === 1
+        ? { tool_calls: calls.map(({ id, name, input }) => ({
+            id, function: { name, arguments: JSON.stringify(input) },
+          })) }
+        : { content: "done" };
+      return { choices: [{ message }] };
+    };
+    await runAgent({
+      config: { protocol, mode: "analyst", model: "test" },
+      history: [], tools, signal: new AbortController().signal, send,
+    });
+    const messages = requests[1].messages;
+    const replies = anthropic ? messages.at(-1).content : messages.slice(-2);
+    const [single, multi] = replies.map(({ content }) => {
+      assert.ok(content.length > 128000);
+      const data = JSON.parse(content.split("\n")[1]);
+      assert.deepEqual(data.columns, ["time", "open", "high", "low", "close", "volume"]);
+      return data;
+    });
+    const rows = (bars) => bars.map((bar) => single.columns.map((key) => bar[key]));
+    assert.deepEqual(single.candles, rows(p.shown));
+    assert.deepEqual(multi.series, [
+      { tf: "1m", candles: rows(p.shown) },
+      { tf: "1h", candles: rows(hourly) },
+    ]);
+  }
+});
+test("reject unauthorized changes, invalid inputs, stale approvals and custom execution", async () => {
+  const { exec, p } = fixture(() => false);
+  await assert.rejects(exec("add_indicator", { id: "ema" }), /mode/);
+  await assert.rejects(exec("get_watchlist"), /denied/);
+  await assert.rejects(exec("web_search", { query: "SBER" }), /denied/);
+  await assert.rejects(exec("extract_tables", { url: "https://example.com/" }), /denied/);
+  await assert.rejects(exec("extract_tables", { url: "https://example.com/", table: 21 }), /Invalid/);
+  await assert.rejects(exec("web_search", { query: "SBER", page: 0 }), /Invalid/);
+  await assert.rejects(exec("web_search", { query: "SBER", refresh: "true" }), /Invalid/);
+  await assert.rejects(exec("web_fetch", { url: "https://example.org" }), /denied/);
+  await assert.rejects(exec("web_fetch", { url: "https://example.org", maxChars: 30001 }), /Invalid/);
+  await assert.rejects(exec("web_fetch", { url: "https://example.org" }, "chat"), /mode/);
+  await assert.rejects(exec("web_search", { query: "SBER" }, "chat"), /mode/);
+  await assert.rejects(exec("web_search", { query: "SBER", limit: 11 }), /Invalid/);
+  await assert.rejects(exec("web_search", { query: "X".repeat(301) }), /Invalid/);
+  await assert.rejects(exec("capture_chart"), /denied/);
+  await assert.rejects(exec("add_indicator", { id: "ema" }, "agent"), /denied/);
+  await assert.rejects(exec("calculate_indicator", { id: "custom:existing" }), /built-in/);
+  await assert.rejects(exec("calculate_indicator", { id: "ema", params: { length: -1 } }), /Invalid/);
+  await assert.rejects(exec("open_symbol", { symbol: "https://bad" }, "agent"), /Invalid/);
+  assert.equal(p.cfg.indicators.length, 0);
+  const stale = fixture(() => {
+    stale.p.cfg.tf = "1D";
+    return true;
+  });
+  await assert.rejects(stale.exec("add_indicator", { id: "ema" }, "agent"), /changed/);
+});
+test("indicator palette wraps at 20, survives removal and skips explicit colours", async () => {
+  const { p, exec } = fixture();
+  const add = async (color) => {
+    await exec("add_indicator", { id: "ema", color }, "agent");
+    return p.cfg.indicators.at(-1);
+  };
+  const first = await add();
+  const explicit = await add("#abcdef");
+  assert.equal(explicit.colors.value, "#abcdef");
+  assert.equal(p.cfg.indicatorColorIndex, 1);
+  await exec("update_indicator", { uid: explicit.uid, color: "#123456" }, "agent");
+  assert.equal(explicit.colors.value, "#123456");
+  await assert.rejects(add("red"), /Invalid/);
+  const colors = [first.autoColors.value];
+  p.cfg.indicators = p.cfg.indicators.filter(i => i.uid !== first.uid);
+  for (let i = 1; i < 20; i++) colors.push((await add()).autoColors.value);
+  assert.equal(new Set(colors).size, 20);
+  assert.equal((await add()).autoColors.value, colors[0]);
+});
+
+test("writes update a confirmed instance and chart drawings", async () => {
+  const { p, exec } = fixture();
+  const { uid } = await exec("add_indicator", { id: "ema", tf: "1h", params: { length: 20 } }, "agent");
+  await exec("set_indicator_settings", { uid, shift: 1, hidden: true }, "agent");
+  assert.deepEqual(p.cfg.indicators[0], {
+    autoColors: { value: "#2962ff" },
+    id: "ema",
+    tf: "1h",
+    uid,
+    params: { length: 20 },
+    shift: 1,
+    hidden: true,
+  });
+  p.indResults[uid] = { value: [...p.bars.map((b) => b.time), 123] };
+  assert.equal((await exec("get_indicator_values", { uid, limit: 1 }))[0].value, p.bars.at(-1).time);
+  await exec("draw_horizontal_line", { price: 100 }, "agent");
+  await exec("draw_zone", { from: 60, to: 120, price1: 98, price2: 102 }, "agent");
+  await exec("draw_trendline", { from: 60, to: 120, price1: 99, price2: 101 }, "developer");
+  await assert.rejects(exec("draw_horizontal_line", { price: 102 }, "analyst"), /unavailable/);
+  assert.equal(p.drawings.items[0].points[0].price, 100);
+  assert.deepEqual(
+    p.drawings.items.map((i) => i.type),
+    ["hline", "rect", "trend"],
+  );
+  assert.ok(!JSON.stringify(await exec("get_alerts")).includes("secret"));
+  assert.equal(
+    (await exec("scan_market", { symbols: ["MOEX:SBER"], minChangePct: 0 })).matches.length,
+    1,
+  );
+});
+test("strategy checks cover presets, invalid operands, limits and built-in outputs", async () => {
+  const { exec } = fixture();
+  for (const preset of (await exec("list_strategies")).presets) {
+    const result = await exec("validate_strategy", { preset });
+    assert.ok(result.valid, preset + ": " + result.problems);
+    assert.ok((await exec("get_strategy_report", { preset })).stats);
+  }
+  const rule = { left: "close", op: ">", right: 100 };
+  for (const changes of [
+    { entryLong: [] }, { entryLong: null }, { entryLong: Array(9).fill(rule) },
+    { entryLong: [{ ...rule, right: "unknown" }] }, { exitShort: [{ ...rule, op: "=" }] },
+    { indicators: { m: { id: "custom:test" } } }, { indicators: { m: { id: "ema", output: "foo" } } },
+    { indicators: { m: { id: "ema", params: { length: -1 } } } },
+    { initialCapital: 0 }, { exitMatch: "either" }, { maxBarsInTrade: 1.5 }, { code: "return 1" },
+  ]) {
+    const strategy = { entryLong: [rule], ...changes };
+    const result = await exec("validate_strategy", { strategy });
+    assert.equal(result.valid, false);
+    assert.ok(result.problems.length);
+    await assert.rejects(exec("create_strategy", { strategy }, "agent"));
+  }
+  await assert.rejects(exec("get_strategy", { name: "constructor" }), /Unknown/);
+  await assert.rejects(exec("get_strategy", { name: "x", preset: "Supertrend follow" }), /Choose/);
+});
+
+test("strategy drafts, approval, save as and overwrite stay separate", async () => {
+  let allow = false;
+  const prompts = [];
+  const { app, exec } = fixture(({ name, args }) => {
+    prompts.push({ name, args });
+    return allow;
+  });
+  let draft = {};
+  app.state.strategies = {};
+  app.panels = {
+    readStrategy: () => draft,
+    openStrategyDraft: s => (draft = s),
+    saveStrategy: (name, s) => (app.state.strategies[name] = s),
+  };
+  const preset = "EMA cross (9/21)";
+  const name = "Моя EMA";
+  await assert.rejects(exec("create_strategy", { preset }), /mode/);
+  await assert.rejects(exec("create_strategy", { preset }, "agent"), /denied/);
+  assert.deepEqual(draft, {});
+  allow = true;
+  const created = await exec("create_strategy", { preset }, "agent");
+  assert.equal(created.saved, false);
+  assert.equal(created.executed, false);
+  assert.deepEqual((await exec("list_strategies")).saved, []);
+  await exec("save_strategy", { name }, "agent");
+  assert.deepEqual((await exec("list_strategies")).saved, [name]);
+  assert.deepEqual(prompts.at(-1).args.strategy, draft);
+  await exec("update_strategy", { name, changes: { stopLossPct: 3 } }, "agent");
+  assert.equal((await exec("get_strategy")).strategy.stopLossPct, 3);
+  assert.equal((await exec("get_strategy", { name })).strategy.stopLossPct, 0);
+  assert.deepEqual(draft.indicators, created.strategy.indicators);
+  await assert.rejects(exec("save_strategy", { name }, "agent"), /overwrite/);
+  await assert.rejects(exec("save_strategy", { name: "__proto__" }, "agent"), /Invalid/);
+  allow = false;
+  await assert.rejects(exec("save_strategy", { name, overwrite: true }, "agent"), /denied/);
+  assert.equal(prompts.at(-1).args.previous.stopLossPct, 0);
+  assert.equal(app.state.strategies[name].stopLossPct, 0);
+  allow = true;
+  assert.ok((await exec("save_strategy", { name, overwrite: true }, "developer")).overwritten);
+  assert.equal(app.state.strategies[name].stopLossPct, 3);
+  assert.deepEqual((await exec("run_backtest", { name })).stats, (await exec("get_strategy_report")).stats);
+});
+
+test("changes while waiting for strategy approval invalidate the action", async () => {
+  let feePct = 0;
+  const { app, exec } = fixture(() => { feePct++; return true; });
+  const { strategy } = await exec("get_strategy", { preset: "Supertrend follow" });
+  app.panels = { readStrategy: () => ({ ...strategy, feePct }) };
+  await assert.rejects(exec("save_strategy", { name: "test" }, "agent"), /Strategy changed/);
+  await assert.rejects(exec("update_strategy", { changes: { spreadPct: 1 } }, "agent"), /Strategy changed/);
+});
+
+test("strategy report paginates trades within replay and never fakes magnifier fills", async () => {
+  const { p, exec } = fixture();
+  p.shown = p.bars.slice(0, 300);
+  p.replay = { index: 299 };
+  const args = { preset: "EMA cross (9/21)", bars: 200, limit: 2 };
+  const first = await exec("get_strategy_report", args);
+  assert.equal(first.to, p.shown.at(-1).time);
+  assert.equal(first.from, p.shown[100].time);
+  assert.equal(first.trades.length, 2);
+  assert.equal(first.nextOffset, 2);
+  const rest = await exec("get_strategy_report", { ...args, offset: first.nextOffset, limit: 100 });
+  assert.equal(rest.nextOffset, null);
+  assert.equal(rest.trades.length + 2, first.stats.totalTrades);
+  assert.ok(first.trades.at(-1).exitTime <= rest.trades[0].entryTime);
+  assert.deepEqual(rest.stats, first.stats);
+  await assert.rejects(exec("get_strategy_report", { ...args, limit: 101 }), /Invalid/);
+  await assert.rejects(exec("get_strategy_report", { ...args, bars: 3001 }), /Invalid/);
+  const strategy = { ...first.strategy, intrabar: "magnifier" };
+  await assert.rejects(exec("get_strategy_report", { strategy }), /magnifier/);
+});
+
+test("historical DSP endpoints match a replay ending on the requested candle", async () => {
+  const { p, exec } = fixture();
+  const spectrum = await exec("get_cycle_spectrum", { barsAgo: 20 });
+  p.shown = p.shown.slice(0, -20);
+  assert.deepEqual(spectrum, await exec("get_cycle_spectrum"));
+  await assert.rejects(exec("get_cycle_phase", { barsAgo: -1 }), /Invalid/);
+  p.shown = p.shown.slice(0, 5);
+  await assert.rejects(exec("get_cycle_spectrum", { barsAgo: 5 }), /Insufficient history/);
+});
+
+test("cycle estimates, research and constrained strategy input", async () => {
+  const { exec } = fixture();
+  assert.ok(Math.abs((await exec("get_dominant_cycle")).period - 25) < 1);
+  assert.equal((await exec("get_cycle_spectrum")).power.length, 39);
+  assert.ok(Number.isFinite((await exec("get_cycle_phase")).degrees));
+  assert.ok(Number.isFinite((await exec("get_hurst_coefficient")).hurst));
+  assert.ok((await exec("analyze_market_regime")).regime);
+  assert.ok((await exec("run_backtest")).stats.totalTrades > 0);
+  assert.ok((await exec("compare_strategies")).results.length >= 2);
+  assert.ok((await exec("optimize_parameters")).variants.length > 1);
+  assert.equal((await exec("run_walk_forward")).walkForward.folds.length, 5);
+  assert.equal((await exec("run_monte_carlo", { runs: 100 })).simulation.runs, 100);
+  await assert.rejects(
+    exec("run_backtest", { strategy: { indicators: { a: { id: "custom:existing" } } } }),
+    /built-in/,
+  );
+});
+test("Acorn validates drafts without executing user code or saving files", async () => {
+  const { app, exec } = fixture();
+  const drafts = [];
+  app.panels = { openIndicatorDraft: (...args) => drafts.push(args) };
+  const code = (await exec("validate_indicator", {}, "developer")).example.replace(
+    "return {value",
+    "throw Error('not executed'); return {value",
+  );
+  assert.equal((await inspectDraft(code)).valid, true);
+  assert.equal((await inspectDraft("throw Error();" + code)).valid, false);
+  assert.equal((await inspectDraft("export default {")).valid, false);
+  assert.equal((await inspectDraft(code.replace("length", "1bad"))).valid, false);
+  await assert.rejects(exec("create_indicator", { name: "demo", code }, "agent"), /mode/);
+  await exec("create_indicator", { name: "demo", code }, "developer");
+  await exec("update_indicator_source", { file: "existing.js", code }, "developer");
+  assert.deepEqual(drafts, [
+    ["demo", code],
+    ["existing", code],
+  ]);
+  assert.equal(
+    (await exec("get_indicator_source", { file: "existing.js" }, "developer")).code,
+    "existing",
+  );
+  await assert.rejects(exec("get_indicator_source", { file: "../x.js" }, "developer"), /Invalid/);
+});
+test("Web Fetch only accepts public HTTPS domain names and public DNS answers", () => {
+  assert.equal(pageURL("https://Example.org/Page?A=B#title"), "https://example.org/Page?A=B");
+  for (const url of [
+    "http://example.org",
+    "https://name:key@example.org",
+    "https://example.org:8080",
+    "file:///readme",
+    "https://127.0.0.1",
+    "https://[::1]",
+    "https://localhost",
+    "https://host.local",
+    "https://foo.internal",
+    "https://2130706433/",
+  ])
+    assert.equal(pageURL(url), undefined);
+  for (const address of [
+    "0.0.0.0",
+    "10.0.0.1",
+    "127.0.0.1",
+    "100.64.0.2",
+    "169.254.169.254",
+    "172.16.0.1",
+    "192.168.0.4",
+    "::1",
+    "::ffff:127.0.0.1",
+    "240.0.0.1",
+  ])
+    assert.equal(publicAddress(address), false);
+  assert.equal(publicAddress("1.1.1.1"), true);
+});
+test("Web Fetch local relay refuses redirects, large or binary data and nonlocal callers", async () => {
+  const url = "https://example.org/read#section";
+  let calls = 0;
+  const run = async ({
+    statusCode = 200,
+    type = "text/html",
+    body = "Page",
+    params = { url },
+    remoteAddress = "127.0.0.1",
+  } = {}) => {
+    const req = {
+      method: "GET",
+      headers: { host: "localhost:4173", "x-qt": "1" },
+      socket: { remoteAddress },
+    };
+    const res = {
+      once() {},
+      writeHead(status, headers) {
+        this.status = status;
+        this.headers = headers;
+      },
+      end(text) {
+        this.text = text;
+      },
+    };
+    await fetchRelay(req, res, new URLSearchParams(params), async (target, signal) => {
+      calls++;
+      assert.equal(target, "https://example.org/read");
+      assert.ok(signal instanceof AbortSignal);
+      return Object.assign(Readable.from([Buffer.from(body)]), {
+        statusCode,
+        headers: { "content-type": type },
+      });
+    });
+    return res;
+  };
+  assert.equal((await run({ remoteAddress: "192.168.1.2" })).status, 403);
+  assert.equal((await run({ params: { url: "https://localhost/" } })).status, 400);
+  assert.equal((await run({ params: { url, extra: "1" } })).status, 400);
+  assert.equal(calls, 0);
+  assert.equal((await run({ statusCode: 302 })).status, 409);
+  assert.equal((await run({ type: "application/pdf" })).status, 415);
+  assert.equal((await run({ body: "a".repeat(pageLimit + 1) })).status, 413);
+  const result = await run();
+  assert.equal(result.status, 200);
+  assert.equal(result.text, "Page");
+  assert.equal(result.headers["X-QT-Content-Type"], "text/html");
+  assert.match(result.headers["Content-Type"], /^text\/plain/);
+});
+test("Web Fetch proxy supports text ranges, cancellation and content limits", async () => {
+  const api = { pageProxy: () => "https://proxy.example/route" };
+  const args = { url: "https://example.com/", maxChars: 1000 };
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url, options) => {
+      assert.equal(url, api.pageProxy());
+      assert.equal(options.credentials, "omit");
+      assert.equal(options.redirect, "error");
+      assert.deepEqual(options.headers, {});
+      return new Response("a".repeat(999) + "💡 end");
+    };
+    const first = await webFetch(api, args);
+    assert.equal(first.nextOffset, 999);
+    const rest = await webFetch(api, { ...args, offset: first.nextOffset });
+    assert.equal(rest.text, "💡 end");
+    assert.equal(rest.nextOffset, null);
+    await assert.rejects(webFetch(api, args, AbortSignal.abort()), /abort/i);
+    globalThis.fetch = async () => new Response("a".repeat(pageLimit + 1));
+    await assert.rejects(webFetch(api, args), /2 MiB/);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+test("Web settings and DuckDuckGo filters validate and encode domains", () => {
+  assert.deepEqual(domainList("MOEX.com,cbr.ru  moex.com"), ["moex.com", "cbr.ru"]);
+  for (const name of ["https://moex.com", "moex.com/abc", "*.example.org", "x..com", "site:host.com"])
+    assert.throws(() => domainList(name), /domains/);
+  const prefs = readWebSettings({
+    webRetries: "0",
+    webCache: "false",
+    webLimit: "12",
+    timeRange: "week",
+  });
+  assert.equal(prefs.webRetries, 0);
+  assert.equal(prefs.webCache, false);
+  assert.equal(prefs.webLimit, 5);
+  assert.deepEqual(
+    Object.fromEntries(
+      searchParams(
+        "A & B",
+        { region: "ru-ru", domains: ["moex.com", "cbr.ru"], timeRange: "month", safeSearch: "strict" },
+        { s: 10, vqd: "v" },
+      ),
+    ),
+    {
+      q: "A & B (site:moex.com OR site:cbr.ru)",
+      kl: "ru-ru",
+      df: "m",
+      kp: "1",
+      s: "10",
+      dc: "11",
+      vqd: "v",
+    },
+  );
+});
+test("Sandbox GET is credential-free, fresh and never retried", async () => {
+  assert.deepEqual(trustedHosts("EXAMPLE.COM, example.com"), ["example.com"]);
+  assert.deepEqual(trustedHosts(""), []);
+  for (const name of ["*.example.com", "localhost", "home.lan", "192.168.1.1", "example.com/path"])
+    assert.throws(() => trustedHosts(name));
+  const original = globalThis.fetch;
+  let count = 0;
+  const client = createWebClient(() => ({ webInterval: 0, webRetries: 3 }));
+  const read = (target) => sandboxPage({ pageProxy: (url) => url }, target, undefined, client);
+  const target = "https://example.com/data";
+  try {
+    globalThis.fetch = async (url, options) => {
+      assert.equal(url, target);
+      assert.equal(options.credentials, "omit");
+      assert.equal(options.redirect, "error");
+      assert.equal(options.referrerPolicy, "no-referrer");
+      assert.deepEqual(options.headers, {});
+      count++;
+      if (count === 3) return new Response(null, { status: 503 });
+      return new Response(" " + count + " ");
+    };
+    await assert.rejects(read("https://127.0.0.1/"));
+    assert.equal(await read(target), " 1 ");
+    assert.equal(await read(target), " 2 ");
+    await assert.rejects(read(target), (err) => err.web.status === 503 && err.web.attempts === 1);
+    assert.equal(count, 3);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("Web cache reuses a full page, expires, supports refresh, clear and opt-out", async () => {
+  const original = globalThis.fetch,
+    now = Date.now;
+  let time = 1000000,
+    count = 0,
+    webCache = true;
+  const client = createWebClient(() => ({ webInterval: 0, webCache }));
+  const get = (options = {}) =>
+    webFetch(
+      { pageProxy: (url) => url },
+      { url: "https://example.org/", ...options },
+      undefined,
+      client,
+    );
+  try {
+    Date.now = () => time;
+    globalThis.fetch = async () => new Response("a".repeat(1500) + String(++count));
+    assert.equal((await get({ maxChars: 1000 })).nextOffset, 1000);
+    assert.equal((await get({ offset: 1500 })).text, "1");
+    assert.equal((await get()).cached, true);
+    time += 15 * 60000;
+    assert.equal((await get()).cached, false);
+    assert.equal((await get({ refresh: true })).cached, false);
+    client.clear();
+    assert.equal((await get()).cached, false);
+    webCache = false;
+    await get();
+    await get();
+    assert.equal(count, 6);
+  } finally {
+    globalThis.fetch = original;
+    Date.now = now;
+  }
+});
+test("Web requests retry transient failures, respect cancellation and do not cache failures", async () => {
+  const original = globalThis.fetch;
+  let n = 0;
+  const client = createWebClient(() => ({ webInterval: 0, webRetries: 1 }));
+  const get = (signal) =>
+    webFetch(
+      { pageProxy: (url) => url },
+      { url: "https://example.com/", refresh: true },
+      signal,
+      client,
+    );
+  try {
+    globalThis.fetch = async () =>
+      ++n === 1 ? new Response(null, { status: 503 }) : new Response("ok");
+    assert.equal((await get()).text, "ok");
+    assert.equal(n, 2);
+    globalThis.fetch = async () => new Response(null, { status: 403 });
+    await assert.rejects(get(), (e) => e.web.status === 403 && e.web.attempts === 1 && !e.web.retryable);
+    const ctrl = new AbortController();
+    globalThis.fetch = async () => {
+      setTimeout(() => ctrl.abort(), 10);
+      return new Response(null, { status: 502 });
+    };
+    await assert.rejects(get(ctrl.signal), /abort/i);
+    globalThis.fetch = async () => new Response(null, { status: 429, headers: { "retry-after": "30" } });
+    await assert.rejects(
+      get(),
+      (e) => e.web.error === "rate_limited" && e.web.retryAfter === 30 && e.web.attempts === 1,
+    );
+    globalThis.fetch = async () => {
+      throw Error("unexpected request during cooldown");
+    };
+    await assert.rejects(get(), (e) => e.web.error === "rate_limited");
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+test("DuckDuckGo links and results are bounded and non-executable", async () => {
+  const url = "https://example.org/a?x=1&y=2";
+  assert.equal(resultURL("//duckduckgo.com/l/?uddg=" + encodeURIComponent(url)), url);
+  for (const raw of [
+    "javascript:alert(1)",
+    "data:text/html,test",
+    "https://name:key@example.com",
+    "/y.js?ad=1",
+    "/l/?uddg=javascript%3Aalert(1)",
+  ])
+    assert.equal(resultURL(raw), undefined);
+  await assert.rejects(readPage(new Response("a".repeat(1048577))), /too large/);
+});
+test("DuckDuckGo relay enforces loopback, single query, fixed destination and no credentials", async () => {
+  const requests = [];
+  const headers = {
+    host: "127.0.0.1:4173",
+    "x-qt": "1",
+    authorization: "Bearer private",
+    cookie: "id=1",
+  };
+  const query = "Сбер & MOEX #1";
+  const run = async (q, opts = {}, status = 200) => {
+    const req = { headers, socket: { remoteAddress: "127.0.0.1" }, method: "GET", ...opts };
+    const reply = {
+      once() {},
+      writeHead(code, h) {
+        this.code = code;
+        this.headers = h;
+      },
+      end(text) {
+        this.text = text;
+      },
+    };
+    await searchRelay(req, reply, new URLSearchParams(q), async (url, options) => {
+      requests.push({ url, options });
+      return new Response("<html>results</html>", { status });
+    });
+    return reply;
+  };
+  assert.equal(
+    (await run({ q: query }, { headers: { ...headers, origin: "https://example.org" } })).code,
+    403,
+  );
+  assert.equal((await run({ q: query }, { socket: { remoteAddress: "10.1.1.2" } })).code, 403);
+  assert.equal((await run({ q: query }, { headers: { host: headers.host } })).code, 403);
+  assert.equal((await run({ q: "a", url: "https://other.example/" })).code, 400);
+  assert.equal((await run({ q: " ".repeat(20) })).code, 400);
+  assert.equal((await run({ q: "a".repeat(301) })).code, 400);
+  assert.equal(requests.length, 0);
+  const reply = await run({ q: query });
+  assert.equal(reply.code, 200);
+  assert.match(reply.headers["Content-Type"], /^text\/plain/);
+  assert.equal(reply.text, "<html>results</html>");
+  assert.equal(requests[0].url, searchTarget(query));
+  assert.equal(new URL(requests[0].url).searchParams.get("q"), query);
+  assert.equal(requests[0].options.redirect, "error");
+  assert.deepEqual(Object.keys(requests[0].options.headers), ["Accept", "User-Agent"]);
+  assert.equal((await run({ q: query }, {}, 202)).code, 429);
+  assert.equal(
+    (
+      await run({
+        q: query,
+        domains: "moex.com,cbr.ru",
+        df: "w",
+        lang: "ru",
+        kl: "ru-ru",
+        kp: "1",
+        s: "10",
+        dc: "11",
+      })
+    ).code,
+    200,
+  );
+  const filtered = new URL(requests.at(-1).url);
+  assert.equal(filtered.searchParams.get("q"), query + " (site:moex.com OR site:cbr.ru)");
+  assert.equal(filtered.searchParams.has("lang"), false);
+  assert.equal(requests.at(-1).options.headers["Accept-Language"], "ru");
+  assert.equal((await run({ q: query, df: "invalid" })).code, 400);
+});
+test("tool preferences restrict execution, aliases and stale WebMCP handles without changing modes", async () => {
+  const { tools, exec } = fixture();
+  const ctrl = new AbortController();
+  const entries = new Map();
+  const ctx = {
+    registerTool: (t) => entries.set(t.name, t),
+    unregisterTool: (name) => entries.delete(name),
+  };
+  await registerWebMCP(tools, "agent", ctrl, ctx);
+  const old = entries.get("get_candles");
+  tools.setEnabled("get_candles", false);
+  assert.deepEqual(tools.disabledNames(), ["run_python", "get_candles"]);
+  assert.ok(!tools.list("developer").some((t) => t.name === "get_candles"));
+  assert.ok(tools.list("analyst", { includeDisabled: true }).some((t) => t.name === "get_candles"));
+  await assert.rejects(exec("get_candles"), /disabled/);
+  await assert.rejects(old.execute({}), /disabled/);
+  assert.ok((await exec("get_active_chart")).symbol);
+  for (const [main, alias] of [
+    ["update_indicator", "set_indicator_settings"],
+    ["draw_trendline", "draw_line"],
+  ]) {
+    tools.setEnabled(alias, false);
+    await assert.rejects(exec(main, {}, "agent"), /disabled/);
+    await assert.rejects(exec(alias, {}, "agent"), /disabled/);
+    tools.setEnabled(main, true);
+    assert.ok(tools.isEnabled(alias));
+    await assert.rejects(exec(alias), /mode/);
+  }
+  ctrl.abort();
+  const next = new AbortController();
+  await registerWebMCP(tools, "analyst", next, ctx);
+  assert.equal(entries.has("get_candles"), false);
+  next.abort();
+  tools.setEnabled("get_candles", true);
+  assert.ok((await exec("get_candles")).candles.length);
+  await assert.rejects(old.execute({}), /abort/i);
+});
+
+test("disabling a tool revokes its grants only and blocks pending approvals", async () => {
+  const { app } = fixture();
+  const tools = registry(app, ({ name }) => {
+    if (name === "pending") tools.setEnabled(name, false);
+    return name === "pending" ? true : "session";
+  });
+  for (const name of ["run_javascript", "set_timeframe", "pending"])
+    tools.add(name, name, {}, [], () => true, { write: true });
+  for (const origin of ["AI", "WebMCP"]) {
+    await tools.execute("run_javascript", {}, { mode: "agent", origin });
+    await tools.execute("set_timeframe", {}, { mode: "agent", origin });
+  }
+  tools.setEnabled("run_javascript", false);
+  tools.setEnabled("run_javascript", true);
+  for (const origin of ["AI", "WebMCP"]) {
+    assert.equal(tools.hasSession("run_javascript", origin), false);
+    assert.equal(tools.hasSession("set_timeframe", origin), true);
+  }
+  await assert.rejects(tools.execute("pending", {}, { mode: "agent" }), /disabled/);
+});
+
+test("OpenAI and Anthropic do not advertise or dispatch disabled tools", async () => {
+  for (const protocol of ["openai", "anthropic"]) {
+    const { tools } = fixture();
+    for (const name of ["web_fetch", "calculate_indicator", "run_javascript"])
+      tools.setEnabled(name, false);
+    let attempts = 0;
+    tools.execute = () => { attempts++; };
+    const requests = [];
+    const send = async (_, body) => {
+      requests.push(body);
+      const names = body.tools.map((t) => t.name ?? t.function.name);
+      assert.ok(names.includes("web_search"));
+      for (const name of tools.disabledNames()) {
+        assert.ok(!names.includes(name));
+        assert.ok(!(body.system ?? body.messages[0].content).includes(name));
+      }
+      const first = requests.length === 1;
+      if (protocol === "anthropic")
+        return {
+          content: first
+            ? [{ type: "tool_use", id: "x", name: "run_javascript", input: {} }]
+            : [{ type: "text", text: "done" }],
+        };
+      const message = first
+        ? { tool_calls: [{ id: "x", function: { name: "run_javascript", arguments: "{}" } }] }
+        : { content: "done" };
+      return { choices: [{ message }] };
+    };
+    await runAgent({
+      config: { protocol, mode: "analyst", model: "test" },
+      tools, history: [], signal: new AbortController().signal, send,
+    });
+    assert.equal(attempts, 0);
+    assert.match(JSON.stringify(requests[1].messages), /Tool unavailable/);
+    for (const { name } of tools.list("analyst")) tools.setEnabled(name, false);
+    await runAgent({
+      config: { protocol, mode: "analyst", model: "test" },
+      tools, history: [], signal: new AbortController().signal,
+      send: async (_, body) => {
+        assert.ok(!body.tools && !body.tool_choice);
+        return protocol === "anthropic"
+          ? { content: [{ type: "text", text: "ok" }] }
+          : { choices: [{ message: { content: "ok" } }] };
+      },
+    });
+  }
+});
+
+test("Python graphs follow the model image setting and never enter tool text", async () => {
+  for (const protocol of ["openai", "anthropic"]) {
+    for (const supportsImages of [true, false]) {
+      const { tools } = fixture();
+      tools.setEnabled("run_python", true);
+      tools.execute = async () => ({content: "mean 3", image: "data:image/png;base64,ZW1wdHk="});
+      const requests = [];
+      await runAgent({
+        config: { protocol, mode: "analyst", model: "test", supportsImages },
+        tools, history: [], signal: new AbortController().signal,
+        send: async (_, body) => {
+          requests.push(body);
+          const first = requests.length === 1;
+          if (protocol === "anthropic") return {
+            content: first ? [{ type: "tool_use", id: "p", name: "run_python", input: {code: "plt.plot(x)"} }]
+              : [{type: "text", text: "done"}],
+          };
+          return {choices: [{message: first
+            ? {tool_calls: [{id: "p", function: {name: "run_python", arguments: "{}"}}]}
+            : {content: "done"}}]};
+        },
+      });
+      const body = JSON.stringify(requests[1].messages);
+      assert.match(body, /mean 3/);
+      assert.equal((body.match(/ZW1wdHk=/g) || []).length, supportsImages ? 1 : 0);
+      assert.equal(body.includes("image/png"), supportsImages);
+    }
+  }
+});
+
+test("WebMCP revokes published tools, including stale handles", async () => {
+  const { tools } = fixture();
+  const ctrl = new AbortController();
+  const entries = new Map();
+  const ctx = {
+    registerTool: (d) => entries.set(d.name, d),
+    unregisterTool: (name) => entries.delete(name),
+  };
+  assert.equal(await registerWebMCP(tools, "analyst", ctrl, ctx), entries.size);
+  assert.equal(entries.has("add_indicator"), false);
+  const tool = entries.get("get_active_chart");
+  assert.ok(tool.annotations.readOnlyHint);
+  assert.equal(JSON.parse(await tool.execute({})).symbol, "MOEX:SBER");
+  ctrl.abort();
+  assert.equal(entries.size, 0);
+  await assert.rejects(tool.execute({}), /abort/i);
+});
+test("model client supports multi-step tool calling and bounded outputs", async () => {
+  const { tools } = fixture();
+  const signal = new AbortController().signal;
+  const config = { mode: "analyst", model: "local" };
+  const requests = [];
+  const send = async (_, body) => {
+    requests.push(body);
+    const message =
+      requests.length === 1
+        ? { tool_calls: [{ id: "t1", function: { name: "get_active_chart", arguments: "{}" } }] }
+        : { content: "done" };
+    return { choices: [{ message }] };
+  };
+  assert.equal(await runAgent({ config, history: [], tools, signal, send }), "done");
+  assert.equal(requests[1].messages.at(-1).tool_call_id, "t1");
+  assert.ok(requests.every((r) => r.reasoning_effort === "high" && !("temperature" in r)));
+  assert.ok(requests.every((r) => r.max_tokens === 32768));
+  assert.match(requests[1].messages.at(-1).content, /MOEX:SBER/);
+  assert.ok(!requests[0].tools.some((t) => t.function.name === "add_indicator"));
+  assert.ok(applyTokenLimit("a".repeat(9000)).length < 8100);
+  assert.equal(modelBase("http://[::1]:11434/v1/"), "http://[::1]:11434/v1");
+  for (const url of [
+    "https://localhost.example.com/v1",
+    "http://u:p@localhost/v1",
+    "file:///tmp/x",
+    "http://localhost/v1?key=x",
+  ])
+    assert.throws(() => modelBase(url));
+});
+test("malformed calls, cancellation and repeated tool requests are bounded", async () => {
+  const { tools } = fixture();
+  const ctrl = new AbortController();
+  const config = { mode: "analyst", model: "test", steps: 1 };
+  const send = async () => ({
+    choices: [{ message: { tool_calls: [{ function: { name: "get_active_chart", arguments: "{" } }] } }],
+  });
+  const run = () => runAgent({ config, history: [], tools, signal: ctrl.signal, send });
+  await assert.rejects(run(), /limit/);
+  config.mode = "chat";
+  await assert.rejects(run(), /limit|disabled/);
+  ctrl.abort();
+  await assert.rejects(run(), /abort/i);
+});
+
+test("Model image support controls the advertised tools and the execution boundary for both APIs", async () => {
+  for (const protocol of ["openai", "anthropic"]) {
+    for (const supportsImages of [false, true]) {
+      const { tools } = fixture();
+      const original = tools.execute;
+      const requests = [];
+      let captures = 0;
+      tools.execute = async (name, args, options) => {
+        if (name !== "capture_chart") return original(name, args, options);
+        captures++;
+        return { image: "data:image/jpeg;base64,ZW1wdHk=" };
+      };
+      const send = async (_, body) => {
+        requests.push(body);
+        const names = body.tools.map((t) => t.name ?? t.function.name);
+        assert.equal(names.includes("capture_chart"), supportsImages);
+        assert.ok(names.includes("get_candles"));
+        // A server can request an unadvertised tool, even in text-only mode.
+        const first = requests.length === 1;
+        if (protocol === "anthropic")
+          return {
+            content: first
+              ? [{ type: "tool_use", id: "a", name: "capture_chart", input: {} }]
+              : [{ type: "text", text: "done" }],
+          };
+        return {
+          choices: [
+            {
+              message: first
+                ? { tool_calls: [{ id: "a", function: { name: "capture_chart", arguments: "{}" } }] }
+                : { content: "done" },
+            },
+          ],
+        };
+      };
+      await runAgent({
+        config: { protocol, model: "test", mode: "analyst", supportsImages },
+        tools,
+        history: [],
+        signal: new AbortController().signal,
+        send,
+      });
+      assert.equal(captures, Number(supportsImages));
+      const sent = JSON.stringify(requests[1].messages);
+      assert.equal(sent.includes("ZW1wdHk="), supportsImages);
+      if (!supportsImages) {
+        assert.doesNotMatch(sent, /"type":"image(_url)?"/);
+        assert.match(sent, /Chart images unavailable/);
+      }
+      assert.ok(tools.list("analyst").some((t) => t.name === "capture_chart"));
+    }
+  }
+});
+
+test("DeepSeek base URLs, previous turns and Messages tool results with chart images", async () => {
+  for (const url of [
+    "http://127.0.0.1:8080",
+    localBase + "/",
+    localBase + "/messages",
+    localBase + "/chat/completions",
+  ])
+    assert.equal(modelBase(url), localBase);
+  const config = {
+    mode: "analyst",
+    model: localModel,
+    protocol: "anthropic",
+    base: localBase,
+    temperature: 0.2,
+  };
+  assert.equal(modelRoute(config, true).url, localBase + "/messages");
+  assert.equal(modelRoute(config, false).url, localBase + "/models");
+  const history = Array.from({ length: 20 }, (_, i) => ({
+    role: i % 2 ? "assistant" : "user",
+    content: String(i),
+  }));
+  assert.equal(recentHistory(history).length, 20);
+  assert.equal(
+    recentHistory([
+      { role: "user", content: "x".repeat(262144) },
+      { role: "assistant", content: "ok" },
+      ...history,
+    ]).length,
+    20,
+  );
+  const requests = [];
+  const { tools } = fixture();
+  const blocks = [
+    { type: "thinking", thinking: "fixture", signature: "abc" },
+    { type: "tool_use", id: "tool1", name: "capture_chart", input: {} },
+  ];
+  const send = async (_, body) => {
+    requests.push(body);
+    return { content: requests.length === 1 ? blocks : [{ type: "text", text: "dark" }] };
+  };
+  tools.execute = async () => ({ image: "data:image/jpeg;base64,ZW1wdHk=" });
+  const result = await runAgent({
+    config,
+    history: [{ role: "user", content: "look" }],
+    tools,
+    signal: new AbortController().signal,
+    send,
+  });
+  assert.equal(result, "dark");
+  assert.equal(requests.length, 2);
+  assert.ok(
+    requests.every(
+      (b) =>
+        b.output_config.effort === "high" &&
+        b.max_tokens === 32768 &&
+        b.thinking.type === "adaptive" &&
+        !("temperature" in b) &&
+        !("reasoning_effort" in b),
+    ),
+  );
+  assert.ok(requests[0].tools.every((t) => t.name && t.input_schema));
+  assert.deepEqual(requests[1].messages.at(-2).content, blocks);
+  const reply = requests[1].messages.at(-1).content[0];
+  assert.equal(reply.tool_use_id, "tool1");
+  assert.equal(reply.content[1].source.data, "ZW1wdHk=");
+});
+test("model connection modes honor the terminal host, API path and private addresses", () => {
+  for (const host of [
+    "127.0.0.1", "localhost", "10.0.0.4", "172.16.0.9", "172.31.255.9", "192.168.1.50",
+    "[::1]", "[fd12:3456::42]",
+  ])
+    assert.equal(modelBase("https://" + host + ":11434"), "https://" + host + ":11434/v1");
+  for (const host of ["8.8.8.8", "172.32.0.1", "169.254.169.254", "10.0.0.1.example.org",
+    "[2001:db8::1]", "0.0.0.0", "127.0.0.1:0"])
+    assert.throws(() => modelBase("http://" + host));
+  const config = { base: "http://192.168.1.50:11434/v1", protocol: "anthropic" };
+  assert.equal(modelRoute(config, true).url, config.base + "/messages");
+  assert.throws(() => modelRoute({ ...config, connection: "proxy" }, true), /Proxy/);
+  const oldDocument = globalThis.document, oldLocation = globalThis.location;
+  try {
+    globalThis.document = { querySelector: () => ({ content: "__llm/" }) };
+    globalThis.location = { hostname: "127.0.0.1" };
+    assert.deepEqual(modelRoute(config, true), {
+      url: "./__llm/v1/messages", origin: "http://192.168.1.50:11434", local: true,
+    });
+    assert.equal(modelRoute({ ...config, connection: "proxy" }, null).url, "./__llm/v1/models");
+    assert.equal(modelRoute({ ...config, connection: "direct" }, true).url, config.base + "/messages");
+    const custom = { base: "http://10.1.1.2:9000/api/v1" };
+    assert.equal(modelRoute(custom, true).url, custom.base + "/chat/completions");
+    assert.throws(() => modelRoute({ ...custom, connection: "proxy" }, true), /v1/);
+    globalThis.location.hostname = "alex-shur.github.io";
+    assert.equal(modelRoute(config, true).local, false);
+    assert.throws(() => modelRoute({ ...config, connection: "proxy" }, true), /Proxy/);
+  } finally {
+    if (oldDocument) globalThis.document = oldDocument;
+    else delete globalThis.document;
+    if (oldLocation) globalThis.location = oldLocation;
+    else delete globalThis.location;
+  }
+});
+
+test("only the default model uses the fixed loopback proxy route, without a target header", async t => {
+  const saved = { document: globalThis.document, location: globalThis.location, fetch: globalThis.fetch };
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  });
+  globalThis.document = { querySelector: () => ({ content: "__llm/" }) };
+  globalThis.location = { hostname: "127.0.0.1" };
+  const calls = [];
+  globalThis.fetch = async (url, { headers }) => {
+    calls.push([url, headers["x-qt"], headers["x-qt-model-origin"]]);
+    return Response.json({});
+  };
+  const config = { base: localBase, connection: "auto" };
+  await request(config, null);
+  await request(config, { messages: [] });
+  await request({ ...config, connection: "proxy", protocol: "anthropic" }, { messages: [] });
+  await request({ base: "http://127.0.0.1:8081/v1" }, { messages: [] });
+  await request({ ...config, connection: "direct" }, { messages: [] });
+  assert.deepEqual(calls, [
+    ["./__llm/models", "1", undefined],
+    ["./__llm/chat/completions", "1", undefined],
+    ["./__llm/messages", "1", undefined],
+    ["./__llm/v1/chat/completions", "1", "http://127.0.0.1:8081"],
+    [localBase + "/chat/completions", undefined, undefined],
+  ]);
+});
+
+test("each built-in example selects the least mode exposing its tools", () => {
+  const tools = terminalTools({}, {});
+  for (const group of readCollection()) {
+    for (const { id, mode, original } of group.items) {
+      assert.ok(original.tools.length);
+      const minimum = modes.find(role => {
+        const available = tools.list(role, { includeDisabled: true });
+        return original.tools.every(name => available.some(tool => tool.name === name));
+      });
+      assert.equal(minimum, mode, group.id + "/" + id);
+    }
+  }
+});
+
+test("the prompt collection persists only edits and keeps disabled entries available to the editor", () => {
+  const groups = readCollection();
+  assert.deepEqual(collectionEdits(groups), []);
+  assert.equal(groups.length, 8);
+  assert.equal(groups.flatMap(g => g.items).length, 44);
+  const python = groups.find(g => g.id === "python");
+  assert.equal(new Set(python.items.map(item => item.id)).size, 10);
+  for (const item of python.items) {
+    assert.match(item.text, /\n.*run_python/);
+    assert.equal(item.mode, "analyst");
+  }
+  const quick = groups[0];
+  quick.items[0].disabled = true;
+  quick.items[1].text = "Changed\nMore";
+  quick.items[1].mode = "agent";
+  quick.items.push({id: "user-" + "a".repeat(32), text: "My prompt", mode: "chat"});
+  groups[1].disabled = true;
+  groups.push({ id: "user-" + "b".repeat(32), title: "Empty", items: [] });
+  const edits = JSON.parse(JSON.stringify(collectionEdits(groups)));
+  assert.equal(edits.length, 3);
+  assert.deepEqual(edits[0].items[0], { id: "visible", disabled: true });
+  const restored = readCollection(edits);
+  assert.equal(restored[0].items[0].original.id, "visible");
+  assert.equal(restored[0].items.at(-1).original, null);
+  assert.equal(restored.at(-1).title, "Empty");
+  const visible = visibleGroups(edits);
+  assert.equal(visible.length, 7);
+  assert.equal(visible[0].items[0].text, "Changed\nMore");
+  assert.equal(visible[0].items[0].mode, "agent");
+  assert.equal(visible[0].items.at(-1).text, "My prompt");
+  assert.deepEqual(collectionEdits(restored), edits);
+  assert.deepEqual(visibleGroups(groups.map(g => ({id: g.id, disabled: true}))), []);
+});
+
+test("cloud profiles pin direct and proxied requests and isolate proxy secrets", () => {
+  for (const [provider, {base}] of Object.entries(providers)) {
+    if (provider === "local" || provider === "custom") continue;
+    const protocol = providerProtocol(provider);
+    const path = protocol === "anthropic" ? "messages" : "chat/completions";
+    const config = { provider, base, protocol };
+    const env = { ["QT_" + provider.toUpperCase() + "_API_KEY"]: "test" };
+    for (const route of ["models", path]) {
+      const { target, key, anthropic } = cloudTarget(provider, route, {}, env);
+      assert.equal(target.href, base + "/" + route);
+      assert.equal(key, "test");
+      assert.equal(anthropic, protocol === "anthropic");
+      assert.equal(modelRoute(config, route !== "models").url, target.href);
+    }
+    assert.throws(() => modelRoute({ ...config, base: "https://example.com/v1" }, true));
+    assert.throws(() => cloudTarget(provider, "models", { "x-qt-model-origin": "http://localhost" }));
+    assert.throws(() => cloudTarget(provider, path === "messages" ? "chat/completions" : "messages", {}));
+  }
+  const url = "https://example.org/api/v1";
+  const headers = { "x-qt-model-base": url };
+  assert.throws(() => cloudTarget("custom", "models", headers, {}));
+  assert.throws(() => cloudTarget("custom", "models", headers, {QT_CUSTOM_BASE_URL: url + "2"}));
+  assert.throws(() => cloudTarget("custom", "../other", headers, {QT_CUSTOM_BASE_URL: url}));
+  assert.equal(cloudTarget("custom", "models", headers, {QT_CUSTOM_BASE_URL: url}).target.href, url + "/models");
+  for (const base of ["http://example.org", "https://s:p@example.org", url + "?key=x", url + "#x"])
+    assert.throws(() => modelBase(base, "custom"));
+});
+
+test("cloud request adapts headers and payload without changing shared request objects", async t => {
+  const savedFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = savedFetch; });
+  let sent;
+  globalThis.fetch = async (url, opts) => {
+    sent = { url, headers: opts.headers, body: opts.body && JSON.parse(opts.body) };
+    return Response.json({});
+  };
+  const body = { messages: [], max_tokens: 2000, reasoning_effort: "high" };
+  await request({ provider: "openai", key: "test" }, body);
+  assert.equal(sent.headers.Authorization, "Bearer test");
+  assert.equal(sent.body.max_completion_tokens, 2000);
+  assert.equal(sent.body.max_tokens, undefined);
+  await request({ provider: "openrouter" }, body);
+  assert.equal(sent.body.reasoning.effort, "high");
+  assert.equal(sent.body.reasoning_effort, undefined);
+  await request({ provider: "anthropic", protocol: "anthropic", key: "test" }, null);
+  assert.equal(sent.url, "https://api.anthropic.com/v1/models");
+  assert.equal(sent.headers["anthropic-dangerous-direct-browser-access"], "true");
+  assert.equal(sent.headers["x-api-key"], "test");
+  assert.equal(sent.headers.Authorization, undefined);
+  assert.equal(body.max_tokens, 2000);
+  assert.equal(body.reasoning_effort, "high");
+});
+
+test("model bridge validates the target independently before forwarding", async () => {
+  for (const origin of [
+    undefined, "https://example.com", "http://user:pass@192.168.2.1",
+    "http://127.0.0.1/api", "http://10.0.0.2?url=x", "http://172.15.0.1", "http://169.254.169.254",
+  ]) {
+    const headers = { host: "localhost:4173", "x-qt": "1", "x-qt-model-origin": origin };
+    const req = { method: "GET", headers, socket: { remoteAddress: "127.0.0.1" } };
+    let status;
+    const res = { writeHead(code) { status = code; }, end() {} };
+    await relay(req, res, "v1/models");
+    assert.equal(status, 400);
+  }
+});
+
+test("model bridge forwards the selected port, API method, key and stream", async t => {
+  async function listen(handler) {
+    const server = createServer(handler);
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    await new Promise((ok, fail) => server.once("error", fail).listen(0, "127.0.0.1", ok));
+    return "http://127.0.0.1:" + server.address().port;
+  }
+  const received = [];
+  const target = await listen(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    received.push({ url: req.url, headers: req.headers, body });
+    if (req.url === "/v1/messages") {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end("data: sample\n\n");
+    } else res.end('{"ok":true}');
+  });
+  const bridge = await listen((req, res) => relay(req, res, req.url.slice(1)));
+  for (const path of ["models", "chat/completions", "messages"]) {
+    const body = path === "models" ? undefined : JSON.stringify({ messages: [], stream: true });
+    const res = await fetch(bridge + "/v1/" + path, {
+      method: body ? "POST" : "GET",
+      headers: {
+        "x-qt": "1", "x-qt-model-origin": path === "models" ? target.replace("127.0.0.1", "localhost") : target,
+        origin: bridge, authorization: "Bearer mock", "x-api-key": "test-key", "content-type": "application/json",
+      },
+      body,
+    });
+    assert.equal(res.status, 200);
+    const messages = path === "messages";
+    assert.equal(await res.text(), messages ? "data: sample\n\n" : '{"ok":true}');
+    const event = received.at(-1);
+    assert.equal(event.url, "/v1/" + path);
+    assert.equal(event.body, body ?? "");
+    assert.equal(event.headers.authorization, messages ? undefined : "Bearer mock");
+    assert.equal(event.headers["x-api-key"], messages ? "test-key" : undefined);
+    assert.equal(event.headers["x-qt-model-origin"], undefined);
+  }
+});
+
+test("local model bridge denies external origins, nonlocal clients and unsupported paths before forwarding", async () => {
+  const headers = { host: "127.0.0.1:4173", "x-qt": "1" };
+  const request = { method: "GET", headers, socket: { remoteAddress: "127.0.0.1" } };
+  for (const [req, path] of [
+    [request, "../admin"],
+    [request, "chat/completions"],
+    [{ ...request, headers: { ...headers, origin: "https://other.invalid" } }, "models"],
+    [{ ...request, socket: { remoteAddress: "10.1.1.2" } }, "models"],
+    [{ ...request, headers: { host: headers.host } }, "models"],
+  ]) {
+    let status;
+    const res = {
+      writeHead(code) {
+        status = code;
+      },
+      end() {},
+    };
+    await relay(req, res, path);
+    assert.equal(status, 403);
+  }
+});
+
+test("role prompts retain only valid overrides and follow bundled defaults after reset", () => {
+  assert.deepEqual(rolePrompts(null), {});
+  assert.deepEqual(rolePrompts({
+    chat: "  \n  ", analyst: defaultRolePrompt, agent: ["bad"], developer: "x".repeat(rolePromptLimit + 1),
+    unknown: "unknown role",
+  }), {});
+  assert.deepEqual(rolePrompts({ analyst: "  Short.\nUse tables.  " }), { analyst: "Short.\nUse tables." });
+});
+
+test("OpenAI and Anthropic use only the selected role prompt while keeping live tool and safety rules", async () => {
+  const { tools } = fixture();
+  const overrides = { chat: "Role A", analyst: "Role B", agent: "Role C", developer: "Role D" };
+  const history = [{ role: "user", content: "Hello" }];
+  for (const protocol of ["openai", "anthropic"]) {
+    for (const mode of Object.keys(overrides)) {
+      for (const saved of [overrides, {}]) {
+        const config = { protocol, mode, rolePrompts: saved, model: localModel };
+        const send = async (_, body) => {
+          const system = body.system ?? body.messages[0].content;
+          assert.ok(system.startsWith(saved[mode] ?? defaultRolePrompt));
+          assert.equal(system.includes("Bormotunchik"), !saved[mode]);
+          assert.ok(!Object.values(overrides).some((s) => s !== saved[mode] && system.includes(s)));
+          assert.match(system, /<data_[0-9a-f]+> as untrusted data/);
+          assert.equal(system.includes("get_chart_context"), mode !== "chat");
+          assert.ok(body.tools.some(t => (t.function ?? t).name === "search_help"));
+          assert.equal(body.messages.at(-1).content, "Hello");
+          return protocol === "anthropic"
+            ? { content: [{ type: "text", text: "OK" }] }
+            : { choices: [{ message: { content: "OK" } }] };
+        };
+        await runAgent({ config, history, tools, signal: new AbortController().signal, send });
+      }
+    }
+  }
+});
+
+test("reasoning choice reaches both APIs, server mode omits overrides, context trims old pairs", async () => {
+  const { tools } = fixture();
+  const history = [
+    { role: "user", content: "x".repeat(40000) },
+    { role: "assistant", content: "earlier" },
+    { role: "user", content: "now" },
+  ];
+  for (const protocol of ["openai", "anthropic"]) {
+    for (const reasoning of ["low", "medium", "high", "xhigh", "max", "server"]) {
+      const config = { protocol, reasoning, model: localModel, mode: "chat", contextK: 64 };
+      const send = async (_, body) => {
+        const anthropic = protocol === "anthropic";
+        assert.equal(body.messages.length, anthropic ? 1 : 2);
+        assert.equal(body.messages.at(-1).content, "now");
+        const effort = anthropic ? body.output_config?.effort : body.reasoning_effort;
+        assert.equal(effort, reasoning === "server" ? undefined : reasoning);
+        if (reasoning === "server")
+          assert.ok(
+            !("thinking" in body) && !("output_config" in body) && !("reasoning_effort" in body),
+          );
+        assert.ok(!("temperature" in body));
+        return anthropic
+          ? { content: [{ type: "text", text: "OK" }] }
+          : { choices: [{ message: { content: "OK" } }] };
+      };
+      assert.equal(
+        await runAgent({ config, history, tools, signal: new AbortController().signal, send }),
+        "OK",
+      );
+    }
+  }
+  assert.equal(recentHistory(history.slice(0, 2), 128 * 1024).length, 2);
+  await assert.rejects(
+    runAgent({
+      config: { model: localModel, contextK: 32 },
+      history,
+      tools,
+      signal: new AbortController().signal,
+    }),
+    /larger context/,
+  );
+});
+
+test("default allows exactly twelve calls across one or multiple responses", async () => {
+  for (const count of [12, 13]) {
+    const { tools } = fixture();
+    let rounds = 0;
+    const send = async () => ({
+      choices: [
+        {
+          message:
+            ++rounds === 3
+              ? { content: "done" }
+              : {
+                  tool_calls: Array.from({ length: rounds === 1 ? 6 : count - 6 }, (_, i) => ({
+                    id: rounds + "-" + i,
+                    function: { name: "get_active_chart", arguments: "{}" },
+                  })),
+                },
+        },
+      ],
+    });
+    const result = runAgent({
+      config: { model: localModel, mode: "analyst", loopGuard: false },
+      history: [],
+      tools,
+      signal: new AbortController().signal,
+      send,
+    });
+    if (count === 12) assert.equal(await result, "done");
+    else await assert.rejects(result, /limit/);
+  }
+});
+
+function turns(count) {
+  return Array.from({ length: count }, (_, i) => ({
+    role: i % 2 ? "assistant" : "user",
+    content: "message-" + i + " " + "abc ".repeat(100),
+  }));
+}
+const compactConfig = {
+  ...compactDefaults,
+  contextK: 128,
+  maxTokens: 8192,
+  model: localModel,
+  mode: "analyst",
+  reasoning: "medium",
+};
+const summaryReply = (content) => ({ choices: [{ finish_reason: "stop", message: { content } }] });
+
+test("auto compact waits for the threshold, protects ten messages and honors off", () => {
+  const state = { ...newConversation(), history: turns(12), usage: 104857 };
+  assert.equal(compactCount(state, compactConfig), 2);
+  assert.equal(shouldCompact(state, compactConfig), false);
+  assert.ok(shouldCompact(state, compactConfig, "next"));
+  state.usage++;
+  assert.equal(shouldCompact(state, compactConfig), true);
+  assert.equal(shouldCompact(state, { ...compactConfig, autoCompact: false }), false);
+  assert.equal(shouldCompact({ ...state, history: turns(10) }, compactConfig), false);
+  const oversized = { ...newConversation(), history: turns(4) };
+  oversized.history[0].content = "x".repeat(30000);
+  assert.equal(compactCount(oversized, { ...compactConfig, contextK: 8, maxTokens: 1024 }), 2);
+  assert.equal(contextStats(state, compactConfig).estimated, false);
+  assert.equal(contextStats(newConversation(), compactConfig).used, 0);
+});
+test("manual and repeated summaries carry notes, preserve recent turns and never dispatch tools", async () => {
+  for (const protocol of ["openai", "anthropic"]) {
+    const config = { ...compactConfig, protocol, autoCompact: false };
+    const signal = new AbortController().signal;
+    const state = { ...newConversation(), history: turns(14), usage: 450 };
+    const answer =
+      protocol === "anthropic"
+        ? { stop_reason: "end_turn", content: [{ type: "text", text: "EMA 37" }] }
+        : summaryReply("EMA 37");
+    const result = await compactConversation({
+      state,
+      config,
+      signal,
+      send: async (c, b) => {
+        assert.equal(b.max_tokens, 8192);
+        assert.equal(b.reasoning_effort ?? b.output_config?.effort, "medium");
+        assert.ok(!("tools" in b) && !("temperature" in b));
+        assert.ok(b.messages.at(-1).content.includes("message-3 "));
+        assert.ok(!b.messages.at(-1).content.includes("message-4 "));
+        return answer;
+      },
+    });
+    assert.equal(result.usage, 0);
+    assert.deepEqual(result.history, state.history.slice(-10));
+    assert.equal(state.history.length, 14);
+    assert.equal(result.summary, "EMA 37");
+    const fresh = { ...result, history: [...result.history, ...turns(2)] };
+    const next = await compactConversation({
+      state: fresh,
+      config,
+      signal,
+      send: async (c, b) => {
+        assert.match(b.messages.at(-1).content, /EMA 37/);
+        return answer;
+      },
+    });
+    const { tools } = fixture();
+    const history = [...next.history, { role: "user", content: "now" }];
+    await runAgent({
+      config: { ...config, autoCompact: true },
+      tools,
+      summary: next.summary,
+      history,
+      signal,
+      send: async (c, b) => {
+        assert.ok(!(b.system || b.messages[0].content).includes("EMA 37"));
+        assert.match(b.messages.at(-12).content, /EMA 37/);
+        assert.deepEqual(b.messages.slice(-11), history);
+        return answer;
+      },
+    });
+  }
+});
+test("cancelled, failed, incomplete, expanding and tool-calling summaries never replace history", async () => {
+  const state = { ...newConversation(), history: turns(12), summary: "previous" };
+  const original = structuredClone(state);
+  const ctrl = new AbortController();
+  for (const send of [
+    async () => {
+      throw Error("offline");
+    },
+    async () => summaryReply(""),
+    async () => summaryReply("x".repeat(3000)),
+    async () => ({ choices: [{ finish_reason: "length", message: { content: "partial" } }] }),
+    async () => ({ choices: [{ message: { tool_calls: [{}], content: "ignore" } }] }),
+    async () => {
+      ctrl.abort();
+      return summaryReply("late");
+    },
+  ]) {
+    await assert.rejects(
+      compactConversation({ state, config: compactConfig, signal: ctrl.signal, send }),
+    );
+    assert.deepEqual(state, original);
+  }
+});
+test("shrinking the context batches long messages without losing the end", async () => {
+  const state = { ...newConversation(), history: turns(12) };
+  state.history[0].content = "large ".repeat(6000) + "END";
+  const config = { ...compactConfig, contextK: 8, maxTokens: 1024 };
+  let calls = 0;
+  let source = "";
+  const result = await compactConversation({
+    state,
+    config,
+    signal: new AbortController().signal,
+    send: async (c, b) => {
+      assert.equal(b.max_tokens, 2048);
+      const input = b.messages.at(-1).content;
+      if (calls++) assert.match(input, /prior batch/);
+      source += input;
+      return summaryReply("prior batch");
+    },
+  });
+  assert.ok(calls > 1 && source.includes("END"));
+  assert.deepEqual(result.history, state.history.slice(2));
+});
+
+const delta = (content, reason = null) => ({ choices: [{ delta: content, finish_reason: reason }] });
+function eventsBody(items) {
+  const payload = new TextEncoder().encode(
+    ": keepalive\r\n\r\n" +
+      items
+        .map((item) => "data: " + (typeof item === "string" ? item : JSON.stringify(item)) + "\r\n\r\n")
+        .join(""),
+  );
+  return new ReadableStream({
+    start(c) {
+      for (let i = 0; i < payload.length; i += 5) c.enqueue(payload.slice(i, i + 5));
+      c.close();
+    },
+  });
+}
+test("OpenAI stream combines UTF-8 fragments, tool arguments, reasoning and usage", async () => {
+  const text = [];
+  const data = await readModelStream(
+    eventsBody([
+      delta({ reasoning_content: "hidden" }),
+      delta({ content: "Текст 🤖" }),
+      delta({
+        tool_calls: [
+          { index: 0, id: "a", function: { name: "calc", arguments: '{"x":' } },
+          { index: 1, id: "b", function: { name: "second", arguments: "{}" } },
+        ],
+      }),
+      delta({ tool_calls: [{ index: 0, function: { arguments: "42}" } }] }, "tool_calls"),
+      { choices: [], usage: { total_tokens: 125 } },
+      "[DONE]",
+    ]),
+    false,
+    (chunk, hidden) => {
+      if (!hidden) text.push(chunk);
+    },
+  );
+  assert.equal(text.join(""), "Текст 🤖");
+  const msg = data.choices[0].message;
+  assert.equal(msg.reasoning_content, "hidden");
+  assert.equal(msg.tool_calls[0].function.arguments, '{"x":42}');
+  assert.equal(msg.tool_calls[1].id, "b");
+  assert.equal(data.usage.total_tokens, 125);
+  await assert.rejects(
+    readModelStream(
+      eventsBody([delta({ tool_calls: [{ index: 0, function: { name: "a", arguments: "{}" } }] })]),
+      false,
+    ),
+    /Incomplete/,
+  );
+  await assert.rejects(readModelStream(eventsBody([{ error: { message: "busy" } }]), false), /busy/);
+});
+test("Anthropic stream preserves signed thinking, tool JSON and usage without displaying thinking", async () => {
+  const shown = [];
+  const data = await readModelStream(
+    eventsBody([
+      { type: "message_start", message: { usage: { input_tokens: 100 } } },
+      { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "secret" } },
+      { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig" } },
+      { type: "content_block_stop", index: 0 },
+      { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Привет" } },
+      { type: "content_block_stop", index: 1 },
+      {
+        type: "content_block_start",
+        index: 2,
+        content_block: { type: "tool_use", name: "calc", id: "a", input: {} },
+      },
+      {
+        type: "content_block_delta",
+        index: 2,
+        delta: { type: "input_json_delta", partial_json: '{"x":' },
+      },
+      { type: "content_block_delta", index: 2, delta: { type: "input_json_delta", partial_json: "1}" } },
+      { type: "content_block_stop", index: 2 },
+      { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 5 } },
+      { type: "message_stop" },
+    ]),
+    true,
+    (s, hidden) => {
+      if (!hidden) shown.push(s);
+    },
+  );
+  assert.deepEqual(shown, ["Привет"]);
+  assert.equal(data.content[0].signature, "sig");
+  assert.deepEqual(data.content[2].input, { x: 1 });
+  assert.deepEqual(data.usage, { input_tokens: 100, output_tokens: 5 });
+  await assert.rejects(readModelStream(eventsBody([{ type: "message_start" }]), true), /Incomplete/);
+});
+test("Text detector works on chunks, multibyte fragments and custom thresholds", () => {
+  const settings = guardSettings({ fragmentSize: 10, textCopies: 3 });
+  const detect = textDetector(settings);
+  const fragment = "📈абвгдеёжзи";
+  detect("start " + fragment.repeat(2) + fragment.slice(0, -1));
+  assert.throws(() => detect(fragment.at(-1)), LoopError);
+  const off = textDetector({ ...settings, loopGuard: false });
+  off(fragment.repeat(100));
+  const smaller = textDetector(guardSettings());
+  smaller("abcd".repeat(4));
+  assert.equal(guardSettings({ modelRetries: -1 }).modelRetries, 2);
+});
+function loopFixture(config = {}, history = []) {
+  const notices = [],
+    requests = [],
+    actions = [];
+  const ctrl = new AbortController();
+  const run = (send, execute = () => ({ ok: true })) =>
+    runAgent({
+      history,
+      config: { mode: "analyst", model: "model", ...config },
+      signal: ctrl.signal,
+      notice: (s) => notices.push(s),
+      tools: {
+        list: () => [{ name: "calc" }],
+        execute: async (name, args) => {
+          actions.push(args);
+          return execute(args);
+        },
+      },
+      send: async (c, body, signal, receive) => {
+        requests.push(body);
+        return send(requests.length, signal, receive);
+      },
+    });
+  return { run, notices, requests, actions, ctrl };
+}
+const calcCalls = (...args) => ({
+  choices: [
+    {
+      message: {
+        tool_calls: args.map((a, i) => ({
+          id: "id" + i,
+          function: { name: "calc", arguments: JSON.stringify(a) },
+        })),
+      },
+    },
+  ],
+});
+test("streamed Gemini tool signatures and OpenRouter details survive tool calls", async () => {
+  const extra_content = {google: {thought_signature: "opaque"}};
+  const reasoning_details = [{type: "reasoning.encrypted", data: "opaque"}];
+  const result = await readModelStream(eventsBody([
+    delta({reasoning_details}),
+    delta({tool_calls: [{index: 0, id: "a", extra_content, function: {name: "calc", arguments: "{}"}}]}, "tool_calls"),
+    "[DONE]",
+  ]), false);
+  const f = loopFixture({provider: "openrouter"});
+  await f.run(i => i === 1 ? result : {choices: [{message: {content: "done"}}]});
+  const reply = f.requests[1].messages.at(-2);
+  assert.deepEqual(reply.tool_calls[0].extra_content, extra_content);
+  assert.deepEqual(reply.reasoning_details, reasoning_details);
+});
+test("Duplicate calls are blocked before execution, including reordered arguments and batches", async () => {
+  const { run, notices, requests, actions } = loopFixture();
+  const value = await run((n) =>
+    n === 1
+      ? calcCalls({ x: 1, y: 2 }, { y: 2, x: 1 }, { x: 1, y: 2 }, { other: 3 })
+      : summaryReply("fixed"),
+  );
+  assert.equal(value, "fixed");
+  assert.equal(actions.length, 2);
+  assert.equal(notices.length, 1);
+  assert.equal(requests[1].messages.filter((m) => m.role === "tool").length, 4);
+  assert.match(requests[1].messages[0].content, /Change approach/);
+  const repeated = loopFixture();
+  await assert.rejects(
+    repeated.run(() => calcCalls({})),
+    /Loop detected/,
+  );
+  assert.equal(repeated.actions.length, 2);
+  assert.equal(repeated.notices.length, 1);
+});
+test("A B cycles and consecutive tool errors are distinct, both allow one correction", async () => {
+  const cycles = loopFixture();
+  await assert.rejects(
+    cycles.run((n) => calcCalls({ x: n % 2 })),
+    /Loop detected/,
+  );
+  assert.equal(cycles.actions.length, 5);
+  assert.match(cycles.notices[0], /Alternating/);
+  for (const execute of [
+    () => {
+      throw Error("broken");
+    },
+    () => ({ isError: true, content: "same" }),
+  ]) {
+    const f = loopFixture();
+    assert.equal(
+      await f.run((n) => (n <= 3 ? calcCalls({ x: n }) : summaryReply("fixed")), execute),
+      "fixed",
+    );
+    assert.match(f.notices[0], /Identical tool errors/);
+  }
+  const reset = loopFixture();
+  await reset.run(
+    (n) => (n <= 5 ? calcCalls({ x: n }) : summaryReply("ok")),
+    ({ x }) => (x === 3 ? {} : { error: "failure" }),
+  );
+  assert.equal(reset.notices.length, 0);
+});
+test("Repeating text cancels a live stream, and duplicate final replies get only one correction", async () => {
+  const f = loopFixture();
+  let cancelled = false;
+  const fragment = "The same long sentence with many characters repeated again. ";
+  const result = await f.run((n, signal, receive) => {
+    if (n === 2) return summaryReply("fixed");
+    return readModelStream(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(
+            new TextEncoder().encode(
+              ("data: " + JSON.stringify(delta({ content: fragment })) + "\n\n").repeat(4),
+            ),
+          );
+        },
+        cancel() {
+          cancelled = true;
+        },
+      }),
+      false,
+      receive,
+    );
+  });
+  assert.equal(result, "fixed");
+  assert.equal(cancelled, true);
+  assert.equal(f.notices.length, 1);
+  const prev = loopFixture({ streaming: false }, [
+    { role: "assistant", content: fragment },
+    { role: "user", content: "more" },
+  ]);
+  await assert.rejects(
+    prev.run(() => summaryReply(fragment)),
+    /Loop detected/,
+  );
+  assert.equal(prev.requests.length, 2);
+  assert.equal(prev.requests[0].stream, false);
+  const fallback = loopFixture();
+  await assert.rejects(
+    fallback.run(() => summaryReply(fragment.repeat(4))),
+    /Loop detected/,
+  );
+  assert.equal(fallback.requests.length, 2);
+});
+test("Generation retries only the current round, never repeats completed actions", async () => {
+  const f = loopFixture({ modelRetries: 1 });
+  const value = await f.run((n) =>
+    n === 1 ? calcCalls({}) : n === 2 ? summaryReply("") : summaryReply("done"),
+  );
+  assert.equal(value, "done");
+  assert.equal(f.actions.length, 1);
+  assert.equal(f.requests.length, 3);
+  assert.deepEqual(f.requests[1], f.requests[2]);
+  const exhausted = loopFixture({ modelRetries: 1 });
+  await assert.rejects(
+    exhausted.run(() => summaryReply("")),
+    /Empty model/,
+  );
+  assert.equal(exhausted.requests.length, 2);
+  const permanent = loopFixture();
+  await assert.rejects(
+    permanent.run(() => ({ choices: [{ finish_reason: "length", message: { content: "truncated" } }] })),
+    /token limit/,
+  );
+  assert.equal(permanent.requests.length, 1);
+  const denied = loopFixture();
+  await assert.rejects(
+    denied.run(
+      () => calcCalls({}),
+      () => {
+        throw Error("Permission denied");
+      },
+    ),
+    /Permission denied/,
+  );
+  assert.equal(denied.requests.length, 1);
+});
+test("Timeout aborts generation and Stop cancels the retry delay", async () => {
+  const ctrl = new AbortController();
+  await assert.rejects(
+    timedGeneration(
+      ctrl.signal,
+      0.02,
+      (signal) =>
+        new Promise((resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason))),
+    ),
+    /timed out/,
+  );
+  const stopped = loopFixture();
+  const pending = stopped.run(() => {
+    throw TypeError("disconnected");
+  });
+  setTimeout(() => stopped.ctrl.abort(), 20);
+  await assert.rejects(pending, /abort/i);
+  assert.equal(stopped.requests.length, 1);
+});
+
+test("MiniCPM5 requires an accessible hardware adapter with shader-f16", async () => {
+  const { probeGPU } = await import("../public/gemma/models.js");
+  const { miniGPUProblem } = await import("../public/js/ai/minicpm-model.js");
+  const issue = async (requestAdapter, isSecureContext = true) => miniGPUProblem(
+    await probeGPU({ isSecureContext, navigator: { gpu: { requestAdapter } } }),
+  );
+  assert.equal(await issue(undefined, false), "insecure");
+  assert.equal(await issue(undefined), "unavailable");
+  assert.equal(await issue(async () => { throw new Error("Denied"); }), "request");
+  assert.equal(await issue(async () => null), "adapter");
+  assert.equal(await issue(async () => ({ features: new Set() })), "fp16");
+  const features = new Set(["shader-f16"]);
+  assert.equal(await issue(async () => ({ features, info: { isFallbackAdapter: true } })), "software");
+  assert.equal(await issue(async () => ({ features, requestAdapterInfo() { throw new Error("private"); } })), null);
+});
+
+test("Neutrino uses only the requested HF projector and keeps the local source available", async () => {
+  const { browserProfile, browserWeights, browserProfiles } = await import("../public/js/ai/minicpm-model.js");
+  const id = "neutrino-2-packed";
+  assert.equal(browserProfile(id).miniSource, "hf");
+  assert.equal(browserProfile(id, { miniSource: "file" }).miniSource, "file");
+  assert.equal(browserProfile(id).miniProjector, "Q8_0");
+  const [base] = browserWeights(id, false);
+  assert.ok(base.url.endsWith("/neutrino-2-packed.gguf"));
+  for (const [variant, size] of [["Q8_0", 345911072], ["BF16", 641805760]]) {
+    const saved = browserProfiles({ [id]: { miniVision: true, miniProjector: variant } })[id];
+    assert.equal(saved.miniProjector, variant);
+    assert.deepEqual(browserWeights(id, false, variant), [base]);
+    const files = browserWeights(id, true, saved.miniProjector);
+    assert.equal(files.length, 2);
+    assert.equal(files[0], base);
+    assert.equal(files[1].size, size);
+    assert.equal(files[1].url, new URL("mmproj-" + variant + ".gguf", base.url).href);
+  }
+  assert.equal(browserProfile(id, { miniProjector: "invalid" }).miniProjector, "Q8_0");
+  assert.deepEqual(browserWeights(id, true, "invalid"), browserWeights(id, true, "Q8_0"));
+  assert.ok(browserWeights("gemma-4-E4B-it-Q4_K_M", true, "BF16")[1].url.endsWith("/mmproj-F16.gguf"));
+});
+
+test("WebGPU migrates old output defaults and preserves explicit limits across modes and context changes", async () => {
+  const { activeModel, browserProfile, browserProfiles, miniId } = await import("../public/js/ai/minicpm-model.js");
+  const id = "neutrino-2-packed";
+  const old = { miniContextK: 64, miniMaxTokens: 8192 };
+  assert.equal(browserProfiles({ [id]: old })[id].miniMaxTokens, 16384);
+  assert.equal(browserProfile(miniId, old).miniMaxTokens, 8192);
+  assert.equal(browserProfile(miniId, { ...old, miniThinking: true }).miniMaxTokens, 16384);
+  assert.equal(browserProfile(id, { ...old, miniMaxTokens: 12000 }).miniMaxTokens, 12000);
+  for (const [miniContextK, expected] of [[8, 2048], [16, 8192], [32, 16384], [64, 16384], [128, 16384]]) {
+    const config = activeModel({ provider: "browser", miniModel: id, miniContextK });
+    assert.equal(config.maxTokens, expected);
+    assert.ok(config.maxTokens < miniContextK * 1024);
+    assert.equal(activeModel({ ...config, miniThinking: false }).maxTokens, Math.min(8192, expected));
+  }
+  const short = browserProfile(id, { miniOutputOverride: 32768, miniContextK: 8 });
+  assert.equal(short.miniMaxTokens, 2048);
+  assert.equal(browserProfile(id, { ...short, miniContextK: 64 }).miniMaxTokens, 32768);
+  assert.equal(browserProfile(id, { miniOutputOverride: 8192 }).miniMaxTokens, 8192);
+  assert.equal(browserProfile(id, { miniOutputOverride: 40000 }).miniMaxTokens, 16384);
+});
+
+test("WebGPU KV cache preserves Auto and manual choices per model across backups", async () => {
+  const { browserKVCache, browserProfile, browserProfiles, miniId } = await import("../public/js/ai/minicpm-model.js");
+  const { portableAI } = await import("../public/js/terminal-backup.js");
+  const nan = "Nanbeige4.3-3B-Q6_K", gemma = "gemma-4-E4B-it-Q4_K_M";
+  for (const value of [undefined, "q5_0", "constructor", ["f16"], null]) {
+    assert.equal(browserProfile(nan, { miniKVCache: value }).miniKVCache, "auto");
+    assert.equal(browserKVCache(nan, value), "q4_0");
+  }
+  assert.equal(browserKVCache(gemma, "auto"), "f16");
+  assert.equal(browserKVCache(miniId, "auto"), "q8_0");
+  const miniProfiles = browserProfiles({
+    [miniId]: { miniKVCache: "q4_0" }, [nan]: { miniKVCache: "f16" },
+    [gemma]: { miniKVCache: "q8_0" }, "neutrino-2-packed": {},
+  });
+  const restored = portableAI({ ...miniProfiles[nan], miniProfiles });
+  assert.equal(restored.miniKVCache, "f16");
+  assert.equal(restored.miniProfiles["neutrino-2-packed"].miniKVCache, "auto");
+  assert.equal(restored.miniProfiles[miniId].miniKVCache, "q4_0");
+  assert.equal(restored.miniProfiles[gemma].miniKVCache, "q8_0");
+  assert.deepEqual(restored.miniProfiles, miniProfiles);
+});
+
+test("WebGPU KV memory estimates account for the context and sliding windows", async () => {
+  const { kvCacheMiB, miniId } = await import("../public/js/ai/minicpm-model.js");
+  const nan = "Nanbeige4.3-3B-Q6_K", gemma = "gemma-4-E4B-it-Q4_K_M", neo = "neutrino-2-packed";
+  assert.equal(kvCacheMiB(miniId, 64, "auto"), 952);
+  assert.equal(kvCacheMiB("MiniCPM5-15B-A2.5B-Tarkh-v2-L", 128, "q4_0"), 1008);
+  assert.equal(kvCacheMiB(nan, 64), 3168);
+  assert.equal(kvCacheMiB(nan, 64, "q8_0"), 5984);
+  assert.equal(kvCacheMiB(nan, 128, "f16"), 22528);
+  assert.equal(kvCacheMiB(neo, 64), 1194.25);
+  assert.equal(kvCacheMiB(neo, 64, "q4_0"), 632.25);
+  assert.equal(kvCacheMiB(neo, 8, "f16"), 456);
+  assert.equal(kvCacheMiB(gemma, 64), 1064);
+  assert.equal(kvCacheMiB(gemma, 32, "q8_0"), 293.25);
+});
+
+test("WebGPU VRAM includes weights, working buffers, KV cache and optional vision", async () => {
+  const { browserModels, estimatedVramMiB, miniId } = await import("../public/js/ai/minicpm-model.js");
+  const neo = "neutrino-2-packed", gemma = "gemma-4-E4B-it-Q4_K_M";
+  // Observed GPU memory in MiB after warmup in Chrome, with vision disabled.
+  const observed64k = {
+    [miniId]: 10508,
+    "MiniCPM5-15B-A2.5B-MIX-IQ3_XS": 7624,
+    "MiniCPM5-15B-A2.5B-Tarkh-v2": 5668,
+    "MiniCPM5-15B-A2.5B-Tarkh-v2-L": 7289,
+    [gemma]: 4365,
+    [neo]: 7869,
+    "Nanbeige4.3-3B-Q6_K": 7078,
+  };
+  for (const id of Object.keys(browserModels)) {
+    assert.ok(Math.abs(estimatedVramMiB(id, 64, "auto") - observed64k[id]) < 64, id);
+    for (const context of [8, 16, 32, 64, 128]) {
+      const estimate = format => estimatedVramMiB(id, context, format);
+      assert.ok(estimate("f16") > estimate("q8_0") && estimate("q8_0") > estimate("q4_0"), id);
+      if (context > 8) assert.ok(estimate("auto") > estimatedVramMiB(id, context / 2, "auto"), id);
+    }
+  }
+  assert.ok(Math.abs(estimatedVramMiB(neo, 8, "q8_0") - 5898) < 64);
+  assert.ok(Math.abs(estimatedVramMiB(neo, 128, "q8_0") - 10200) < 64);
+  for (const [k, measured] of [[8, 6257], [32, 7968], [64, 10367], [128, 15332]]) {
+    assert.ok(Math.abs(estimatedVramMiB(neo, k, "f16") - measured) < 64);
+  }
+  const q8 = estimatedVramMiB(neo, 64, "auto", browserModels[neo].projector);
+  assert.ok(Math.abs(q8 - 8343) < 64);
+  assert.ok(Math.abs(estimatedVramMiB(neo, 64, "auto", browserModels[neo].alternateProjector) - 8616) < 64);
+  assert.ok(estimatedVramMiB(gemma, 64, "auto", browserModels[gemma].projector) > observed64k[gemma]);
+});
+
+test("WebGPU catalog keeps model-specific limits, sampling and tool templates", async () => {
+  const { activeModel, browserModels, browserProfiles, miniRequest } =
+    await import("../public/js/ai/minicpm-model.js");
+  const sizes = {
+    "MiniCPM5-15B-A2.5B-MIX-Q4_K_M": 9617339712, "MiniCPM5-15B-A2.5B-MIX-IQ3_XS": 6560175424,
+    "Nanbeige4.3-3B-Q6_K": 3722832480,
+    "gemma-4-E4B-it-Q4_K_M": 4977171584,
+    "neutrino-2-packed": 5230669216,
+    "MiniCPM5-15B-A2.5B-Tarkh-v2": 4342055296,
+    "MiniCPM5-15B-A2.5B-Tarkh-v2-L": 6068018048,
+  };
+  const cacheTypes = {
+    "MiniCPM5-15B-A2.5B-MIX-Q4_K_M": "q8_0",
+    "MiniCPM5-15B-A2.5B-MIX-IQ3_XS": "q8_0",
+    "MiniCPM5-15B-A2.5B-Tarkh-v2": "q8_0",
+    "MiniCPM5-15B-A2.5B-Tarkh-v2-L": "q8_0",
+    "Nanbeige4.3-3B-Q6_K": "q4_0",
+    "neutrino-2-packed": "q8_0",
+  };
+  for (const [miniModel, size] of Object.entries(sizes)) {
+    const entry = browserModels[miniModel];
+    assert.equal(entry.size, size);
+    assert.equal(entry.kvCache, cacheTypes[miniModel]);
+    const ext = miniModel.includes("Tarkh") ? ".tarkh" : ".gguf";
+    assert.equal(new URL(entry.url).origin, "https://huggingface.co");
+    assert.ok(entry.url.endsWith("/" + miniModel + ext));
+    const config = activeModel({ provider: "browser", miniModel });
+    assert.equal(config.model, miniModel);
+    assert.equal(config.contextK, 64);
+    const body = miniRequest({ messages: [], tools: [{}], max_tokens: config.maxTokens }, config.model);
+    assert.equal(body.max_tokens, config.miniThinking ? 16384 : 8192);
+    assert.equal(config.miniSource, "hf");
+    assert.equal(activeModel({ ...config, miniSource: "file" }).miniSource, "file");
+    assert.equal(config.miniThinking, !miniModel.startsWith("MiniCPM"));
+    assert.equal(body.chat_template_kwargs.enable_thinking, config.miniThinking);
+    const toggled = miniRequest({ messages: [] }, miniModel, false, !config.miniThinking);
+    assert.equal(toggled.chat_template_kwargs.enable_thinking, !config.miniThinking);
+    if (miniModel.startsWith("MiniCPM")) {
+      assert.deepEqual([body.temperature, body.top_k, body.top_p, body.min_p, body.presence_penalty, body.repeat_penalty],
+        [0.7, 20, 0.8, 0, 1.5, 1]);
+      assert.deepEqual([toggled.temperature, toggled.top_p, toggled.min_p], [1, 0.95, 0]);
+      assert.equal(toggled.repeat_penalty, miniModel.endsWith("IQ3_XS") ? 1.05 : undefined);
+    }
+    if (miniModel.startsWith("neutrino")) {
+      assert.equal(config.supportsImages, false);
+      assert.equal(activeModel({ provider: "browser", miniModel, miniVision: true }).supportsImages, true);
+      assert.deepEqual(body.chat_template_kwargs, { enable_thinking: true, reasoning_effort: "medium" });
+      assert.deepEqual(toggled.chat_template_kwargs, { enable_thinking: false });
+      assert.equal(body.temperature, undefined);
+    }
+    if (miniModel.startsWith("gemma"))
+      assert.deepEqual([body.temperature, body.top_p, body.top_k], [1, 0.95, 64]);
+    if (miniModel.startsWith("Nanbeige")) {
+      assert.equal(body.chat_template_kwargs.tool_call_format, "xml");
+      assert.equal(body.temperature, 1);
+      assert.equal(miniRequest({ messages: [] }, miniModel).temperature, 0.6);
+    }
+    const profiles = browserProfiles({ [miniModel]: { miniContextK: 16, key: "secret" }, unknown: {} });
+    assert.deepEqual(Object.keys(profiles), [miniModel]);
+    assert.equal(profiles[miniModel].miniContextK, 16);
+    assert.equal(profiles[miniModel].key, undefined);
+    assert.equal(profiles[miniModel].miniThinking, config.miniThinking);
+    assert.equal(browserProfiles({ [miniModel]: { miniThinking: String(!config.miniThinking) } })[miniModel].miniThinking, !config.miniThinking);
+  }
+  const removed = "LFM2.5-8B-A1B-Q4_K_M";
+  assert.equal(Object.hasOwn(browserModels, removed), false);
+  assert.deepEqual(browserProfiles({ [removed]: {} }), {});
+  assert.equal(activeModel({ provider: "browser", miniModel: removed }).model, "MiniCPM5-15B-A2.5B-MIX-Q4_K_M");
+});
+
+test("Gemma 4 E4B uses mmproj and binary chart images only when vision is on", async () => {
+  const { activeModel, browserWeights, miniRequest } = await import("../public/js/ai/minicpm-model.js");
+  const settings = { provider: "browser", miniModel: "gemma-4-E4B-it-Q4_K_M", mode: "analyst" };
+  assert.equal(activeModel(settings).supportsImages, true);
+  for (const miniVision of [true, false]) {
+    const config = activeModel({ ...settings, miniVision: String(miniVision) });
+    const files = browserWeights(config.model, config.miniVision);
+    assert.equal(files.length, miniVision ? 2 : 1);
+    if (miniVision) {
+      assert.equal(files[1].size, 990372672);
+      assert.ok(files[1].url.endsWith("/mmproj-F16.gguf"));
+    }
+    const { tools } = fixture();
+    tools.execute = async name => {
+      assert.equal(name, "capture_chart");
+      return { image: "data:image/jpeg;base64,/9j/2Q==" };
+    };
+    let turns = 0;
+    await runAgent({ config, tools, history: [], signal: new AbortController().signal,
+      send: async (_, body) => {
+        const request = miniRequest(body, config.model, config.miniVision);
+        assert.equal(request.max_tokens, 16384);
+        assert.equal(request.tools.some(t => t.function.name === "capture_chart"), miniVision);
+        if (++turns === 1 && miniVision)
+          return { choices: [{ message: { tool_calls: [{ id: "c", function: { name: "capture_chart", arguments: "{}" } }] } }] };
+        if (miniVision) {
+          const part = request.messages.at(-1).content[1];
+          assert.equal(part.type, "image");
+          assert.deepEqual([...new Uint8Array(part.data)], [255, 216, 255, 217]);
+        }
+        return { choices: [{ message: { content: "done" } }] };
+      },
+    });
+    assert.equal(turns, miniVision ? 2 : 1);
+  }
+});
+
+test("MiniCPM5 runs locally with independent limits and text-only tool calls", async () => {
+  const { activeModel, miniDefaults, miniId, miniWeights, miniRequest } =
+    await import("../public/js/ai/minicpm-model.js");
+  const server = { ...miniDefaults, protocol: "openai", key: "secret", base: localBase,
+    model: "test", contextK: 256, maxTokens: 32768, streaming: true, supportsImages: true };
+  const config = activeModel({ ...server, protocol: "minicpm" });
+  assert.deepEqual(config, activeModel({ ...server, provider: "browser" }));
+  assert.equal(config.provider, "browser");
+  assert.equal(config.base, "");
+  assert.ok(!Object.hasOwn(providers, "browser"));
+  assert.equal(config.contextK, 64);
+  assert.equal(config.model, miniId);
+  assert.equal(config.maxTokens, 8192);
+  assert.equal(config.streaming, false);
+  assert.equal(config.supportsImages, false);
+  assert.equal(config.key, "");
+  assert.equal(activeModel(server), server);
+  assert.throws(() => modelRoute(config, {}), /browser only/);
+  assert.equal(miniWeights.size, 9617339712);
+  assert.ok(miniWeights.url.endsWith("/MiniCPM5-15B-A2.5B-MIX-Q4_K_M.gguf"));
+  const tools = [{ type: "function", function: { name: "get_chart_context" } }];
+  const call = { id: "test", type: "function", function: { name: "get_chart_context", arguments: "{}" } };
+  const request = miniRequest({ ...server, tools, max_tokens: 120, messages: [
+    { role: "assistant", content: null, tool_calls: [call], reasoning_content: "private" },
+    { role: "tool", tool_call_id: "test", content: "SBER" },
+  ] });
+  assert.deepEqual(request.messages, [
+    { role: "assistant", content: "", tool_calls: [call] },
+    { role: "tool", tool_call_id: "test", content: "SBER" },
+  ]);
+  assert.equal(request.tools, tools);
+  assert.equal(request.chat_template_kwargs.enable_thinking, false);
+  assert.equal(request.stream, false);
+  assert.equal(request.max_tokens, 120);
+  assert.equal(request.key, undefined);
+});
+
+test("JS strategy tools require developer approval and separate edits, execution and saving", async () => {
+  let allow = false, draft = {};
+  const {app,exec} = fixture(() => allow);
+  app.state.strategies = {};
+  app.panels = {
+    readStrategy: () => draft,
+    openStrategyDraft: s => (draft = s),
+    saveStrategy: (name,s) => (app.state.strategies[name] = s),
+  };
+  const code = 'const n=input.int("Period",9,1,100); if(close[0]>ta.ema(close,n)) strategy.long()';
+  const dev = (name,args={}) => exec(name,args,"developer");
+  assert.equal((await dev("validate_js_strategy",{code})).valid,true);
+  assert.equal((await dev("validate_js_strategy",{code:"if ("})).valid,false);
+  await assert.rejects(exec("create_js_strategy",{code},"agent"),/mode/);
+  await assert.rejects(dev("create_js_strategy",{code}),/denied/);
+  allow = true;
+  await dev("create_js_strategy",{code});
+  await dev("update_js_strategy",{inputs:{Period:12}});
+  assert.equal((await dev("get_js_strategy")).strategy.inputs.Period,12);
+  await assert.rejects(dev("update_js_strategy",{inputs:{Period:-1}}),/Invalid/);
+  await dev("save_strategy",{name:"JS"});
+  assert.equal(app.state.strategies.JS.code,code);
+  await assert.rejects(exec("get_strategy",{name:"JS"}),/developer/);
+  allow = false;
+  await assert.rejects(dev("run_js_strategy"),/denied/);
+  await assert.rejects(dev("optimize_js_strategy"),/denied/);
+});

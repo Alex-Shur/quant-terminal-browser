@@ -3,7 +3,7 @@ import * as info from "./market-info.js";
 import * as alerts from "./alerts.js";
 import * as custom from "./custom.js";
 import * as store from "./store.js";
-import { moexPassport } from "./sources.js";
+import { marketURL, moexPassport, pageProxy } from "./sources.js";
 import { importBars } from "./imports.js";
 import { conditionFn } from "../lib/backtest.js";
 import { t } from "../js/i18n.js";
@@ -72,6 +72,8 @@ async function scan({ symbols, tf = "1D", rules = [], indicators = {} }) {
 }
 
 export const api = {
+  searchProxy: marketURL,
+  pageProxy,
   candles,
   clearHistory: data.clearHistory,
   screener,

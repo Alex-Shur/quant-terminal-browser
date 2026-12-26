@@ -10,8 +10,8 @@ export async function source(file) {
   return item.code;
 }
 
-// Only code entered by the user or produced by the local CSV signal parser is registered.
-// Workspaces and settings imports cannot add executable indicators.
+// The editor, local CSV signal parser and explicitly trusted full restores can
+// add executable indicators. Workspaces and ordinary settings imports cannot.
 async function compile(file, code) {
   const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
   try {

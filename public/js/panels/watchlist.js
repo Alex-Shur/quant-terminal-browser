@@ -73,6 +73,52 @@ export function watchlistPanel(app, side, paperSymbols) {
       ],
     ]);
   }
+  // The chart already holds the qualified symbol, including for offline charts.
+  function watchlistActions(symbol) {
+    const lists = app.state.watchlists;
+    const notify = (name, added) => {
+      app.persist();
+      drawRows();
+      refreshQuotes();
+      app.toast(symbol + " · " + t(added ? "Added to watchlist" : "Removed from watchlist") + " «" + name + "»");
+    };
+    return [
+      ...Object.keys(lists).map(name => ({
+        label: name,
+        checked: lists[name].includes(symbol),
+        run() {
+          const list = lists[name];
+          const added = !list.includes(symbol);
+          if (added) list.push(symbol);
+          else lists[name] = list.filter(id => id !== symbol);
+          notify(name, added);
+        },
+      })),
+      {},
+      { label: t("New list"), glyph: "plus", run() {
+        const card = app.modal("New list", `
+          <p>${esc(symbol)}</p>
+          <label class="field">${t("Name for the new list")}<input id="watchlistName" required></label>`, {
+          foot: `<button class="btn" data-cancel>${t("Cancel")}</button><button class="btn primary" data-ok>${t("Add")}</button>`,
+        });
+        const input = $("#watchlistName", card);
+        const create = () => {
+          const name = input.value.trim();
+          input.setCustomValidity(!name ? t("Name for the new list") :
+            Object.hasOwn(lists, name) || name in Object.prototype ? t("List name already in use") : "");
+          if (!input.reportValidity()) return;
+          lists[name] = [symbol];
+          app.closeModal();
+          if ($("#wlSel")) renderWatchlist();
+          notify(name, true);
+        };
+        $("#modalCard [data-cancel]").onclick = () => app.closeModal();
+        $("#modalCard [data-ok]").onclick = create;
+        input.onkeydown = e => { if (e.key === "Enter") create(); };
+        input.focus();
+      } },
+    ];
+  }
   async function addSymbol(raw, target = app.state.activeWatchlist) {
     const { id } = await api.resolve(raw);
     const list = app.state.watchlists[target];
@@ -342,5 +388,5 @@ export function watchlistPanel(app, side, paperSymbols) {
   setInterval(refreshQuotes, 5000);
   refreshQuotes();
 
-  return { renderWatchlist, addSymbol, drawRows, refreshQuotes };
+  return { renderWatchlist, addSymbol, drawRows, refreshQuotes, watchlistActions };
 }

@@ -41,12 +41,28 @@ function rgba(color) {
 
 export function withOpacity(color, opacity) {
   if (opacity === 100 || !color) return color;
+  if (color === "rgba(0,0,0,0)") return color;
   const [r, g, b, a] = rgba(color);
   return `rgba(${r},${g},${b},${a / 255 * (opacity / 100)})`;
 }
 
 function baseColor(ind, out) {
-  return ind.colors?.[out.key] || out.color || "#2962ff";
+  return ind.colors?.[out.key] || (ind.id.startsWith("custom:") && out.color) || ind.autoColors?.[out.key] || out.color || "#2962ff";
+}
+
+// Keep legend text readable even when the plotted data is translucent.
+export function legendColor(ind, out, result, i) {
+  const { kind, colorBy, downColor, baseValue } = plotConfig(ind, out);
+  const main = baseColor(ind, out);
+  if (colorBy === "fixed") return main;
+  if (colorBy === "direction") return result["@down:" + out.key]?.[i] ? downColor : main;
+  if (colorBy === "value" || kind === "baseline") return result[out.key][i] < baseValue ? downColor : main;
+  if (isOHLC(kind)) {
+    const candle = result["@ohlc:" + out.key]?.[i];
+    return candle?.close < candle?.open ? downColor : main;
+  }
+  if (kind === "histogram") return result.colors?.[i] || main;
+  return main;
 }
 
 export function plotOptions(ind, out) {

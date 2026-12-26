@@ -1,0 +1,58 @@
+import { loadWllama } from "../../gemma/wllama.js";
+import { probeGPU } from "../../gemma/models.js";
+import { browserKVCache, browserModels, browserWeights, miniRequest, miniGPUProblem } from "./minicpm-model.js";
+
+let runtime;
+let model;
+let vision;
+let current;
+let queue = Promise.resolve();
+
+async function execute(job, controller) {
+  const { id, type, file, context, body } = job;
+  const { signal } = controller;
+  try {
+    signal.throwIfAborted();
+    if (type === "load") {
+      if (!Object.hasOwn(browserModels, job.model)) throw Error("Unknown WebGPU model");
+      model = job.model;
+      const weights = browserWeights(model, job.vision, job.variant);
+      vision = weights.length > 1;
+      // The worker running wllama may have different access than the page.
+      const gpu = await probeGPU();
+      signal.throwIfAborted();
+      if (miniGPUProblem(gpu)) {
+        const { issue, f16, fallback } = gpu;
+        postMessage({ id, gpuFailure: { issue, f16, fallback } });
+        return;
+      }
+      let backend;
+      runtime = await loadWllama(
+        { file: file ? (vision ? [file, job.projector] : [file]) : null, weights, vision, context, cache: !file,
+          kvCache: browserKVCache(model, job.kvCache) },
+        signal,
+        (event, data) => {
+          if (event === "ready") backend = data.backend;
+          else postMessage({ id, event, data });
+        },
+      );
+      postMessage({ id, result: backend });
+    } else {
+      const result = await runtime.createChatCompletion({ ...miniRequest(body, model, vision, job.thinking), abortSignal: signal });
+      postMessage({ id, result });
+    }
+  } catch (error) {
+    postMessage({ id, error: error.message || String(error) });
+  }
+}
+
+// A stopped request may still be unwinding inside WASM when the next one arrives.
+self.onmessage = ({ data }) => {
+  if (data.type === "abort") {
+    if (current?.id === data.id) current.controller.abort();
+    return;
+  }
+  const controller = new AbortController();
+  current = { id: data.id, controller };
+  queue = queue.then(() => execute(data, controller));
+};

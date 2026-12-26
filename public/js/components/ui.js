@@ -51,22 +51,74 @@ export function menu(anchor, actions) {
   const { box, close } = popup(
     anchor,
     actions
-      .map(([label, fn, glyph], i) =>
-        fn ? `<button data-index="${i}">${glyph ? icon(glyph) : ""}${esc(t(label))}</button>` : "<hr>",
-      )
+      .map(([label, fn, glyph], i) => {
+        if (!fn) return "<hr>";
+        const nested = Array.isArray(fn);
+        return `<button data-index="${i}" ${nested ? 'aria-haspopup="menu" aria-expanded="false"' : ""}>
+          ${glyph ? icon(glyph) : ""}${esc(t(label))}${nested ? icon("chevron-right") : ""}</button>`;
+      })
       .join(""),
     "menu",
   );
-  box.onclick = (e) => {
-    const item = e.target.closest("[data-index]");
-    if (!item) return;
-    close();
-    actions[item.dataset.index][1]();
+  let owner, child;
+  function hideChild() {
+    child?.remove();
+    owner?.setAttribute("aria-expanded", "false");
+    child = owner = null;
+  }
+  function showChild(button, focus) {
+    if (owner !== button) {
+      hideChild();
+      const items = actions[button.dataset.index][1];
+      if (!Array.isArray(items)) return;
+      owner = button;
+      owner.setAttribute("aria-expanded", "true");
+      child = document.createElement("div");
+      child.className = "popup menu submenu";
+      child.setAttribute("role", "menu");
+      child.setAttribute("aria-label", owner.textContent.trim());
+      child.innerHTML = items.map(({ label, checked, glyph }, i) => {
+        if (!label) return "<hr>";
+        const attrs = checked == null ? 'role="menuitem"' : `role="menuitemcheckbox" aria-checked="${checked}"`;
+        return `<button data-child="${i}" ${attrs}>${icon(glyph || "check")}${esc(label)}</button>`;
+      }).join("");
+      box.append(child);
+      const r = owner.getBoundingClientRect();
+      const left = r.right + child.offsetWidth <= innerWidth - 6 ? r.right : r.left - child.offsetWidth;
+      child.style.left = Math.max(6, left) + "px";
+      child.style.top = Math.max(6, Math.min(innerHeight - child.offsetHeight - 6, r.top - 6)) + "px";
+    }
+    if (focus) child?.querySelector("button")?.focus();
+  }
+  box.onpointerover = e => {
+    const button = e.target.closest("[data-index]");
+    if (button && e.pointerType === "mouse") showChild(button, false);
   };
-  box.onkeydown = (e) => {
+  box.onclick = e => {
+    const item = e.target.closest("button");
+    if (!item) return;
+    const fn = item.hasAttribute("data-child")
+      ? actions[owner.dataset.index][1][item.dataset.child].run
+      : actions[item.dataset.index][1];
+    if (Array.isArray(fn)) return showChild(item, true);
+    close();
+    fn();
+  };
+  box.onkeydown = e => {
+    const inside = child?.contains(e.target);
+    if (e.key === "ArrowRight" && e.target.hasAttribute("aria-haspopup")) {
+      e.preventDefault();
+      return showChild(e.target, true);
+    }
+    if (e.key === "ArrowLeft" && inside) {
+      e.preventDefault();
+      owner.focus();
+      return hideChild();
+    }
     if (!["ArrowUp", "ArrowDown"].includes(e.key)) return;
     e.preventDefault();
-    const items = [...box.querySelectorAll("button")];
+    if (!inside) hideChild();
+    const items = [...(inside ? child : box).querySelectorAll(":scope > button")];
     items[
       (items.indexOf(document.activeElement) + (e.key === "ArrowUp" ? -1 : 1) + items.length) %
         items.length

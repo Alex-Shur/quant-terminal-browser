@@ -1,0 +1,111 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'"/>
+<title>Quant Terminal Python sandbox</title>
+<script>
+  "use strict";
+  if (parent !== window && window.origin === "null") {
+    window.addEventListener("message", function initialize(event) {
+      if (event.source !== parent || event.origin !== location.origin ||
+          event.data !== "qt-python" || event.ports.length !== 1) return;
+      window.removeEventListener("message", initialize);
+      const port = event.ports[0];
+      const url = URL.createObjectURL(new Blob(["(", run.toString(), ")()"], { type: "text/javascript" }));
+      const worker = new Worker(url);
+      window.addEventListener("pagehide", () => worker.terminate(), { once: true });
+      worker.onerror = e => {
+        e.preventDefault();
+        port.postMessage({ isError: true, content: e.message || "Python worker failed" });
+        worker.terminate();
+      };
+      // The worker never receives the frame's parent port.
+      const channel = new MessageChannel();
+      channel.port1.onmessage = ({ data }) => {
+        port.postMessage(data);
+        if (data !== "ready") worker.terminate();
+      };
+      port.onmessage = ({ data }) => channel.port1.postMessage(data, data.files ? Object.values(data.files) : []);
+      worker.postMessage(null, [channel.port2]);
+    });
+  }
+
+  function run() {
+    self.onmessage = ({ ports }) => {
+      self.onmessage = null;
+      const port = ports[0];
+      const send = port.postMessage.bind(port);
+      let py, output = "";
+      const log = line => {
+        if (output.length < 16384) output += String(line).slice(0, 16384) + "\n";
+      };
+      async function boot({ files, packages }) {
+        async function module(name) {
+          const url = URL.createObjectURL(new Blob([files[name]], { type: "text/javascript" }));
+          try { return await import(url); } finally { URL.revokeObjectURL(url); }
+        }
+        // Pyodide expects URLs. Serve only the already verified in-memory bundle.
+        self.fetch = async request => {
+          const name = new URL(request.url || request).pathname.split("/").pop();
+          if (!Object.hasOwn(files, name)) throw new Error("Missing Python asset " + name);
+          return new Response(files[name], { headers: {
+            "Content-Type": name.endsWith(".wasm") ? "application/wasm" : "application/octet-stream",
+          } });
+        };
+        const { loadPyodide } = await module("pyodide.mjs");
+        const { default: createPyodideModule } = await module("pyodide.asm.mjs");
+        py = await loadPyodide({
+          indexURL: "https://qt.invalid/", createPyodideModule, env: { MPLBACKEND: "Agg" },
+        });
+        await py.loadPackage(packages, { messageCallback() {}, errorCallback: log });
+        for (const key of ["fetch", "Worker", "SharedWorker", "BroadcastChannel", "WebSocket", "WebTransport", "XMLHttpRequest", "EventSource", "postMessage"])
+          Object.defineProperty(self, key, { value: undefined });
+        py.setStdout({ batched: log });
+        py.setStderr({ batched: log });
+        py.runPython([
+          "import numpy as np, pandas as pd, matplotlib.pyplot as plt",
+          "import json as _json, io as _io, base64 as _b64, warnings as _warnings, matplotlib as _mpl",
+          "_qt_last_plot = ''",
+          "def _qt_plot():",
+          "    if not plt.get_fignums(): return _qt_last_plot",
+          "    buf = _io.BytesIO()",
+          "    with _warnings.catch_warnings():",
+          "        _warnings.simplefilter('ignore', _mpl.MatplotlibDeprecationWarning)",
+          "        plt.gcf().savefig(buf, format='png', dpi=100)",
+          "    if buf.tell() > 1048576: raise ValueError('Plot exceeds 1 MiB')",
+          "    return _b64.b64encode(buf.getvalue()).decode('ascii')",
+          "def _qt_show(*args, **kwargs):",
+          "    global _qt_last_plot",
+          "    _qt_last_plot = _qt_plot()",
+          "    plt.close('all')",
+          "plt.show = _qt_show",
+        ].join("\n"));
+      }
+      port.onmessage = async ({ data }) => {
+        try {
+          if (!py) {
+            await boot(data);
+            send("ready");
+            return;
+          }
+          port.onmessage = null;
+          py.globals.set("_qt_input", JSON.stringify(data.data));
+          py.runPython([
+            "_qt = _json.loads(_qt_input)",
+            "symbol, tf = _qt['symbol'], _qt['tf']",
+            "_cols = ['time','open','high','low','close','volume']",
+            "frames = {k: pd.DataFrame(v, columns=_cols) for k,v in _qt['frames'].items()}",
+            "df = frames.get(tf, pd.DataFrame(columns=_cols))",
+            "del _qt, _qt_input",
+          ].join("\n"));
+          const value = await py.runPythonAsync(data.code);
+          if (value != null) log(value);
+          value?.destroy?.();
+          const plot = py.runPython("_qt_plot()");
+          send({ content: output.trimEnd() || (plot ? "Plot generated" : "OK"), isError: false, plot });
+        } catch (error) {
+          send({ content: (output.slice(0, 8000) + String(error).slice(-8192)), isError: true });
+        }
+      };
+    };
+  }
+</script>

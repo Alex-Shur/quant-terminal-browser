@@ -1,0 +1,152 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta
+  http-equiv="Content-Security-Policy"
+  content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'"
+/>
+<title>Quant Terminal JS sandbox</title>
+<!-- Adapted from llama.cpp b13494, sandbox-harness.ts and sandbox-worker.js.
+     Copyright (c) 2023-2026 The ggml authors. MIT, ../../vendor/llama-cpp.LICENSE -->
+<script>
+  "use strict";
+  // This document does nothing when opened directly or without an opaque origin.
+  if (window.parent !== window && window.origin === "null") {
+    window.addEventListener("message", function initialize(event) {
+      if (
+        event.source !== parent ||
+        event.origin !== location.origin ||
+        event.data !== "qt-js" ||
+        event.ports.length !== 1
+      )
+        return;
+      window.removeEventListener("message", initialize);
+      const port = event.ports[0];
+      let worker, timer;
+      function finish(reply) {
+        clearTimeout(timer);
+        worker?.terminate();
+        port.postMessage(reply);
+        port.close();
+      }
+      port.onmessage = ({ data, ports }) => {
+        if (worker) return;
+        const url = URL.createObjectURL(
+          new Blob(["(", run.toString(), ")()"], { type: "text/javascript" }),
+        );
+        try {
+          worker = new Worker(url);
+          worker.onerror = (error) => {
+            error.preventDefault();
+            finish({ isError: true, content: String(error.message || "Worker failed").slice(0, 8192) });
+          };
+          const channel = new MessageChannel();
+          channel.port1.onmessage = (reply) => finish(reply.data);
+          timer = setTimeout(() => finish({ timeout: true }), data.timeout_ms);
+          worker.postMessage(data, [channel.port2, ...ports]);
+        } catch {
+          finish({ isError: true, content: "Unable to start the sandbox worker" });
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      };
+      port.postMessage("ready");
+    });
+  }
+
+  // This function runs only in the disposable worker. Source code is passed
+  // as data, never inserted into this document or a script tag.
+  function run() {
+    self.onmessage = async ({ data, ports }) => {
+      self.onmessage = null;
+      const send = ports[0].postMessage.bind(ports[0]);
+      const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+      const stringify = JSON.stringify;
+      const slice = Function.prototype.call.bind(String.prototype.slice);
+      const limit = 8192;
+      let log = "",
+        truncated = false;
+      const fmt = (value) => {
+        if (typeof value === "string") return value;
+        if (typeof value === "bigint") return String(value) + "n";
+        try {
+          return stringify(value) ?? String(value);
+        } catch {
+          return String(value);
+        }
+      };
+      for (const level of ["log", "info", "debug", "warn", "error"]) {
+        console[level] = (...args) => {
+          if (log.length >= limit) {
+            truncated = true;
+            return;
+          }
+          let line = level === "warn" || level === "error" ? level + ": " : "";
+          for (let i = 0; i < args.length && line.length < limit; i++)
+            line += (i ? " " : "") + slice(fmt(args[i]), 0, limit + 1);
+          log += line + "\n";
+          if (log.length > limit) {
+            log = slice(log, 0, limit);
+            truncated = true;
+          }
+        };
+      }
+      // The CSP is the network boundary. Also omit nested workers and
+      // messaging APIs that the calculation does not need.
+      for (const key of ["Worker", "SharedWorker", "BroadcastChannel", "postMessage"])
+        Object.defineProperty(self, key, { value: undefined, configurable: false });
+      // Only a private channel to the terminal can perform a restricted GET.
+      // The CSP still blocks all direct requests, including XMLHttpRequest.
+      const bridge = ports[1];
+      let requests = 0;
+      const pending = new Map();
+      if (bridge)
+        bridge.onmessage = ({ data }) => {
+          const call = pending.get(data.id);
+          if (!call) return;
+          pending.delete(data.id);
+          if (data.error) call.reject(new Error(data.error));
+          else call.resolve(new Response(data.text));
+        };
+      Object.defineProperty(self, "fetch", {
+        configurable: false,
+        value: async (url, options) => {
+          if (!bridge) throw new Error("Sandbox network disabled");
+          if (
+            typeof url !== "string" ||
+            url.length > 2048 ||
+            (options !== undefined &&
+              (!options || options.method !== "GET" || Object.keys(options).some((k) => k !== "method")))
+          )
+            throw new TypeError("Use fetch(url) with a public HTTPS URL, GET only");
+          if (++requests > 3) throw new Error("Limit of 3 requests per run");
+          const id = requests;
+          return new Promise((resolve, reject) => {
+            pending.set(id, { resolve, reject });
+            bridge.postMessage({ id, url });
+          });
+        },
+      });
+      let tail = "",
+        isError = false;
+      try {
+        const value = await new AsyncFunction("bars", "barsByTf", '"use strict";\n' + data.code)(
+          data.bars, data.barsByTf ?? {},
+        );
+        if (value !== undefined) tail = "=> " + fmt(value);
+      } catch (error) {
+        isError = true;
+        try {
+          tail = "Error: " + String(error);
+        } catch {
+          tail = "Error";
+        }
+      }
+      if (truncated || log.length + tail.length > limit) {
+        const notice = "[output truncated]\n";
+        tail = slice(tail, 0, limit - notice.length);
+        log = slice(log, 0, limit - notice.length - tail.length) + notice;
+      }
+      send({ isError, content: log + tail || "(no output)" });
+    };
+  }
+</script>

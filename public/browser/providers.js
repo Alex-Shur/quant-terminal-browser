@@ -3,7 +3,7 @@ import { marketFetch, marketURL, moexPassport } from "./sources.js";
 import { parseTf, resample, nativeBase, isIntraday, MAX_BARS } from "../lib/series.js";
 import * as imports from "./imports.js";
 import * as moex from "./moex.js";
-import { pagedHistory } from "./history.js";
+import { pagedHistory, clearArchive } from "./history.js";
 import { clearHistory as clearStoredHistory } from "./store.js";
 
 const YAHOO = {};
@@ -101,12 +101,12 @@ export function clearHistory() {
   for (const key of cache.keys()) {
     if (/^(candles:|moex:history:|moex:borders:)/.test(key)) cache.delete(key);
   }
-  return clearStoredHistory();
+  return Promise.all([clearStoredHistory(), clearArchive()]);
 }
 
 // Cache with in-flight de-duplication, so ten charts asking for the same thing make one request.
 // Bounded: the oldest entries go first, so a long session can't grow memory without limit.
-function cached(key, ttlMs, fn, onProgress) {
+function cached(key, ttlMs, fn, onProgress, refresh = false) {
   const hit = cache.get(key);
   const now = Date.now();
   if (hit?.pending) {
@@ -117,7 +117,7 @@ function cached(key, ttlMs, fn, onProgress) {
     }
     return hit.promise;
   }
-  if (hit && now - hit.at < ttlMs) {
+  if (!refresh && hit && now - hit.at < ttlMs) {
     if (onProgress && key.startsWith("candles:")) {
       return hit.promise.then((chart) => {
         onProgress({ stage: "prepare", provider: chart.provider, received: 0, fromCache: chart.candles.length });

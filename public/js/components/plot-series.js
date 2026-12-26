@@ -92,7 +92,12 @@ export function seriesData(ind, out, config, result, timeAt, n, spectrum) {
     if (gaps && i + 1 < end && (!Number.isFinite(values[i + 1]) || result.breaks?.[i + 1]))
       Object.assign(point, clear);
     else if (colorBy === "value") Object.assign(point, v < baseValue ? downPaint : upPaint);
-    else if (colorBy === "direction") Object.assign(point, down?.[i] ? downPaint : upPaint);
+    else if (colorBy === "direction") {
+      // LW colours a segment from its left endpoint. Use the change ending
+      // at its right endpoint so falling segments get the falling colour.
+      const segment = gaps && kind !== "step" && i + 1 < end;
+      Object.assign(point, down[segment ? i + 1 : i] ? downPaint : upPaint);
+    }
     else if (colors?.[i]) {
       const c = colors[i];
       if (!shades.has(c)) shades.set(c, withOpacity(c, opacity));

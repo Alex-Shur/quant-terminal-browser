@@ -3,7 +3,7 @@ import { OPS } from "../../lib/backtest.js";
 import { esc } from "../api.js";
 import { t } from "../i18n.js";
 // ---------- operand picker (shared by tester, alerts, screener scans) ----------
-const PRICE = ["close", "open", "high", "low", "volume", "hl2", "hlc3", "ohlc4"];
+const PRICE = ["close", "open", "high", "low", "volume", "hl2", "hlc3", "ohlc4", "hlcc4"];
 const OP_LABEL = {
   ">": "is above",
   "<": "is below",
@@ -55,7 +55,11 @@ function operandHtml(o) {
     o.kind === "line"
       ? ` data-line="${esc(JSON.stringify(o.line))}" data-label="${esc(o.label || "Drawn line")}"`
       : "";
-  return `<span class="operand"${lineData}><select data-kind>${opts}</select>${extra}</span>`;
+  // Keep the remaining inputs (source, signal period, etc.) when editing the primary input.
+  const indData = o.kind === "ind"
+    ? ` data-params="${esc(JSON.stringify(o.params || {}))}" data-alias="${esc(o.alias || "")}"`
+    : "";
+  return `<span class="operand"${lineData}${indData}><select data-kind>${opts}</select>${extra}</span>`;
 }
 
 function readOperand(span) {
@@ -69,12 +73,13 @@ function readOperand(span) {
   if (k.startsWith("p:")) return { kind: "price", field: k.slice(2) };
   const id = k.slice(2),
     def = BY_ID[id];
-  const params = {};
+  const params = JSON.parse(span.dataset.params || "{}");
   const p = span.querySelector("[data-p]");
   if (p) params[p.dataset.p] = Number(p.value);
   return {
     kind: "ind",
     id,
+    alias: span.dataset.alias,
     params,
     output: span.querySelector("[data-out]")?.value || outputsOf(def)[0],
   };
@@ -128,8 +133,17 @@ function compileRules(groups) {
     if (o.kind === "line") return { line: o.line };
     if (o.kind === "value") return Number(o.v);
     if (o.kind === "price") return o.field;
-    const key = `${o.id}_${Object.values(o.params || {}).join("_")}`.replace(/[^a-z0-9_]/gi, "_");
-    indicators[key] = { id: o.id, params: o.params || {} };
+    const spec = { id: o.id, params: o.params || {} };
+    const generated = `${o.id}_${Object.values(spec.params).join("_")}`.replace(/[^a-z0-9_]/gi, "_");
+    const named = /^[a-zA-Z]\w{0,63}$/.test(o.alias || "") &&
+      !(o.alias in Object.prototype) && !PRICE.includes(o.alias);
+    const base = named ? o.alias : generated.slice(0, 60);
+    let key = base;
+    for (let i = 2; Object.hasOwn(indicators, key); i++) {
+      if (JSON.stringify(indicators[key]) === JSON.stringify(spec)) break;
+      key = base.slice(0, 60) + "_" + i;
+    }
+    indicators[key] = spec;
     return `${key}.${o.output}`;
   };
   const out = { indicators };
@@ -153,6 +167,7 @@ function toOperand(x, indicators) {
   return {
     kind: "ind",
     id: s.id,
+    alias: k,
     params: { ...(s.params || {}) },
     output: out || s.output || outputsOf(def)[0],
   };

@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import { prefix } from "../browser/store.js";
 // Drag handles for the bottom panel (height) and the side panel (width). Sizes are kept in localStorage.
 
@@ -39,7 +40,8 @@ export function makeResizable(panel, container, { axis, key, limits, onResize })
 
   const handle = document.createElement("div");
   handle.className = `resize-handle resize-${axis}`;
-  handle.title = "Drag to resize, double-click to reset";
+  handle.dataset.tip = "Drag to resize, double-click to reset";
+  handle.title = t(handle.dataset.tip);
   panel.prepend(handle);
 
   handle.addEventListener("pointerdown", (e) => {

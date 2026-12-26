@@ -17,7 +17,7 @@ const stages = {
 // Each pane owns its timer. A symbol change or layout change aborts its previous request.
 export function chartLoader(root, { symbol, tf }, signal) {
   const started = performance.now();
-  const number = new Intl.NumberFormat(document.documentElement.lang);
+  let number = new Intl.NumberFormat(document.documentElement.lang), last;
   root.innerHTML = `
     <div class="chart-loading">
       <div class="load-heading"><i aria-hidden="true"></i><strong></strong><time></time></div>
@@ -47,8 +47,10 @@ export function chartLoader(root, { symbol, tf }, signal) {
   };
   signal.addEventListener("abort", close, { once: true });
 
-  function update({ stage: key, provider, base, received = 0, fromCache = 0 }) {
+  function update(progress) {
     if (signal.aborted) return;
+    last = progress;
+    const { stage: key, provider, base, received = 0, fromCache = 0 } = progress;
     heading.textContent = [ticker(symbol), tf, provider].filter(Boolean).join(" · ");
     const label = t(stages[key] || "Loading…");
     if (stage.textContent !== label) stage.textContent = label;
@@ -59,5 +61,8 @@ export function chartLoader(root, { symbol, tf }, signal) {
     cache.lastElementChild.textContent = number.format(fromCache);
   }
   update({ stage: "resolve" });
-  return { update, close };
+  return { update, close, translate() {
+    number = new Intl.NumberFormat(document.documentElement.lang);
+    update(last);
+  } };
 }

@@ -59,6 +59,25 @@ export const get = (name, key) => run(name, "readonly", (s) => s.get(key));
 export const all = (name) => run(name, "readonly", (s) => s.getAll());
 export const put = (name, key, value) => run(name, "readwrite", (s) => s.put(value, key));
 export const remove = (name, key) => run(name, "readwrite", (s) => s.delete(key));
+
+// Keep the CSV series and their signal indicators together. Leave downloaded
+// market data and browser model caches untouched.
+export async function replaceLibrary({ imports, custom }) {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(["imports", "custom"], "readwrite");
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+    try {
+      for (const name of ["imports", "custom"]) tx.objectStore(name).clear();
+      for (const item of imports) tx.objectStore("imports").add(item, item.info.name);
+      for (const item of custom) tx.objectStore("custom").add(item, item.file);
+    } catch (error) {
+      tx.abort();
+      reject(error);
+    }
+  });
+}
 export let historyVersion = 0;
 export function clearHistory() {
   historyVersion++;

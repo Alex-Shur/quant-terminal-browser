@@ -7,7 +7,8 @@ import { testerPanel } from "./panels/tester.js";
 import { watchlistPanel } from "./panels/watchlist.js";
 import { screenerPanel } from "./panels/screener.js";
 import { alertsPanel } from "./panels/alerts.js";
-export function initPanels(app) {
+export function initPanels(app, restored) {
+  const initial = restored?.panels;
   const side = $("#sideBody"),
     bottom = $("#bottomBody"),
     bottomEl = $("#bottom");
@@ -72,7 +73,8 @@ export function initPanels(app) {
     else bottomEl.classList.add("collapsed");
   };
   P.translate = () => {
-    renderSide();
+    ai?.translate();
+    if (sideTab !== "ai") renderSide();
     renderBottom();
   };
   P.focusChart = () => {
@@ -81,13 +83,24 @@ export function initPanels(app) {
   };
   // ---------- tabs ----------
 
-  const { renderWatchlist, drawRows, refreshQuotes, addSymbol } = watchlistPanel(
+  const { renderWatchlist, drawRows, refreshQuotes, addSymbol, watchlistActions } = watchlistPanel(
     app,
     side,
     paperSymbols,
   );
   const { renderAlerts, openAlertDialog } = alertsPanel(app, side, showSide);
-  const tester = testerPanel(app, bottom);
+  const tester = testerPanel(app, bottom, initial?.tester);
+  let ai;
+  async function renderAI() {
+    try {
+      const { assistantPanel } = await import("./ai/panel.js");
+      ai ??= assistantPanel(app, api, restored);
+      restored = null;
+      if (sideTab === "ai") ai.mount(side);
+    } catch (e) {
+      if (sideTab === "ai") side.textContent = e.message;
+    }
+  }
   const { renderTester } = tester;
   const { renderScreener } = screenerPanel(app, bottom, addSymbol);
   $("#sideTabs").onclick = (e) => {
@@ -127,6 +140,7 @@ export function initPanels(app) {
   const renderSide = () =>
     ({
       watchlist: renderWatchlist,
+      ai: renderAI,
       alerts: renderAlerts,
       calendar: renderCalendar,
       news: () => renderNews(side, app),
@@ -176,7 +190,7 @@ export function initPanels(app) {
     const list = $("#calList");
     const dayHead = (label) => `<h4 class="pad" style="margin:0;padding-bottom:0">${esc(label)}</h4>`;
     const fmtDay = (iso) =>
-      new Date(`${iso}T12:00:00Z`).toLocaleDateString(undefined, {
+      new Date(`${iso}T12:00:00Z`).toLocaleDateString(document.documentElement.lang, {
         weekday: "long",
         day: "numeric",
         month: "short",
@@ -196,13 +210,13 @@ export function initPanels(app) {
             .filter(keep)
             .map((r) => {
               const d = new Date(r.date);
-              const label = d.toLocaleDateString(undefined, {
+              const label = d.toLocaleDateString(document.documentElement.lang, {
                 weekday: "long",
                 day: "numeric",
                 month: "short",
               });
               const head = label !== day ? dayHead((day = label)) : "";
-              return `${head}<div class="card"><div class="top"><span><b>${esc(r.country)}</b> ${esc(r.title)}</span><span class="impact-${esc(r.impact)}">${esc(r.impact)}</span></div><div class="sub">${d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}${r.forecast ? ` · forecast ${esc(r.forecast)}` : ""}${r.previous ? ` · previous ${esc(r.previous)}` : ""}</div></div>`;
+              return `${head}<div class="card"><div class="top"><span><b>${esc(r.country)}</b> ${esc(r.title)}</span><span class="impact-${esc(r.impact)}">${esc(t(r.impact))}</span></div><div class="sub">${d.toLocaleTimeString(document.documentElement.lang, { hour: "2-digit", minute: "2-digit" })}${r.forecast ? ` · ${t("forecast")} ${esc(r.forecast)}` : ""}${r.previous ? ` · ${t("previous")} ${esc(r.previous)}` : ""}</div></div>`;
             })
             .join("") ||
           `<div class="pad hint-text">${t("Nothing at this impact level this week.")}</div>`;
@@ -225,16 +239,16 @@ export function initPanels(app) {
           .map((r) => {
             const head = r.date !== day ? dayHead(fmtDay((day = r.date))) : "";
             const star = mine.has(r.symbol)
-              ? ` <span class="up" title="On your watchlist">●</span>`
+              ? ` <span class="up" title="${t("On your watchlist")}">●</span>`
               : "";
             const sub =
               calView === "earnings"
-                ? `${esc(r.when)}${r.epsForecast ? ` · EPS forecast ${esc(r.epsForecast)}` : ""}${r.lastYearEps ? ` · last year ${esc(r.lastYearEps)}` : ""}${r.marketCap ? ` · cap ${fmtNum(r.marketCap)}` : ""}`
-                : `${r.amount != null ? `${fmtPrice(r.amount)} a share` : ""}${r.payDate ? ` · paid ${esc(r.payDate)}` : ""}${r.annual ? ` · ${fmtPrice(r.annual)} a year` : ""}`;
+                ? `${esc(r.when)}${r.epsForecast ? ` · ${t("EPS forecast")} ${esc(r.epsForecast)}` : ""}${r.lastYearEps ? ` · ${t("last year")} ${esc(r.lastYearEps)}` : ""}${r.marketCap ? ` · ${t("cap")} ${fmtNum(r.marketCap)}` : ""}`
+                : `${r.amount != null ? `${fmtPrice(r.amount)} ${t("a share")}` : ""}${r.payDate ? ` · ${t("paid")} ${esc(r.payDate)}` : ""}${r.annual ? ` · ${fmtPrice(r.annual)} ${t("a year")}` : ""}`;
             return `${head}<div class="card cal-row" data-sym="${esc(r.symbol)}" style="cursor:pointer"><div class="top"><span><b>${esc(r.ticker)}</b>${star} <span class="muted">${esc((r.name || "").slice(0, 34))}</span></span></div><div class="sub">${sub}</div></div>`;
           })
           .join("") ||
-        `<div class="pad hint-text">${calMine ? "None of your watchlist symbols in the next five trading days." : "Nothing listed for the next five trading days."}</div>`;
+        `<div class="pad hint-text">${t(calMine ? "None of your watchlist symbols in the next five trading days." : "Nothing listed for the next five trading days.")}</div>`;
       list.onclick = (e) => {
         const row = e.target.closest(".cal-row");
         if (row) app.setSymbol(row.dataset.sym);
@@ -408,8 +422,8 @@ export function initPanels(app) {
       const r = c.getBoundingClientRect(),
         x = e.clientX - r.left,
         y = e.clientY - r.top;
-      const t = tiles.find((q) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h);
-      if (!t) {
+      const tile = tiles.find((q) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h);
+      if (!tile) {
         tip?.remove();
         tip = null;
         return;
@@ -419,7 +433,7 @@ export function initPanels(app) {
         tip.className = "tip";
         document.body.appendChild(tip);
       }
-      tip.innerHTML = `<b>${esc(t.ticker)}</b> ${esc(t.name || "")}<br>${fmtPrice(t.price)} <span class="${t.changePct >= 0 ? "up" : "down"}">${fmtPct(t.changePct)}</span>${t.marketCap ? `<br>Market cap ${fmtNum(t.marketCap)}` : ""}`;
+      tip.innerHTML = `<b>${esc(tile.ticker)}</b> ${esc(tile.name || "")}<br>${fmtPrice(tile.price)} <span class="${tile.changePct >= 0 ? "up" : "down"}">${fmtPct(tile.changePct)}</span>${tile.marketCap ? `<br>${t("Market cap")} ${fmtNum(tile.marketCap)}` : ""}`;
       tip.style.left = `${e.clientX + 14}px`;
       tip.style.top = `${e.clientY + 14}px`;
     };
@@ -505,7 +519,7 @@ export function initPanels(app) {
     });
     p.history = p.history.slice(0, 500);
     app.persist();
-    app.toast(`Paper ${side} ${fmtNum(qty, 4)} ${ticker(sym)} at ${fmtPrice(px)}`);
+    app.toast(`${t("Paper trading")} · ${t(side)} ${fmtNum(qty, 4)} ${ticker(sym)} · ${fmtPrice(px)}`);
   }
   function checkOrders(sym, px) {
     const p = app.state.paper;
@@ -587,7 +601,7 @@ export function initPanels(app) {
         .slice(0, 100)
         .map(
           (h) =>
-            `<tr><td>${new Date(h.time).toLocaleString()}</td><td>${esc(ticker(h.symbol))}</td><td>${esc(t(h.side))}</td><td>${fmtNum(h.qty, 4)}</td><td>${fmtPrice(h.price)}</td><td class="${h.realized >= 0 ? "up" : "down"}">${h.realized ? fmtPrice(h.realized) : ""}</td></tr>`,
+            `<tr><td>${new Date(h.time).toLocaleString(document.documentElement.lang)}</td><td>${esc(ticker(h.symbol))}</td><td>${esc(t(h.side))}</td><td>${fmtNum(h.qty, 4)}</td><td>${fmtPrice(h.price)}</td><td class="${h.realized >= 0 ? "up" : "down"}">${h.realized ? fmtPrice(h.realized) : ""}</td></tr>`,
         )
         .join("")}</tbody></table>
     </div></div>`;
@@ -649,7 +663,7 @@ export function initPanels(app) {
           qty: amt / entry,
         });
         addBracket();
-        app.toast(`${type} ${side} order placed.`);
+        app.toast(`${t("Order placed")} · ${t(type)} · ${t(side)}`);
       }
       app.persist();
       renderPaper();
@@ -658,7 +672,7 @@ export function initPanels(app) {
     $("#ppBuy").onclick = () => place("buy");
     $("#ppSell").onclick = () => place("sell");
     $("#ppReset").onclick = () => {
-      if (!confirm("Reset the paper account? Positions, orders and history are cleared.")) return;
+      if (!confirm(t("Reset the paper account? Positions, orders and history are cleared."))) return;
       app.state[replayPane() ? "replayPaper" : "paper"] = {
         initial: Number($("#ppInit").value) || 100000,
         cash: Number($("#ppInit").value) || 100000,
@@ -720,7 +734,20 @@ export function initPanels(app) {
   },
 };
 `;
-  let editorDraft = null;
+  let editorDraft = initial?.editor || null;
+  let cleanDraft = { code: TEMPLATE, name: "EMA ribbon squeeze" };
+  P.openIndicatorDraft = (name, code) => {
+    const current = $("#edCode") ? { code: $("#edCode").value, name: $("#edName").value } : editorDraft;
+    if (current && (current.code !== cleanDraft.code || current.name !== cleanDraft.name))
+      throw new Error(t("Save or discard the current editor draft first."));
+    edFile = null;
+    editorDraft = { name, code };
+    if ($("#edCode")) {
+      $("#edName").value = name;
+      $("#edCode").value = code;
+    }
+    showBottom("editor");
+  };
   let edFile = null;
   const edListHtml = (list) =>
     list
@@ -754,6 +781,7 @@ export function initPanels(app) {
       edFile = null;
       code.value = TEMPLATE.replace("'EMA ribbon squeeze'", "'My indicator'");
       $("#edName").value = "My indicator";
+      cleanDraft = { name: $("#edName").value, code: code.value };
     };
     const save = async (add) => {
       $("#edErr").textContent = "";
@@ -763,10 +791,11 @@ export function initPanels(app) {
         const r = await api.custom.save(name, src);
         const def = await app.importCustom(r.file);
         if (!def) throw new Error("Saved, but the browser could not load it. Check the code.");
-        app.toast(`Saved ${r.file}`);
+        app.toast(`${t("File saved")} · ${r.file}`);
         if (add) app.active.addIndicator(def.id);
         else app.panes.forEach((p) => p.render(false));
         edFile = r.file;
+        cleanDraft = { name: $("#edName").value, code: src };
         renderEditorList();
       } catch (e) {
         $("#edErr").textContent = e.message;
@@ -782,12 +811,13 @@ export function initPanels(app) {
         code.value = await api.custom.source(file);
         $("#edName").value = file.replace(/\.js$/, "").replace(/-/g, " ");
         edFile = file;
+        cleanDraft = { name: $("#edName").value, code: code.value };
       }
       if (btn.dataset.act === "add") {
         const def = await app.importCustom(file);
         if (def) app.active.addIndicator(def.id);
       }
-      if (btn.dataset.act === "del" && confirm(`Delete ${file}?`)) {
+      if (btn.dataset.act === "del" && confirm(`${t("Delete")} ${file}?`)) {
         await api.custom.erase(file);
         renderEditor();
       }
@@ -833,8 +863,16 @@ export function initPanels(app) {
   };
 
   // ---------- hooks for the app ----------
+  P.readStrategy = tester.readTester;
+  P.openStrategyDraft = (strategy) => {
+    showBottom("tester");
+    tester.applyStrategy(strategy);
+    return tester.readTester();
+  };
+  P.saveStrategy = tester.saveStrategy;
   P.showBottom = showBottom;
   P.addSymbol = addSymbol;
+  P.watchlistActions = watchlistActions;
   P.onPaneLoading = tester.changedPane;
   P.resetSide = () => {
     showSide("watchlist");
@@ -843,6 +881,7 @@ export function initPanels(app) {
   P.openAlertDialog = openAlertDialog;
   let lastSymbol = null;
   P.onActiveChange = () => {
+    ai?.refresh();
     tester.changedPane();
     if (sideTab === "watchlist") drawRows();
     const sym = app.active?.cfg.symbol;
@@ -862,6 +901,25 @@ export function initPanels(app) {
   P.onTheme = () => {
     renderBottom();
   };
-  showSide("watchlist");
+  P.snapshot = () => ({
+    sideTab, bottomTab,
+    collapsed: bottomEl.classList.contains("collapsed"),
+    maximized: bottomEl.classList.contains("maximized"),
+    sideWidth: parseInt($("#side").style.width, 10) || LIMITS.side.fallback,
+    bottomHeight: parseInt(bottomEl.style.height, 10) || LIMITS.bottom.fallback,
+    tester: tester.snapshot(),
+    editor: $("#edCode") ? { name: $("#edName").value, code: $("#edCode").value } : editorDraft,
+    views: app.panes.map(p => p.tabs.snapshotViews()),
+  });
+  P.chatSnapshot = () => ai?.chatSnapshot() ?? { live: restored?.temporary, active: restored?.active };
+  showSide(initial?.sideTab || "watchlist");
+  if (initial) {
+    bottomTab = initial.bottomTab;
+    if (initial.collapsed) bottomEl.classList.add("collapsed");
+    else {
+      showBottom(bottomTab);
+      if (initial.maximized) maximize(true);
+    }
+  }
   return P;
 }

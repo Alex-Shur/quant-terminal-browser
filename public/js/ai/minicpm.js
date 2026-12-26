@@ -1,0 +1,464 @@
+import { probeGPU, savedGGUF, wModule } from "../../gemma/models.js";
+import {
+  browserKVCache, browserModels, browserOutputLimit, browserProfile, browserProfiles,
+  browserWeights, estimatedVramMiB, kvCacheMiB, miniGPUProblem,
+} from "./minicpm-model.js";
+import { tr } from "./web-client.js";
+
+function gpuHint(problem) {
+  switch (problem) {
+    case "insecure":
+      return tr("Open the terminal over HTTPS or on localhost.", "Откройте терминал через HTTPS или на localhost.");
+    case "unavailable":
+      return tr("WebGPU is unavailable. In Firefox, check dom.webgpu.enabled in about:config.",
+        "WebGPU недоступен. В Firefox проверьте dom.webgpu.enabled в about:config.");
+    case "request":
+      return tr("The WebGPU adapter request failed. Check hardware acceleration and restart the browser.",
+        "Ошибка запроса адаптера WebGPU. Проверьте аппаратное ускорение и перезапустите браузер.");
+    case "adapter":
+      return tr("No WebGPU adapter found. Check hardware acceleration and the GPU driver.",
+        "Адаптер WebGPU не найден. Проверьте аппаратное ускорение и драйвер видеокарты.");
+    case "software":
+      return tr("The browser selected a software adapter. WebGPU needs a hardware adapter.",
+        "Браузер выбрал программный адаптер. Для работы нужна аппаратная видеокарта.");
+    case "fp16":
+      return tr("The adapter does not expose shader-f16. These models require FP16.",
+        "Адаптер не предоставляет shader-f16. Для этих моделей требуется FP16.");
+  }
+}
+
+export const miniHints = (tr) => ({
+  miniModel: tr("★ is a preliminary rating out of 5 for terminal use. It reflects tool use, speed, Russian language quality and model size. Tests varied by model.",
+    "★ — предварительная оценка для терминала по шкале до 5. Учитываются работа с инструментами, скорость, русский язык и размер модели. Набор тестов различался."),
+  miniSource: tr("Download once per site or select a local model.", "Скачайте модель в кеш сайта или выберите локальный файл."),
+  aiMiniFile: tr("Read directly in this tab. Choose again after a reload.", "Читается в этой вкладке. После обновления страницы выберите файл снова."),
+  miniThinking: tr("Reasoning uses part of the output limit. Turn it off for faster answers. Saved per model.",
+    "Рассуждения расходуют часть лимита вывода. Отключите для более быстрых ответов. Выбор сохраняется для каждой модели."),
+  miniVision: tr("Loads mmproj for chart screenshots and Python plots. Turn off to load only the text model.",
+    "Для снимков графиков и рисунков Python нужен mmproj. Отключите изображения, чтобы загрузить только текстовую модель."),
+  miniProjector: tr("Only the selected vision projector is downloaded. Q8 uses less space. Switching reuses the cached text model.",
+    "Скачивается только выбранный модуль изображений. Q8 занимает меньше места. При смене модуля модель берётся из кеша."),
+  aiMiniProjector: tr("Gemma uses mmproj-F16.gguf. Neutrino accepts mmproj-Q8_0.gguf or mmproj-BF16.gguf.", "Для Gemma выберите mmproj-F16.gguf, для Neutrino — mmproj-Q8_0.gguf или mmproj-BF16.gguf."),
+  miniContextK: tr("A smaller context uses less GPU memory.", "Меньший контекст экономит видеопамять."),
+  miniKVCache: tr(
+    "Auto uses the recommended format for this model. Lower precision saves memory but can affect accuracy. The VRAM estimate already includes the KV cache. Changing the format reloads the model on save.",
+    "Auto выбирает рекомендуемый формат для этой модели. Снижение точности экономит память и может влиять на ответы. KV-кеш уже включён в оценку VRAM. При смене формата модель перезагрузится после сохранения.",
+  ),
+  miniMaxTokens: tr("Includes reasoning. Auto uses 16,384 tokens with Thinking and 8,192 without, less for small contexts. Clear the field to restore auto.",
+    "Включает рассуждения. Автоматически — 16 384 с Thinking и 8 192 без него, меньше для короткого контекста. Очистите поле для возврата к автоматическому лимиту."),
+});
+
+export function miniFields(tr) {
+  return `<div id="aiMini" hidden>
+    <label>${tr("Model", "Модель")}<select class="in" name="miniModel">
+      ${Object.entries(browserModels).map(([id, model]) =>
+        `<option value="${id}">★ ${model.rating.toFixed(1)} ${model.label} - ${fileSize(model.size, tr)}</option>`).join("")}
+    </select></label>
+    <p id="aiMiniReview" aria-live="polite">
+      <strong id="aiMiniRating"></strong>
+      <span id="aiMiniDescription"></span>
+    </p>
+    <p class="ai-label"><span><a id="aiMiniDownload" target="_blank" rel="noopener noreferrer">${tr("Download model from Hugging Face", "Скачать модель с Hugging Face")}</a> · <span id="aiMiniSize"></span></span></p>
+    <label>${tr("Model source", "Источник модели")}<select class="in" name="miniSource">
+      <option value="hf">Hugging Face</option>
+      <option value="file">${tr("Local file", "Локальный файл")}</option>
+    </select></label>
+    <label>${tr("Images", "Изображения")}<select class="in" name="miniVision">
+      <option value="true">${tr("On · Text and images", "Вкл. · Текст и изображения")}</option>
+      <option value="false">${tr("Off · Text only", "Выкл. · Только текст")}</option>
+    </select></label>
+    <label>${tr("Vision projector", "Модуль изображений")}<select class="in" name="miniProjector">
+      <option value="Q8_0">Q8_0</option>
+      <option value="BF16">BF16</option>
+    </select></label>
+    <p id="aiMiniProjectorInfo" hidden><a id="aiMiniProjectorDownload" target="_blank" rel="noopener noreferrer">${tr("Download mmproj-F16.gguf", "Скачать mmproj-F16.gguf")}</a> · <span id="aiMiniProjectorSize"></span>
+      <a id="aiMiniAlternate" target="_blank" rel="noopener noreferrer" hidden></a></p>
+    <label>${tr("Thinking", "Рассуждения (Thinking)")}<select class="in" name="miniThinking">
+      <option value="true">${tr("On", "Вкл.")}</option>
+      <option value="false">${tr("Off", "Выкл.")}</option>
+    </select></label>
+    <p id="aiMiniMode"></p>
+    <div id="aiMiniGPU" role="status"></div>
+    <p id="aiMiniInfo" aria-live="polite" title="${tr(
+      "Estimated GPU memory for weights, KV cache, working buffers and the selected image projector. Actual usage varies by device and browser.",
+      "Оценка видеопамяти для весов, KV-кеша, рабочих буферов и выбранного модуля изображений. Расход зависит от устройства и браузера.",
+    )}"></p>
+    <label>${tr("File on this device", "Файл на устройстве")}<input type="file" id="aiMiniFile" accept=".gguf"></label>
+    <label>${tr("Image projector (mmproj)", "Файл для изображений (mmproj)")}<input type="file" id="aiMiniProjector" accept=".gguf"></label>
+    <input type="hidden" name="miniOutputOverride" value="0">
+    <div class="ai-limits">
+      <label>${tr("Context (k)", "Контекст (k)")}<select class="in" name="miniContextK">
+        <option>8</option><option>16</option><option>32</option><option>64</option><option>128</option>
+      </select></label>
+      <label>${tr("Max output", "Макс. вывод")}<input class="in" type="number" name="miniMaxTokens" min="64" max="32768" required></label>
+    </div>
+    <label>${tr("KV cache quantization", "Квантизация KV-кеша")}<select class="in" name="miniKVCache">
+      <option value="auto">Auto</option>
+      <option value="f16">FP16 — ${tr("Highest precision", "Максимальная точность")}</option>
+      <option value="q8_0">Q8_0 — ${tr("Save memory", "Экономия памяти")}</option>
+      <option value="q4_0">Q4_0 — ${tr("Lowest memory use", "Минимум памяти")}</option>
+    </select></label>
+    <p id="aiMiniKVSize" aria-live="polite"></p>
+    <p id="aiMiniCacheStatus" hidden></p>
+    <div class="ai-row">
+      <button type="button" class="btn small" id="aiMiniUnload" hidden>${tr("Unload", "Выгрузить")}</button>
+      <button type="button" class="btn small" id="aiMiniDelete" hidden>${tr("Delete cached model", "Удалить модель из кеша")}</button>
+    </div>
+    <p>${tr("The model runs in this tab without a model server or API key. Switching providers starts a new chat.",
+      "Модель работает в этой вкладке без сервера модели и ключа API. При смене провайдера откроется новый чат.")}</p>
+  </div>`;
+}
+
+function fileSize(bytes, translate = tr) {
+  const size = (bytes / 1e9).toFixed(2);
+  return translate(size + " GB", size.replace(".", ",") + " ГБ");
+}
+
+const fileName = entry => entry.url.split("/").pop();
+const kvLabel = format => format === "f16" ? "FP16" : format.toUpperCase();
+function projectorNames(entry) {
+  return fileName(entry.projector) + (entry.alternateProjector
+    ? tr(" or ", " или ") + fileName(entry.alternateProjector) : "");
+}
+
+async function validFile(file, entry) {
+  if (!file || file.size !== entry?.size) return false;
+  const magic = entry.extension === ".tarkh" ? "TARKH001" : "GGUF";
+  return await file.slice(0, magic.length).text() === magic;
+}
+
+export function attachMini(q, controls, saved) {
+  const drafts = browserProfiles(saved);
+  const picker = controls.miniModel;
+  let model = picker.value;
+  const weights = () => browserModels[model];
+  const kvFormat = () => browserKVCache(model, controls.miniKVCache.value);
+  const file = q("MiniFile"), status = q("MiniStatus"), save = q("Save");
+  const selected = () => controls.provider.value === "browser";
+  const local = () => controls.miniSource.value === "file";
+  const source = () => local() ? file.files[0] : null;
+  const projector = q("MiniProjector");
+  const vision = () => !!weights().projector && controls.miniVision.value === "true";
+  const variant = () => !local() && vision() && weights().alternateProjector ? controls.miniProjector.value : null;
+  const entriesForSelection = () => browserWeights(model, vision(), variant());
+  const imageFile = () => local() && vision() ? projector.files[0] : null;
+  const serverFields = ["contextK", "maxTokens", "reasoning", "streaming"];
+  let worker, pending, loaded, loading, cache, sequence = 0, lookup = 0;
+  const matches = () => loaded && loaded.model === model && loaded.file === source() &&
+    loaded.kvCache === kvFormat() &&
+    loaded.vision === vision() && loaded.variant === variant() && loaded.projector === imageFile() && loaded.context === +controls.miniContextK.value;
+  const needLoad = () => tr("Load the WebGPU model in settings.", "Загрузите модель WebGPU в настройках.");
+
+  let gpu, probing;
+  function gpuMessage() {
+    const hint = gpuHint(miniGPUProblem(gpu));
+    return gpu.worker ? tr("Model worker · ", "Поток модели · ") + hint : hint;
+  }
+  function showGPU() {
+    const node = q("MiniGPU");
+    const problem = gpu && miniGPUProblem(gpu);
+    node.classList.toggle("ai-risk", !!problem);
+    node.classList.toggle("up", !!gpu && !problem);
+    node.textContent = !gpu ? tr("Checking WebGPU and FP16…", "Проверка WebGPU и FP16…") :
+      "WebGPU: " + !gpu.issue + " · FP16: " + (gpu.f16 ?? "—");
+    if (problem) node.append(document.createElement("br"), gpuMessage());
+  }
+
+  async function checkGPU() {
+    gpu = null;
+    showGPU();
+    const task = probing = probeGPU();
+    const result = await task;
+    if (probing === task) {
+      probing = null;
+      gpu = result;
+      showGPU();
+    }
+    return result;
+  }
+
+  let loadingLabel;
+  function statusText(en, ru = en) {
+    loadingLabel = loading ? [en, ru] : null;
+    status.textContent = tr(en, ru);
+    status.hidden = !status.textContent;
+  }
+
+  async function cacheInfo() {
+    const id = ++lookup, entries = entriesForSelection();
+    const info = q("MiniCacheStatus");
+    q("MiniDelete").hidden = true;
+    info.hidden = true;
+    if (!selected() || local()) return;
+    try {
+      cache ??= new (await wModule()).CacheManager();
+      let cached = 0, partial = false;
+      for (const entry of entries) {
+        if (await savedGGUF(cache, entry)) cached++;
+        else partial ||= (await cache.getSize(await cache.getNameFromURL(entry.url))) > 0;
+      }
+      if (lookup !== id) return;
+      info.textContent = partial ? tr("Incomplete model in site storage. Load again or delete it.",
+        "Модель в кеше загружена не полностью. Повторите загрузку или удалите её.") :
+        cached === entries.length ? tr("Model cached on this site", "Модель в кеше сайта") : "";
+      info.hidden = !info.textContent;
+      q("MiniDelete").hidden = (!cached && !partial) || (loaded?.model === model && !loaded.file);
+    } catch (error) {
+      if (lookup !== id) return;
+      info.textContent = error.message;
+      info.hidden = false;
+    }
+  }
+
+  function refresh() {
+    const on = selected();
+    q("Temperature").hidden = q("Remote").hidden = on;
+    q("Mini").hidden = !on;
+    const entry = weights();
+    q("MiniRating").textContent = "★ " + entry.rating.toFixed(1) + " / 5 · " + tr(...entry.category);
+    q("MiniDescription").textContent = tr(...entry.description);
+    const link = q("MiniDownload");
+    link.href = entry.url + "?download=true";
+    const downloadHint = tr(
+      "With Hugging Face selected, click “Load and save”. The browser caches the model and reuses it. If disk space runs low, it may clear the cache and download the model again next time.\n\nTo open a manual download, choose Model source → Local file → File on this device.",
+      "Скачивать файл вручную необязательно. Выберите «Hugging Face» и нажмите «Загрузить и сохранить». Браузер сохранит модель в кеше и будет брать её оттуда. Если на диске мало места, браузер может очистить кеш. Тогда модель скачается заново.\n\nДля скачанного файла выберите «Источник модели» → «Локальный файл» → «Файл на устройстве».",
+    );
+    link.title = q("MiniSize").title = downloadHint + "\n\n" + fileName(entry);
+    q("MiniDownload-description").textContent = link.title;
+    file.accept = entry.extension ?? ".gguf";
+    q("MiniSize").textContent = fileSize(entry.size);
+    controls.miniKVCache.options[0].textContent = "Auto (" + kvLabel(browserKVCache(model)) + ") — " +
+      tr("Recommended", "Рекомендуется");
+    const contextK = +controls.miniContextK.value;
+    const [, selectedProjector] = entriesForSelection();
+    const localBF16 = entry.alternateProjector && imageFile()?.size === entry.alternateProjector.size;
+    const vram = estimatedVramMiB(model, contextK, kvFormat(), localBF16 ? entry.alternateProjector : selectedProjector);
+    const gib = (vram / 1024).toLocaleString(tr("en-US", "ru-RU"), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    q("MiniInfo").textContent = tr("VRAM required ≈ ", "Требуется VRAM ≈ ") + gib + tr(" GiB", " ГиБ");
+    const mib = kvCacheMiB(model, contextK, controls.miniKVCache.value)
+      .toLocaleString(tr("en-US", "ru-RU"), { maximumFractionDigits: 2 });
+    q("MiniKVSize").textContent = tr("KV cache at ", "KV-кеш при ") + contextK + "k ≈ " + mib + tr(" MiB", " МиБ");
+    controls.miniProjector.closest(".ai-field").hidden = !variant();
+    q("MiniProjectorInfo").hidden = !vision();
+    if (vision()) {
+      if (variant()) {
+        for (const option of controls.miniProjector.options) {
+          const item = option.value === "BF16" ? entry.alternateProjector : entry.projector;
+          option.textContent = option.value + " · " + fileSize(item.size);
+        }
+      }
+      q("MiniProjectorDownload").textContent = tr("Download ", "Скачать ") + fileName(selectedProjector);
+      const alt = q("MiniAlternate");
+      alt.hidden = !local() || !entry.alternateProjector;
+      if (entry.alternateProjector) {
+        alt.href = entry.alternateProjector.url + "?download=true";
+        alt.textContent = fileName(entry.alternateProjector) + " · " + fileSize(entry.alternateProjector.size);
+      }
+      q("MiniProjectorDownload").href = selectedProjector.url + "?download=true";
+      q("MiniProjectorSize").textContent = fileSize(selectedProjector.size);
+    }
+    q("MiniMode").textContent = (vision()
+      ? tr("Text, images and tools", "Текст, изображения и инструменты")
+      : tr("Text and tools", "Текст и инструменты")) + " · " +
+      (controls.miniThinking.value === "true"
+        ? (entry.effort ? entry.effort + " · " : "") + tr("Thinking counts toward the output limit", "Рассуждения входят в лимит вывода")
+        : tr("Thinking off", "Thinking выключен"));
+    if (!on) gpu = probing = null;
+    else if (!q("Config").hidden) {
+      if (!gpu && !probing) checkGPU();
+      else showGPU();
+    }
+    for (const name of serverFields) {
+      controls[name].closest(".ai-field").hidden = on;
+      controls[name].disabled = on;
+    }
+    for (const input of q("Remote").querySelectorAll("input,select")) input.disabled = on;
+    for (const input of q("Mini").querySelectorAll("input,select")) input.disabled = !on;
+    file.closest(".ai-field").hidden = !local();
+    file.disabled = !on || !local();
+    controls.miniVision.closest(".ai-field").hidden = !entry.projector;
+    controls.miniVision.disabled = !on || !entry.projector;
+    projector.closest(".ai-field").hidden = !local() || !vision();
+    projector.disabled = !on || !local() || !vision();
+    q("MiniUnload").hidden = !loaded;
+    save.textContent = loading ? tr("Cancel loading", "Отменить загрузку") :
+      on && !matches() ? tr("Load and save", "Загрузить и сохранить") : tr("Save and return", "Сохранить и вернуться");
+    if (loadingLabel && loading) statusText(...loadingLabel);
+    else statusText(on && loaded ? tr("Loaded · ", "Загружена · ") + browserModels[loaded.model].label + " · " + loaded.backend +
+      " · " + loaded.context + "k · KV " + kvLabel(loaded.kvCache) : "");
+    cacheInfo();
+  }
+
+  function unload(error = new Error(needLoad())) {
+    if (worker) {
+      worker.onmessage = worker.onerror = null;
+      worker.terminate();
+    }
+    worker = loaded = null;
+    pending?.reject(error);
+    pending = null;
+  }
+
+  function call(message, signal) {
+    signal.throwIfAborted();
+    if (!worker || pending) throw Error(needLoad());
+    const id = ++sequence;
+    const abort = () => {
+      worker?.postMessage({ id, type: "abort" });
+      pending?.reject(signal.reason);
+    };
+    return new Promise((resolve, reject) => {
+      pending = { id, resolve, reject };
+      signal.addEventListener("abort", abort, { once: true });
+      worker.postMessage({ ...message, id });
+    }).finally(() => {
+      signal.removeEventListener("abort", abort);
+      if (pending?.id === id) pending = null;
+    });
+  }
+
+  function receive({ data }) {
+    if (!pending || pending.id !== data.id) return;
+    if (data.event === "progress") {
+      const { loaded, total } = data.data;
+      if (loaded === total) statusText("Loading weights into GPU memory…", "Подготовка модели в видеопамяти…");
+      else {
+        const progress = (loaded / 1e9).toFixed(2) + " / " + (total / 1e9).toFixed(2) + " GB · " + Math.floor(100 * loaded / total) + "%";
+        statusText(progress, progress.replaceAll(".", ",").replace("GB", "ГБ"));
+      }
+    } else if (data.event === "stage") {
+      if (data.data.projector) statusText("Downloading vision projector…", data.data.text);
+      else statusText(data.data.text.includes("Hugging") ? "Connecting to Hugging Face…" : "Starting wllama…", data.data.text);
+    } else if (data.gpuFailure) {
+      gpu = { ...data.gpuFailure, worker: true };
+      showGPU();
+      pending.reject(new Error(gpuMessage()));
+    } else if (data.error) pending.reject(new Error(data.error));
+    else pending.resolve(data.result);
+  }
+
+  async function load() {
+    if (matches()) return;
+    const input = source(), extra = imageFile(), context = +controls.miniContextK.value;
+    const kvCache = kvFormat();
+    const controller = loading = new AbortController();
+    const { signal } = controller;
+    const buttons = ["Setup", "Tools", "New"].map(q);
+    const disabled = buttons.map(button => button.disabled);
+    buttons.forEach(button => button.disabled = true);
+    q("Sections").inert = true;
+    save.textContent = tr("Cancel loading", "Отменить загрузку");
+    statusText("Checking WebGPU and FP16…", "Проверка WebGPU и FP16…");
+    try {
+      if (local() && !(await validFile(input, weights())))
+        throw Error(tr("Choose ", "Выберите ") + model + file.accept + " (" + fileSize(weights().size) + ")");
+      if (local() && vision() && !(await validFile(extra, weights().projector)) && !(await validFile(extra, weights().alternateProjector)))
+        throw Error(tr("Choose ", "Выберите ") + projectorNames(weights()));
+      const problem = miniGPUProblem(await checkGPU());
+      signal.throwIfAborted();
+      if (problem) throw Error(gpuHint(problem));
+      unload();
+      worker = new Worker(new URL("./minicpm-worker.js", import.meta.url), { type: "module" });
+      worker.onmessage = receive;
+      worker.onerror = (event) => {
+        if (event.target === worker) unload(Error(event.message || "WebGPU worker failed"));
+      };
+      try {
+        const backend = await call({ type: "load", model, kvCache, file: input, vision: vision(),
+          projector: extra, variant: variant(), context: context * 1024 }, signal);
+        signal.throwIfAborted();
+        loaded = { model, kvCache, file: input, vision: vision(), projector: extra, variant: variant(), context, backend };
+      } catch (error) {
+        unload();
+        throw error;
+      }
+    } finally {
+      loading = null;
+      q("Sections").inert = false;
+      buttons.forEach((button, i) => button.disabled = disabled[i]);
+      refresh();
+    }
+  }
+
+  q("MiniUnload").onclick = () => { unload(); refresh(); };
+  q("MiniDelete").onclick = async () => {
+    const entries = entriesForSelection();
+    const name = weights().label + (vision() ? " + mmproj" : "");
+    if (!confirm(tr("Delete cached model", "Удалить модель из кеша") + " · " + name + "?")) return;
+    q("MiniDelete").disabled = save.disabled = true;
+    try {
+      for (const entry of entries) {
+        if (await cache.getSize(await cache.getNameFromURL(entry.url))) await cache.delete(entry.url);
+      }
+      await cacheInfo();
+    } catch (error) {
+      statusText(error.message);
+    } finally {
+      q("MiniDelete").disabled = save.disabled = false;
+    }
+  };
+  const output = controls.miniMaxTokens;
+  const override = controls.miniOutputOverride;
+  function updateOutput() {
+    const contextK = +controls.miniContextK.value;
+    output.max = Math.min(32768, contextK * 1024 - 1);
+    output.value = browserOutputLimit(contextK, controls.miniThinking.value === "true", +override.value);
+  }
+  output.oninput = () => { override.value = output.value || "0"; };
+  output.onblur = () => {
+    if (!output.value && !output.validity.badInput) {
+      updateOutput();
+      output.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  };
+  controls.miniContextK.oninput = controls.miniThinking.oninput = updateOutput;
+  function remember() {
+    drafts[model] = browserProfile(model, {
+      miniKVCache: controls.miniKVCache.value,
+      miniVision: vision(), miniProjector: controls.miniProjector.value, miniThinking: controls.miniThinking.value,
+      miniSource: controls.miniSource.value, miniContextK: controls.miniContextK.value, miniOutputOverride: override.value,
+    });
+  }
+  function applyProfile(profile) {
+    const context = controls.miniContextK;
+    context.options[context.options.length - 1].text = String(weights().maxContextK ?? 128);
+    context.value = profile.miniContextK;
+    controls.miniKVCache.value = profile.miniKVCache;
+    controls.miniSource.value = profile.miniSource;
+    controls.miniVision.value = profile.miniVision;
+    controls.miniProjector.value = profile.miniProjector;
+    controls.miniThinking.value = profile.miniThinking;
+    override.value = profile.miniOutputOverride;
+    updateOutput();
+  }
+  picker.onchange = () => {
+    remember();
+    model = picker.value;
+    file.value = "";
+    projector.value = "";
+    applyProfile(drafts[model] ?? browserProfile(model));
+    refresh();
+  };
+  for (const input of [controls.miniSource, controls.miniContextK, controls.miniKVCache, controls.miniVision, controls.miniProjector, controls.miniThinking, file, projector])
+    input.addEventListener("change", refresh);
+  window.addEventListener("pagehide", () => { loading?.abort(); unload(); });
+  applyProfile(saved[model] ?? browserProfile(model));
+  return {
+    profiles() { remember(); return { ...drafts }; },
+    refresh, load, unload, selected, vision,
+    ready: () => !!loaded,
+    cancel: () => {
+      if (!loading) return false;
+      loading.abort();
+      return true;
+    },
+    error(error) {
+      if (error.name === "AbortError") return statusText("Loading cancelled", "Загрузка отменена");
+      if (!local() && /QuotaExceeded|No space available|quota.*exceeded/i.test(error.message))
+        return statusText("Not enough browser storage. Free up site storage or select Local file.",
+          "В хранилище браузера не хватает места. Освободите место в кеше сайта или выберите «Локальный файл».");
+      statusText(error.message);
+    },
+    send: (config, body, signal) => call({ type: "complete", body, thinking: config.miniThinking }, signal),
+  };
+}

@@ -2,7 +2,9 @@ import { unverifiedMOEX } from "../../browser/sources.js";
 import { passportHint } from "./connections.js";
 import { $, icon, menu, popup } from "./ui.js";
 import { t } from "../i18n.js";
+import { drawingSettings } from "./drawing-settings.js";
 import { library } from "./workspaces.js";
+import { exportTerminal, importTerminal } from "../terminal-backup.js";
 import { esc, ticker } from "../api.js";
 import { parseTf } from "../../lib/series.js";
 import { timeLeft } from "./metrics.js";
@@ -46,6 +48,7 @@ const actions = [
   ["replayBtn", "history", "Replay", true],
   ["templates", "bookmark", "Chart templates"],
   ["exportBtn", "download", "Export"],
+  ["importBtn", "folder-open", "Import full terminal"],
   ["settingsBtn", "settings", "Settings"],
   ["fullscreen", "maximize", "Fullscreen"],
   ["themeBtn", "moon", "Light / dark"],
@@ -150,7 +153,7 @@ export function buildToolbar(app, types) {
     const widths = buttons.map((b) => b.offsetWidth + 3 + (b.id === "layoutSel" ? 12 : 0));
     buttons.forEach((b, i) => {
       width += widths[i];
-      if (width > available || i >= 11) overflow.append(b);
+      if (width > available || i >= 12) overflow.append(b);
     });
   }
   arrange();
@@ -193,6 +196,13 @@ export function buildToolbar(app, types) {
         key === app.active.cfg.type ? "check" : null,
       ]),
     );
+  const file = $("#terminalFile");
+  $("#importBtn").onclick = () => file.click();
+  file.onchange = () => {
+    const selected = file.files[0];
+    file.value = "";
+    importTerminal(app, selected);
+  };
   $("#exportBtn").onclick = (e) =>
     menu(anchor(e.currentTarget), [
       [
@@ -201,6 +211,9 @@ export function buildToolbar(app, types) {
         "camera",
       ],
       ["Export chart data (CSV)", () => app.exportCsv(), "table-2"],
+      [],
+      ["Export full terminal", () => exportTerminal(app), "download"],
+      ["Import full terminal", () => file.click(), "folder-open"],
     ]);
   $("#syncSymbol").onclick = () => {
     app.settings.syncSymbol = !app.settings.syncSymbol;
@@ -284,7 +297,7 @@ export function buildToolbar(app, types) {
         : "";
     $("#updated").textContent =
       p.updatedAt && !p.replay
-        ? `${p.cachedAt ? new Date(p.cachedAt).toLocaleDateString() : t("Updated")} ${clock(p.updatedAt)} · ${t("Candles on chart")} ${p.bars.length.toLocaleString(document.documentElement.lang)}`
+        ? `${p.cachedAt ? new Date(p.cachedAt).toLocaleDateString(document.documentElement.lang) : t("Updated")} ${clock(p.updatedAt)} · ${t("Candles on chart")} ${p.bars.length.toLocaleString(document.documentElement.lang)}`
         : "";
     $("#zoneBtn").textContent = clock(date) + " " + t(zone);
   }
@@ -314,17 +327,31 @@ export function buildToolbar(app, types) {
 
 export function chartMenu(app, e) {
   const pane = app.active;
+  const ind = pane.indicatorAt(e);
+  const rect = pane.chartEl.getBoundingClientRect();
+  const x = e.clientX - rect.left, y = e.clientY - rect.top;
+  const item = pane.chartEl.contains(e.target) && x >= 0 && x <= pane.chart.timeScale().width() &&
+    y >= 0 && y <= pane.chart.panes()[0].getHeight() && pane.drawings.hitTest(x, y);
+  if (item) {
+    pane.drawings.selected = item;
+    pane.drawings.update();
+  }
   menu(e, [
+    ...(item ? [["Drawing settings", () => drawingSettings(app, pane, item), "sliders-horizontal"]] : []),
+    ...(ind ? [[t("Indicator settings") + " · " + pane.indicatorLabel(ind), () => {
+        if (pane.cfg.indicators.includes(ind)) app.openIndicatorSettings(pane, ind);
+      }, "sliders-horizontal"]] : []),
+    ...(item || ind ? [[]] : []),
     ["Symbol search", () => app.openSymbolSearch(), "search"],
     ["Indicators", () => app.openIndicatorPicker(), "chart-no-axes-combined"],
     ["Create alert", () => app.panels.openAlertDialog(), "bell"],
     [
       "Add to watchlist",
-      () => app.panels.addSymbol(pane.cfg.symbol).catch((err) => app.toast(err.message, "err")),
+      app.panels.watchlistActions(pane.cfg.symbol),
       "list-plus",
     ],
     ["Fit data", () => pane.chart.timeScale().fitContent(), "expand"],
     ["Chart templates", () => library(app, true), "layers-2"],
-    ["Settings", () => app.openSettings(), "settings"],
+    [item || ind ? "Terminal settings" : "Settings", () => app.openSettings(), "settings"],
   ]);
 }

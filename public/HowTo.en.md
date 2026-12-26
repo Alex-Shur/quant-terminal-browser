@@ -2,7 +2,7 @@
 
 **User guide for the browser and server editions.** Start with an hourly chart of Sberbank shares, or load the [sample CSV](#your-own-data-and-signals) to try the terminal without a market data connection.
 
-[Quick start](#quick-start) · [MOEX Passport](#moex-passport) · [Indicators](#indicators) · [Ehlers DSP](#ehlers-dsp) · [Custom indicators](#indicator-editor) · [Strategy tester](#strategy-tester) · [Backups](#saving-and-moving-your-data) · [Troubleshooting](#troubleshooting)
+[Quick start](#quick-start) · [AI](#ai-and-webmcp) · [Local LLMs and CORS](#local-llms-and-cors) · [MOEX Passport](#moex-passport) · [Indicators](#indicators) · [Ehlers DSP](#ehlers-dsp) · [Custom indicators](#indicator-editor) · [Strategy tester](#strategy-tester) · [Backups](#saving-and-moving-your-data) · [Troubleshooting](#troubleshooting)
 
 **HowTo** opens in the terminal’s language the first time you use it. The **RU / EN** buttons in the title bar switch the guide language and keep you in the same section. Use the download button to save the selected guide as `HowTo.md` in Russian or `HowTo.en.md` in English.
 
@@ -35,11 +35,11 @@ If you have the site address, open it in your browser. The hosted terminal runs 
 
 For local use, open a command prompt in `quant-terminal-browser` and choose a launch method.
 
-- `npm start` starts the preview and opens a browser. Use `npm run serve` to start just the static file server. The usual address is `http://127.0.0.1:4173/`.
-- If Python is installed, run `python3 -m http.server 8080 --bind 127.0.0.1 --directory public` and open `http://127.0.0.1:8080/`.
+- [Python proxy](#python-proxy) with MOEX and SQLite. Install uv and run `./proxyctl.sh start --open` on Linux or macOS or `.\proxyctl.bat start --open` in Windows PowerShell. Open `http://127.0.0.1:4175/`.
+- For Node.js, use `npm start` to open a browser or `npm run serve` to start the server without opening one. Both include AI routes. The usual URL is `http://127.0.0.1:4173/`.
 - `npm run preview:moex` starts a local test preview with a temporary proxy for public MOEX data. See [Data sources and proxies](#data-sources-and-proxies).
 
-Use an HTTP or HTTPS address. Double-clicking `index.html` can cause the browser to block module loading. Press **Ctrl + C** in the command prompt to stop the local process.
+Use an HTTP or HTTPS address. Double-clicking `index.html` can cause the browser to block module loading. Use the `stop` command for a background Python proxy. Press **Ctrl+C** to stop a foreground process.
 
 ### Server edition
 
@@ -130,6 +130,7 @@ Move the crosshair over a candle. The legend shows **O** for open, **H** for hig
 | Goal | Action |
 | --- | --- |
 | View earlier candles | Drag the chart to the right |
+| Return to the latest candle | When the latest candle is offscreen to the right, click **»** at the bottom right. This preserves the time scale. In replay, it returns to the current replay candle |
 | Change how many candles are visible | Scroll over the chart or drag the time axis |
 | Adjust the price scale | Drag the right-hand price axis up or down |
 | Restore automatic scaling | Double-click the price axis |
@@ -195,6 +196,8 @@ Select a tool on the left, click to place points and return to **Cursor**. **Esc
 | Long position, short position | Mark an entry and levels on the chart. This drawing places no orders |
 | Text note | Click where you want the label and enter the text |
 
+Right-click a line or the inside of a rectangle and choose **Drawing settings**. Adjust colour, thickness, line style, opacity and caption. Check the sample line. Click **Apply** to save or press **Esc** to cancel. You can also edit drawings added by Trading Buddy. Right-clicking an empty area opens the usual chart menu.
+
 Select a drawing with the cursor. Drag the object to move it or drag its control points to resize it. **Delete** or the trash button removes the selected object. The separate **×** button on the left removes all drawings for the current symbol after confirmation. Drawings are shared across workspaces.
 
 For an alert on a crossing, select a trend line, ray or horizontal level and click the **bell** on the left toolbar. Review the condition in the form. After moving a drawing, recheck the saved alert condition.
@@ -205,6 +208,12 @@ For an alert on a crossing, select a trend line, ray or horizontal level and cli
 2. Choose a row. **On price** puts the plot on the price chart. **Own pane** gives it a separate area and scale.
 3. Click the gear in the legend. Choose the inputs and timeframe. Try length 14 for **RSI** or 21 for **EMA**. Under **Appearance**, expand a line to choose from 80 colours in the inline palette or enter a HEX code such as `#2962ff` or `#09c`. An outline marks the selected shade. Use the arrow keys to move between swatches and **Enter** or **Space** to select one. Choose **Thickness** from 1 to 4 pixels and a **Line style**. The sample updates immediately. Click **Apply** to save.
 4. Move the crosshair between candles and compare the values in the legend. The eye hides a plot temporarily. **×** removes the indicator. Save a useful combination under **Chart templates**.
+
+Right-click an indicator line or its name in the legend and select **Indicator settings**. The menu shows the name and parameters, for example **EMA 21**. If a separate pane contains one indicator, right-click anywhere in its plot area. For overlapping lines, use the corresponding legend row.
+
+**Automatic colours.** Add several EMAs with different periods. Each new line takes the next of 20 colours, then the sequence repeats. Each chart tab remembers its position. Removing an indicator leaves the others unchanged. Special colours such as bullish and bearish pairs are preserved. Each custom output without `color` gets the next shade. Explicit colours take precedence.
+
+Trading Buddy and WebMCP share the chart palette. Try “Add EMA 9, 21 and 55 with automatic colours.” To request a specific colour, pass `color` as `#RRGGBB` to `add_indicator` or `update_indicator`.
 
 Set **Opacity** with the slider or enter a percentage. At 100% the plot keeps its original colour. At 50% it has half the original opacity. At 0% it disappears while calculations and legend values remain available. Dots and histogram bars also have opacity settings. For example, keep both MACD lines at 100% and dim the histogram to 35%. **Esc** discards edits. **Defaults** restores the inputs and [appearance defined in the indicator code](#indicator-outputs).
 
@@ -972,7 +981,7 @@ The third column lists the keys in the return object. “Also” identifies addi
 
 Open **Watchlist** on the right. From the list menu, choose **New list** and enter a name such as “MOEX”. Choose another name in the same menu to switch lists. You must keep at least one list when deleting entries.
 
-- **One symbol.** Type `MOEX:SBER` into **Add symbol** and press **Enter**. You can also use **Add to watchlist** from the chart.
+- **One symbol.** Type `MOEX:SBER` into **Add symbol** and press **Enter**. Right-click the chart and open **Add to watchlist**. A check mark shows which lists already contain this symbol. Click an unchecked list to add it or a checked list to remove it from that list only. Choose **New list**, enter a name and click **Add** to create a list containing the current symbol. The sidebar keeps its current selection, including **All lists**.
 - **Several symbols.** Click **Browse**, expand an exchange, choose the instruments and add them to the active list.
 - **Order.** Click a column header to cycle through ascending, descending and manual order. Drag rows in manual mode. In **All lists**, you can collapse groups and move symbols between them.
 - **Labels.** Right-click a row to assign a colour or select **Clear label**.
@@ -1020,6 +1029,10 @@ Open **Calendar** on the right and select the type of event.
 For earnings and dividends, check **My watchlists** if available. An empty view may mean no events match the filter or the source is unavailable.
 
 Under **News**, the feed depends on the active symbol. Change the chart symbol or click **Refresh** above the headlines. Click a headline to open the publication. If the feed fails, check your connection and data sources.
+
+**MOEX news.** Open **News → Market overview** on a MOEX chart. The feed covers the entire market. It combines [ISS](https://iss.moex.com/iss/sitenews.json), [Finam company news](https://www.finam.ru/analysis/conews/rsspoint/) and [Finmarket headlines](https://www.finmarket.ru/rss/mainnews.asp). If ISS is empty or unavailable, the overview tries the MOEX all-news RSS feed. Search titles and summaries using part of a company name, such as “Сбер”. Trading Buddy's `get_news` tool reads up to ten headlines from the overview.
+
+Select a source or a [MOEX category](https://www.moex.com/a40) for all news, top news, trading results, listing news, risk parameters or events. The terminal reads up to 50 entries per source and caches results for five minutes. **Refresh** requests fresh data. Other feeds remain available if one source fails. Check **MOEX ISS**, **MOEX RSS**, **Finam RSS** and **Finmarket RSS** under **Data sources and proxy**.
 
 ## Screener and heatmap
 
@@ -1076,6 +1089,69 @@ Follow **Working orders**, **Positions** and **History**. Cancel a pending order
 3. Review the rules and open **Properties**. Set capital, position size and trading costs.
 4. Click **Run on chart**. Check the dates, trade count, chart markers and **Trades** table. Run again after changing the symbol, interval or rules.
 5. Click **Save strategy** and enter a name to reuse it. Download fills with **Export trades (CSV)**. **Clear chart marks** removes the markers from the chart.
+
+### JavaScript strategies
+
+Choose **Strategy → JavaScript**. Start with the built-in example or paste your script. Click **Check syntax**, adjust the inputs above the editor and click **Run on chart**. Ctrl + Space shows suggestions and Tab accepts the first one. Capital, fees and fills use the same properties as the rule builder. **Save strategy** stores the code and inputs under a name. Loading a saved script opens it without execution.
+
+```js
+const fast = ta.ema(close, input.int("Fast", 9, 1, 100));
+const slow = ta.ema(close, input.int("Slow", 21, 2, 200));
+const stop = input.float("Stop %", 2, 0, 20, 0.1);
+const allowShort = input.bool("Short", false);
+
+if (ta.crossover(fast, slow)) {
+  strategy.long();
+  plotshape("BUY", low[0], "arrowUp");
+  log("BUY", close[0]);
+}
+if (ta.crossunder(fast, slow)) {
+  if (allowShort) strategy.short();
+  else strategy.close();
+}
+strategy.stopLoss(stop);
+strategy.takeProfit(5);
+plot(fast, "Fast", "#2962ff");
+plot(slow, "Slow", "#ff9800");
+bgcolor(fast[0] > slow[0] ? "#22c55e15" : null);
+```
+
+The tester calls the script once per available bar in chronological order. Signals at the close fill at the next open. The final chart bar may still be forming. Use ordinary candles and replay to check the results. This is a simulation with no live orders.
+
+| API | Usage |
+| --- | --- |
+| `open, high, low, close, volume, time` | `close[0]` is current and `close[1]` is previous. Time is UTC seconds. Missing history returns `NaN`. |
+| `barIndex`, `state` | Zero-based index and persistent state for this run. Try `state.count = (state.count ?? 0) + 1`. |
+| `input.int`, `input.float`, `input.bool` | Use a unique literal label and a literal default. Numeric inputs accept optional min, max and step. |
+| `ta.*` | Pass the whole series. Try `ta.sma(close, 20)`, `ta.atr(14)`, `ta.macd(close).signal[0]`, `ta.superSmoother(close, 10)` or `ta.adaptiveStochastic(close)`. Crossovers return booleans. |
+| `indicator(id, params)` | Try `indicator("ema", {length: 20})[0]` or `indicator("custom:my-study", {})` for installed my-study.js. Use literal IDs. Select named outputs before indexing. Custom studies recalculate on each prefix of history and can be slow. |
+| `strategy.long()`, `strategy.short()`, `strategy.close()` | Enter, reverse or close. Last order on the bar wins. Same-side entries do not add to a position. |
+| `strategy.position`, `positionSize`, `entryPrice`, `barsInTrade`, `equity`, `pnl` | Use the `strategy.` prefix for each. Direction 1, −1 or 0, quantity, entry price, bars held, equity and unrealized gross P&L. |
+| `strategy.stopLoss(2)`, `strategy.takeProfit(5)`, `strategy.trailingStop(1)` | Percentages override the corresponding property from the next bar onward. Zero disables it. |
+| `plot(value, name, color, kind)`, `hline(70, "Level", "#ef4444")` | Price overlays support line, step, area and histogram. Give plots unique names. Use #RRGGBB or #RRGGBBAA. |
+| `plotshape(text, price, shape, color)`, `bgcolor(color)` | arrowUp, arrowDown, circle, square and bar background. **Clear chart marks** removes script drawings too. |
+| `log(...)` | First 200 entries in the Overview log. Runtime errors include the bar index. |
+
+#### Higher timeframes in scripts
+
+On a 5m chart the 10:00–11:00 bar becomes available when the 10:55 candle closes. Until then the last closed hour is used. `hourly.close[1]` goes back one hourly bar. Choose a higher multiple of the chart interval. Aggregation uses loaded candles with UTC boundaries, or Moscow time for intraday MOEX data. Incomplete initial periods and session gaps can affect values.
+
+```js
+const hourly = timeframe("1h");
+const trend = ta.ema(hourly.close, 50);
+const rsi = ta.rsi(close, 14);
+if (close[0] > trend[0] && ta.crossover(rsi, 30)) strategy.long();
+if (ta.crossunder(rsi, 70)) strategy.close();
+plot(trend, "EMA 50 · 1h", "#26a69a", "step");
+```
+
+#### Research and Trading Buddy
+
+After a run, open **Quant checks**. The first two numeric inputs produce up to 25 nearby combinations. Walk-forward needs more than 100 returns and multiple variants. Monte Carlo uses the original trades. Compare out-of-sample and increased-cost results. The draft stays unchanged.
+
+In developer mode, Trading Buddy and WebMCP offer `validate_js_strategy` for static checks, `get_js_strategy` for reading, `create_js_strategy` and `update_js_strategy` for editing, and `run_js_strategy` and `optimize_js_strategy` for research. Use `save_strategy` separately. Try “Write a JavaScript strategy with an hourly EMA filter, validate it and open it in the tester.”
+
+Scripts run synchronously in a separate browser worker without page or network access. The time limit is 12 seconds for a run and 60 seconds for quant checks. Review unfamiliar scripts before running them. Syntax checks cannot verify trading logic.
 
 ### Rule builder
 
@@ -1209,7 +1285,7 @@ Open **Export** on the toolbar for the active chart.
 - For scripts, try Unix seconds or ISO, comma-separated fields, a decimal point and a header row. You can also choose Unix milliseconds or **My own pattern** with a pattern time zone.
 - For spreadsheets that use decimal commas, choose **Semicolon** or **Tab** as the separator. Keep enough decimal places for instruments with small price increments.
 
-The tester has its own trade export. To move a workspace, use a [settings backup](#saving-and-moving-your-data).
+The tester has its own trade export. To transfer charts, chats, settings and user data, choose [Export full terminal](#saving-and-moving-your-data).
 
 ## MOEX Passport
 
@@ -1227,9 +1303,59 @@ The tester has its own trade export. To move a workspace, use a [settings backup
 | Access denied | The request was rejected. Check your session and permissions |
 | No connection | Check the network and whether your browser trusts the ISS certificate |
 
-Passport connects to ISS **directly over HTTPS**. Both the custom and temporary proxies are disabled for MOEX in this mode. Enter your password only on the exchange site. The terminal saves the selected mode and the browser manages your session cookies. When the terminal runs on another site, including GitHub Pages, browser restrictions or CORS may prevent cookie transmission or access to the response.
+Passport connects to ISS **directly over HTTPS**. Both the custom and temporary proxies are disabled for ISS in this mode. Public RSS settings are separate. Enter your password only on the exchange site. The terminal saves the selected mode and the browser manages your session cookies. When the terminal runs on another site, including GitHub Pages, browser restrictions or CORS may prevent cookie transmission or access to the response.
 
 Use a browser that trusts the ISS certificate. Stop signing in if you see an untrusted certificate warning. To return to public prices and your previous proxy configuration, clear the Passport checkbox and save.
+
+## Python proxy
+
+Run these commands from the `quant-terminal-browser` directory. Install uv from `https://docs.astral.sh/uv/`. On first use, uv selects Python 3.10 or later, creates `proxy/.venv` and installs dependencies from `proxy/uv.lock`. Missing packages require internet access. No manual activation is needed. If upgrading from the old layout, use the commands below and leave the existing candle database in place.
+
+### Server controls
+
+| Action | Linux and macOS | Windows PowerShell |
+| --- | --- | --- |
+| Start in background | `./proxyctl.sh start` | `.\proxyctl.bat start` |
+| Check port | `./proxyctl.sh status` | `.\proxyctl.bat status` |
+| Restart in background | `./proxyctl.sh restart` | `.\proxyctl.bat restart` |
+| Stop | `./proxyctl.sh stop` | `.\proxyctl.bat stop` |
+| Run in the current console | `./start-proxy.sh` | `.\start-proxy.bat` |
+
+Foreground mode prints messages to the console. Press **Ctrl+C** to stop. Background mode survives closing the console and writes to `data/proxy-4175.log`.
+
+A second `start` leaves the running process unchanged. Use `restart` and repeat all desired options. When choosing a different port, include it in every command, including `status` and `stop`. For example, run `./proxyctl.sh start --port 4180 --verify-moex` for strict certificate verification on 4180. Stop that instance with `./proxyctl.sh stop --port 4180`.
+
+### Manual startup
+
+From the repository root with MOEX on port 4175
+
+```sh
+uv run --project proxy --locked proxy/proxy.py --moex-proxy --port 4175
+```
+
+Alternatively, run from the proxy directory
+
+```sh
+cd proxy
+uv run --locked proxy.py --moex-proxy --port 4175
+```
+
+Running `uv run --project proxy --locked proxy/proxy.py` from the root without flags serves the terminal and AI routes with market proxying and SQLite disabled. The port comes from `PORT` or defaults to 4173. An explicit `--port` takes precedence. Running `python3 proxy/proxy.py` directly requires a prepared environment with `cryptography` for ChatGPT OAuth.
+
+| Option | Effect |
+| --- | --- |
+| `--moex-proxy` | Enables supported market and news feeds and SQLite. Only pass this directly to `proxy.py`. The launch scripts include it automatically. |
+| `--port 4175` | Sets the terminal port. The model endpoint is configured separately. |
+| `--open` | Opens a browser at startup. |
+| `--verify-moex` | Prevents unverified retries for public ISS requests and six MOEX RSS feeds. |
+| `--fresh-ohlcv` | Skips five-second reuse of current MOEX and Yahoo responses. Historical caching stays enabled. |
+| `--no-ohlcv-cache` | Disables SQLite for this run. The database file and browser cache remain intact. |
+
+### Checking the connection
+
+Open `http://127.0.0.1:4175/` or the address for your chosen port. A GitHub Pages tab stays on GitHub Pages when a local server starts. Each port has separate browser storage. Use full terminal export and import to transfer settings and chats.
+
+Port 4175 serves the terminal. In AI settings keep the model address, for example `http://127.0.0.1:8080/v1`. For `403 Local requests only`, check the tab address. If the port is occupied, run `./proxyctl.sh status` or `.\proxyctl.bat status`. The background log contains startup details.
 
 ## Data sources and proxies
 
@@ -1247,7 +1373,7 @@ CORS determines whether the provider lets the terminal page read a response. Ope
 | --- | --- |
 | MOEX ISS | Browser trust in the certificate and the Passport setting |
 | Yahoo Finance | CORS can block history and search. This also affects some Forex, CME and international stocks |
-| Fair Economy, Cointelegraph RSS | CORS can block calendar and news feeds |
+| Fair Economy, Cointelegraph RSS, MOEX RSS, Finam RSS, Finmarket RSS | CORS can block calendar and news feeds |
 | Nasdaq | HTTP/2 errors can occur. Check whether the provider itself is reachable |
 | Binance and its alternate endpoints, Bybit, BloFin, Coinbase, Kraken, CoinGecko | Direct requests can work. Check regional restrictions, rate limits and the specific endpoint |
 | Deriv | Uses a WebSocket. The server edition requires Node.js 22 or later for this feed |
@@ -1261,7 +1387,7 @@ CORS determines whether the provider lets the terminal page read a response. Ope
 
 The proxy must accept GET, return the original JSON or RSS and permit CORS for the terminal’s address. It carries public HTTPS requests to selected providers. WebSockets, webhooks and MOEX Passport connect directly. A proxy can see requests and alter data. Keep passwords and keys out of its URL.
 
-**Local MOEX test.** Run `npm run preview:moex` in the browser edition folder to start a temporary proxy on `127.0.0.1`. It routes public MOEX data by default. If ISS certificate trust fails, it can retry without verification and display a ⚠ warning. Data could be tampered with in this mode. Use it only for tests. The local process is absent from GitHub Pages deployments.
+**Local MOEX test.** Run `npm run preview:moex` or `uv run --project proxy proxy/proxy.py --moex-proxy`. The initial selection includes ISS, MOEX RSS, Finam and Finmarket. For ISS and six exchange RSS feeds an untrusted or expired certificate can trigger an unverified retry. ⚠ warns that the data might have been altered. Disable this fallback with `npm run preview:moex -- --verify-moex` or `uv run --project proxy proxy/proxy.py --moex-proxy --verify-moex`. GitHub Pages does not run this proxy.
 
 ### Server connections
 
@@ -1293,6 +1419,8 @@ For Binance, Bybit, BloFin, Coinbase and Deriv, requests for at least 200 native
 
 **Browser edition.** IndexedDB holds up to 80 history entries, including chart copies for offline use. After a successful visit via HTTPS or a local address, a service worker can save the interface files and both guides. Temporary proxy mode does not register it. If the connection fails, the terminal can open the last saved copy for the same symbol, timeframe and history length. **Saved history** and the date identify this copy. Click the provider name to try again.
 
+**Local proxy with SQLite.** With `--moex-proxy`, the terminal can read closed candles from the shared Python and Node.js database when browser history is unavailable. Entries in `data/ohlcv.sqlite3` last up to 7 days. The proxy can reuse live MOEX and Yahoo candle responses for up to 5 seconds. Use `--fresh-ohlcv` to skip this reuse or `--no-ohlcv-cache` to disable SQLite. Clearing history also clears the shared cache. Without a proxy the browser continues using IndexedDB. MOEX Passport data stays out of SQLite.
+
 **Server edition.** The server stores up to 80 files and 128 MiB under `data/candle-cache/`. This cache survives restarts.
 
 To fetch history again, select **Settings → Clear history cache**, confirm and reopen the chart. Imported CSV files, indicators and settings are preserved. When offline, wait until the connection returns before clearing the cache.
@@ -1303,13 +1431,35 @@ The terminal automatically saves its working state. After a change, allow time f
 
 ### Browser edition
 
+#### Full terminal backup
+
+1. Wait for any AI reply to finish. In the top toolbar, select **Export → Export full terminal**. Review the summary and click **Download JSON** to save `quant-terminal-full-…json`.
+2. To restore, close other tabs running this terminal. Click the **Import full terminal** folder next to Export or use the same command in the **Export** menu. On narrow screens check **…**.
+3. Select the JSON file and review the summary, endpoints and indicator source. Only restore trusted backups. Custom scripts require separate approval because their JavaScript runs with access to the page when the terminal loads.
+4. Click **Download backup**. Check that the browser saved `quant-terminal-before-import-…json`. You can close the dialog without changes until you confirm replacement.
+5. Click **Replace and reload**. This replaces the existing data in this profile. To undo the change, import the `before-import` file the same way.
+
+| Section | Included |
+|---|---|
+| Charts | Layout, instrument tabs, active chart, timeframes, visible range when data is available, indicators and styles, comparisons and drawings |
+| Terminal | Interface settings, panel sizes and selected panels, workspaces, templates, watchlists, saved screens and data source settings |
+| AI | Saved model settings, provider profiles, roles, prompt collection, tool choices, saved chats, favorites and temporary chats in this tab, summaries and tool results |
+| Tester and editor | Saved strategies, current tester strategy, custom indicator code, editor draft, imported CSV series and signal indicators |
+| Alerts and paper trading | Rules and event history, regular and replay practice accounts with positions, orders and history |
+
+**The file is unencrypted.** Messages, tool results, scripts and notes may contain private data. Temporary conversations remain temporary. Bookmark them before the next reload to keep them in the browser.
+
+API keys from settings, passwords, cookies, webhook URLs, code execution grants and JavaScript network access are excluded. Proxy URLs with extra query parameters are omitted. Check connections, MOEX sign-in and webhooks after restoring. Model files, quote caches, replay progress, backtest results and unsent chat drafts are excluded. The terminal fetches quotes again. Imported CSV data travels as parsed bars.
+
+#### Settings backup
+
 1. Open **Settings → Browser storage → Export settings** and save `quant-terminal-settings.json`.
 2. Keep separate copies of the original CSV files, signals and custom indicator source code. Record which alerts and connections you will need to recreate.
 3. Open the terminal at the new address or in the new profile. If it already contains settings, export those first. **Import replaces the current state and paper account.**
 4. Click **Import settings**, select the saved JSON file and confirm replacement. To migrate from the server edition, you may use a trusted copy of `data/state.json`.
 5. Check workspaces, tabs, drawings and lists. Reimport your data and scripts as needed. Set up the proxy, MOEX session and alerts again.
 
-The export includes appearance, workspaces, lists, drawings, strategies and the paper account. Alerts, proxy URL, scripts, imported CSV files and candle cache are stored separately and excluded from the JSON backup.
+The settings backup includes appearance, workspaces, lists, drawings, strategies and the paper account. It excludes alerts, proxy URL, scripts, imported CSV files, AI settings, chats and candle cache.
 
 Settings, lists, drawings, paper account and alerts live in localStorage. Imported files, custom indicators and history live in IndexedDB. A different address, port, site path or browser profile can open a different store. Export your settings before clearing site data or moving from a local address to GitHub Pages.
 
@@ -1327,6 +1477,652 @@ Stop the server before copying. Back up **`data/`** and **`custom/`**. If you se
 | `data/candle-cache/` | Market history that can be downloaded again |
 
 Protect your backups. They may contain access keys and webhook URLs. Keep these files out of the published site.
+
+## AI and WebMCP
+
+Open **AI** next to **Watchlist**. Meet Bormotunchik, your **Trading Buddy**. The chat connects to a local or cloud model. Click ⚙ to open **Buddy settings**. WebMCP lets external browser agents use the same terminal tools. Enable each independently. The built-in chat works without an extension.
+
+### Enable WebGPU in Firefox
+
+If [AI Lab](https://alex-shur.github.io/quant-terminal-browser/gemma.html) cannot detect WebGPU, check the preference in the [Firefox Configuration Editor](https://support.mozilla.org/en-US/kb/about-config-editor-firefox).
+
+1. Type `about:config` in the Firefox address bar and press **Enter**.
+2. If a warning appears, click **Accept the Risk and Continue**.
+3. Search for `dom.webgpu.enabled`.
+4. If the value is `false`, double-click the row to set it to `true`. If it is already `true`, leave it unchanged.
+5. Restart Firefox.
+
+#### Check WebGPU and FP16 availability in Firefox
+
+Open the terminal on `localhost` or `http://127.0.0.1:4173/`. Press **F12**, select the **Console** tab and run this code.
+
+```javascript
+const adapter = await navigator.gpu?.requestAdapter();
+console.log('WebGPU:', !!adapter);
+console.log('FP16:', adapter?.features.has('shader-f16'));
+```
+
+Both values must be `true` to run WebGPU models in Trading Buddy. If you see `WebGPU: false`, the browser could not access an adapter. If you see `WebGPU: true` and `FP16: false`, the selected adapter does not expose `shader-f16`.
+
+Reopen **AI Lab** and click **WebGPU**. Before running WebGPU models in Trading Buddy, check that the expected GPU and **FP16 · да** (yes) appear. This check requires no model download.
+
+### WebGPU models in the browser
+
+Choose **AI → ⚙ → Model and provider → Provider → Browser WebGPU**. Use HTTPS or localhost with hardware WebGPU, `shader-f16` support and enough GPU memory for the weights and context. The terminal includes wllama. No model server or API key is required.
+
+**Browser WebGPU** and **Local LLM** keep separate settings. Trading Buddy checks the adapter automatically when you select Browser WebGPU. You need a hardware adapter with both `WebGPU: true` and `FP16: true`. A dash for FP16 means the adapter is unavailable. Before loading the weights, the page and the model worker repeat the check. If either check fails, Trading Buddy explains why and skips the download.
+
+The **Thinking** setting is saved per model along with the source, context and output limit. It defaults to on for Gemma 4 E4B, Nanbeige and Neutrino 2 (medium) and off for MiniCPM5 and both Tarkh variants. Reasoning counts toward the output limit. If no tokens remain for the answer, turn Thinking off or increase the limit.
+
+Use **KV cache quantization** below the context setting to choose a format for both keys and values. **Auto** shows the recommended format in parentheses. You can also choose **FP16** (highest precision), **Q8_0** (save memory) or **Q4_0** (lowest memory use). Lower precision can affect answer quality. Model weights and the image projector format stay the same.
+
+**VRAM required** below the WebGPU check estimates how much GPU memory the model needs at the selected context size. It includes weights on the GPU, working buffers, the KV cache and the image projector if enabled. The KV cache size shown below the selector is already part of this total. For example, MiniCPM5 Q4_K_M with a 64k context and Q8_0 cache needs about 10.3 GiB. Actual usage varies by browser and GPU. Leave some room for the operating system and other applications.
+
+The companion saves your choice per model. If the format changes, click **Load and save**. Choose **Auto** to restore the recommendation.
+
+| Model | Auto | KV cache at 64k |
+|---|---|---:|
+| MiniCPM5 Q4_K_M, MiniCPM5 IQ3_XS, Tarkh v2, Tarkh v2-L | Q8_0 | 952 MiB |
+| Neutrino 2 | Q8_0 | 1,194.25 MiB |
+| Nanbeige4.3 Q6_K | Q4_0 | 3,168 MiB |
+| Gemma 4 E4B | FP16 | 1,064 MiB |
+
+Models are listed by rating (★), highest first. The preliminary 1–5 rating reflects tool use, speed, Russian language quality and file size. Tests varied by model. The note below the list describes the selected model.
+
+1. Choose any model. The default **Hugging Face** source automatically downloads the selected model when you click **Load and save**. Later loads use the site cache. If the browser clears the cache, the model downloads again. To keep a separate copy on disk, click **Download model from Hugging Face**. To open it, choose **Model source → Local file → File on this device**.
+2. Select an 8k, 16k, 32k, 64k or 128k context. The default is 64k. With a context of 32k or more, reasoning and the answer share a default output budget of 16,384 tokens with Thinking on or 8,192 with it off. A 16k window defaults to 8,192 tokens and an 8k window to 2,048. A manual limit of up to 32,768 is saved per model. Clear **Max output** and leave the field to restore automatic limits.
+3. Click **Load and save**. Allow time for GPU initialization after download. Use the bottom button to cancel loading. Switching models starts a new chat.
+4. In **Analyst** mode, try “Call get_chart_context and tell me the current symbol and timeframe.” Roles, tool permissions and history compression work as usual. Replies are text only, with streaming disabled. Inference runs in this tab. Market feeds and web tools still use the network.
+
+**[Neutrino 2](https://huggingface.co/shurenberg23/Neutrino-2-GGUF/tree/main)** defaults to text only. For chart screenshots, set **Model source → Hugging Face**, turn on **Images** and choose a **Vision projector**. Click **Load and save** to download the model (5.23 GB) and one projector, Q8_0 (346 MB, default) or BF16 (642 MB). Switching projectors reuses the cached model if it is still available.
+
+If you previously selected local files, that choice is preserved. For **Local file**, select `neutrino-2-packed.gguf` and, for images, either `mmproj-Q8_0.gguf` or `mmproj-BF16.gguf`.
+
+**[Tarkh v2 / v2-L](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/tree/main)** support both sources. For local loading, select the original `MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh` or `MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh` file. No conversion is needed.
+
+**Gemma 4 E4B** has **Images** enabled by default. This downloads `mmproj-F16.gguf` (0.99 GB) alongside the model (4.98 GB). For local loading, download both files using the links below the model selector and select them in the two file fields. For text only, turn **Images** off before loading. To test it in **Analyst** mode, ask Trading Buddy to call `capture_chart` and describe the last few candles in the chart screenshot.
+
+**Unload** releases memory. After unloading, use **Delete cached model** to remove the downloaded copy. Your original file is untouched. After a page reload, click **Load and save** again. The browser reuses the cached download for the same site and profile until it is evicted. Select a local file again after each reload.
+
+### Connecting to a model server
+
+Under **AI → ⚙**, select a heading to expand or collapse a section. Opening another section keeps your edits. **Save and return** at the bottom applies changes across sections. WebMCP settings take effect immediately.
+
+1. **Model and provider** defaults to Local LLM with OpenAI Chat Completions, `http://127.0.0.1:8080/v1` and `deepseek-v4.1-flash`. You can also select Anthropic Messages for this service. The terminal appends `/chat/completions` or `/messages` to the base URL.
+2. Enter an API key if required. Click **Load models** to request `GET /v1/models`. In **Model ID**, click the arrow to see the full list or type part of a name to filter it. Click a result or use **↑ / ↓** and **Enter**. The field takes the full model ID and remains editable. **Esc** closes the list. You can also enter an ID manually without loading the list.
+3. Open **Context and output** and set **Context (k)** from 8 to 512, where 1k equals 1,024 tokens. The local profile uses 256k by default to select recent history and reserve space for a reply. This leaves the server's context window unchanged. **Max output** limits each response to a number of tokens (default 32,768) and must be smaller than the context. **Calls** limits tool calls per user message (default 12). Set **Reasoning** to Low, Medium, High (default), XHigh, Max or Server default to leave the choice to the server. Temperature always comes from the server. Hover, tap or tab to a **?** button to see a field description. Select **Save and return**. The counter above the input shows usage reported for the last request.
+4. Start with a short message in **Chat** mode. If the model lacks tool support, turn off the three help tools in **Chat** mode.
+5. Press **Enter** to send or **Shift + Enter** for a newline. **Stop** interrupts the request. Completed actions remain in place. **New** starts an empty chat. The previous conversation stays in **Chats**.
+
+The terminal sends your messages, recent conversation and tool results to the configured endpoint. Use a trusted service. The browser stores the URL, model ID and generation settings locally. The key and WebMCP permissions last only for this page. Settings backups exclude conversations, credentials and permissions. Switching models or endpoints starts a new chat.
+
+### ChatGPT (OAuth)
+
+This option uses [Sign in with ChatGPT for local apps](https://developers.openai.com/siwc/token-sharing-open-source) and the allowances available on your ChatGPT plan. Grant permission to use your plan in addition to signing in. The separate **OpenAI** provider accepts an API key.
+
+1. Start the [Python proxy](#python-proxy) or run `npm run serve`. `uv` installs `cryptography` for signature verification automatically. If you run the proxy directly with `python3`, install the package in that environment yourself.
+2. Open `http://127.0.0.1:4175/` for the Python scripts or `http://127.0.0.1:4173/` for Node.js. Adjust the port if necessary. GitHub Pages and static servers do not support this sign-in flow.
+3. In **AI → ⚙ → Model and provider**, select **ChatGPT (OAuth)** and click **Continue with ChatGPT**. Allow the new tab to open. On the OpenAI page select your account and workspace and approve plan usage. To stop signing in, click **Cancel** in the terminal.
+4. After successful sign-in return to the terminal. Check the connected account and choose a model. Click **Load models** to refresh the list. Click **Save and return**. Signing in and loading the model list alone do not switch the chat provider. If you closed settings with the gear button, click **Review settings** and save your selection. OpenAI will receive your messages, chart context and tool results.
+5. To switch accounts, click **Sign out** and choose a saved account or **Different account**. You can review usage and disconnect the app in ChatGPT settings. If sign-out could not confirm remote revocation, disconnect the app there.
+
+**ChatGPT context and output.** Click **Load models**, then select a model. **Context and output** shows exact token counts.
+
+| Mode | History budget |
+|---|---|
+| Default | 272,000 tokens, capped at the model’s standard window if smaller. |
+| Auto | The selected model’s `context_window`, falling back to 272,000 if unavailable. |
+| Maximum | The advertised `max_context_window`. Disabled if absent. The server may reject an extended context. |
+| Custom | Enter a token count from 8,192 up to the displayed model limit. |
+
+This setting controls the history included in requests. Account limits still apply. At the default 80% threshold, a 272,000-token window puts the compression threshold at 217,600 tokens. The app reserves 4,096 tokens for a reply. The previous 32k default upgrades to 272,000. Other saved sizes carry over as Custom.
+
+**Reasoning** and `/reasoning` list the selected model’s supported levels, including `ultra` and `persistent` when available. **Auto** leaves the choice to the server and shows its default level in parentheses. Use `/reasoning server` to restore Auto. Under **Model and provider**, **Auto** for images follows the model’s capabilities. You can turn images off manually. Click **Save and return** to apply your changes.
+
+Both proxies use `~/.config/quant-terminal/openai-oauth.json` with permissions `0600` on Linux and macOS. Tokens renew automatically on demand and stay out of terminal exports. Keep this file private. Signing out removes tokens and retains the registration and account email for later sign-in. On a shared computer, use separate operating system accounts.
+
+Streaming is always on. This [Responses API mode](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) does not accept a maximum output limit or temperature. Image support and reasoning levels vary by model. If the selected level is rejected, choose **Auto**.
+
+### Cloud providers
+
+1. Open **AI → ⚙ → Model and provider** and choose a **Provider**. Anthropic uses Messages, ChatGPT (OAuth) uses Responses and other cloud presets use Chat Completions. Select **Local LLM** to return to your local model.
+2. Choose a **Connection**. **Auto** uses the terminal's local Python or Node.js proxy for cloud services when available. On GitHub Pages it uses **Direct**, which requires CORS permission from the service. **Proxy** needs a locally served terminal. The route stays fixed if a request fails.
+3. For **Proxy**, set the environment variable below before starting the server and leave the browser key field blank. For **Direct**, enter a personal API key in the form. Page scripts can access this key. An entered key takes precedence and stays in tab memory until reload. Never publish keys in the site files.
+4. Click **Load models** and choose a chat model from the list or enter its ID manually. A public model list does not confirm access to paid generation. Analyst and Agent modes need tool calling. Check pricing and model limits. The service receives messages, chart context and tool results.
+5. Click **Save and return**. Switching providers starts a new chat. Each profile saves the model, connection, image support, context, output limit, reasoning and streaming preferences. Cloud profiles using API keys start with 32k context, 4096 output tokens, server-default reasoning and text only. Adjust these to match your model.
+
+| Provider | API base URL | Proxy environment variable |
+| --- | --- | --- |
+| OpenRouter | `https://openrouter.ai/api/v1` | `QT_OPENROUTER_API_KEY` |
+| OpenAI | `https://api.openai.com/v1` | `QT_OPENAI_API_KEY` |
+| DeepSeek | `https://api.deepseek.com` | `QT_DEEPSEEK_API_KEY` |
+| Anthropic | `https://api.anthropic.com/v1` | `QT_ANTHROPIC_API_KEY` |
+| Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | `QT_GEMINI_API_KEY` |
+| Groq | `https://api.groq.com/openai/v1` | `QT_GROQ_API_KEY` |
+| Mistral | `https://api.mistral.ai/v1` | `QT_MISTRAL_API_KEY` |
+| Custom | `QT_CUSTOM_BASE_URL` | `QT_CUSTOM_API_KEY` |
+
+**Custom** supports compatible Chat Completions and Messages endpoints. Enter an HTTPS base such as `https://example.org/api/v1`. For proxy access set the same address in `QT_CUSTOM_BASE_URL` before startup. The proxy rejects a mismatch. For private IPs or localhost use **Local LLM**.
+
+In Bash, enter the key without displaying it or saving the value in command history. Unset the variable after stopping the server.
+
+```bash
+read -rs -p "OpenRouter API key: " QT_OPENROUTER_API_KEY
+export QT_OPENROUTER_API_KEY
+uv run --project proxy proxy/proxy.py --moex-proxy
+unset QT_OPENROUTER_API_KEY
+```
+
+### Connecting to a model on this computer or the LAN
+
+Choose **Local LLM**. When running locally with `uv run --project proxy proxy/proxy.py` or `npm start` and the `/v1` path, leave **Auto** selected. For GitHub Pages, configure browser access on the model server. See [Local LLMs and CORS](#local-llms-and-cors) for API addresses, six server configurations and connection checks.
+
+**Image support.** Under **AI → ⚙ → Model and provider → Image support**, the default is **On · Text and images**. If your model supports vision, Trading Buddy can request a screenshot of the active chart or a background chart for another symbol or timeframe with `capture_chart`. Each screenshot requires your approval. For a text-only model, choose **Off · Text only** and select **Save and return**. Screenshots become unavailable to the model. Candle data and indicator values remain available in modes with tools. The setting persists in this browser and leaves external WebMCP permissions unchanged.
+
+### Markdown in chat
+
+The message field shows your original text. Markdown formatting appears in the chat after you send the message. Press **Shift + Enter** for a new line and **Enter** to send.
+
+Chat formats your messages and displays model replies as they arrive. It supports headings, lists, quotes, tables, **bold**, *italics*, HTTP and HTTPS links, inline code and code blocks. HTML appears as text. External Markdown images do not load. Commands including `/js` use the original text without formatting.
+
+### Chat sessions
+
+Click **Chats** on the left below the Trading Buddy header. Each row shows the chat name, the symbol and timeframe active when the last request was sent, the date, time and model. The current chat is highlighted. Press **Esc**, click the close button or click the area to the right of the list to hide it.
+
+- **Pencil** lets you rename the chat. The initial name comes from the first request. Enter up to 100 characters and press **Enter** or click the checkmark. Press **Esc** to cancel. New messages keep your chosen name.
+
+- **New** starts a separate conversation. Empty chats stay off the list. Select a row to restore the conversation, role, summary and tool results. In long chats, click **Show older messages** at the top to read earlier entries.
+- **Autosave** is on by default. After each reply the browser saves the chat in IndexedDB for this terminal address. After a reload, open **Chats** and select a conversation. Unsent drafts stay in memory.
+- Turn off **AI → ⚙ → Chat history and context compression → Automatically save history** and click **Save and return** to make new chats temporary by default. Existing chats keep their storage mode.
+- **Temporary chat** starts a conversation that disappears when you reload or close the tab. Full terminal exports include temporary conversations.
+- **Bookmark** pins a favorite to the top of the list. Bookmarking a temporary chat saves it in this browser. Removing a bookmark keeps the conversation in history.
+- **Clear history** asks for confirmation before deleting ordinary chats and temporary chats in this tab. Favorites remain available.
+- **Trash** deletes the conversation and its saved copy after confirmation. Download the Markdown file first to keep a separate copy.
+
+Wait for the reply to finish or click **Stop** before switching. The current chart stays open. Reopening a chat does not rerun tools. Switching conversations resets Trading Buddy’s approvals for code execution and timeframe changes. If the model or endpoint has changed, you will be asked to confirm before opening the chat. The next request will share its context with the current model.
+
+### Saving a chat
+
+Click the download icon to the right of the settings gear at the top of the chat. **Download chat as Markdown (.md)** becomes available after the first entry. The file includes original message formatting, collapsed tool calls and their results, chart snapshots, errors and summaries. During a streaming reply, the file includes the text received so far. Unsent drafts stay out of the file.
+
+The file includes the entire selected chat, including messages from before context compression. Check the messages and tool results for sensitive data before sharing the file.
+
+### Loop protection
+
+Open **AI → ⚙ → Loop protection**. Protection and **Streaming** are on by default. Text appears as the server generates it. The terminal checks answer text and separately supplied reasoning for repetitions. Reasoning stays out of the chat. Tools run only after the response is assembled. If your server does not support SSE, turn off streaming. The terminal then checks the completed response.
+
+On the first detection the terminal shows the reason, interrupts the repetition and asks the model to change approach. A second detection stops the turn. **Stop** interrupts streaming and cancels pending retries. Completed actions remain in effect. Counters apply to one user message in the built-in chat.
+
+| Setting | Default | Behavior |
+| --- | --- | --- |
+| Identical calls | 3 | Blocks the third consecutive call with the same name and arguments before execution. JSON key order does not matter. |
+| Identical errors | 3 | Detects three consecutive identical tool errors. Success resets the count. |
+| Text copies | 4 | Counts consecutive copies of a fragment, including the first occurrence. |
+| Min. characters | 50 | Minimum fragment length. Also checks for a full match with the previous answer of at least this length. |
+| A/B cycles | 3 | Blocks the final B in A B A B A B. |
+| Model retries | 2 | Up to two additional generation attempts per turn for temporary failures, empty responses or broken streams. Zero disables retries. |
+| Timeout (s) | 600 | Maximum time per generation attempt, including the full response stream. |
+
+Retries reuse completed tool results. Denied permission and output token limits do not trigger automatic retries. **Calls** under **Context and output** still limits the whole turn. Timeout and retries remain active with protection off.
+
+The detector looks for literal repetitions. Templates and repetitive tables can trigger false positives. Increase thresholds if needed. Verify meaning and factual accuracy separately.
+
+### Chat commands
+
+Type `/` at the start of a message. Click a command or use **↑** and **↓** to select one. **Enter** runs the selection, **Tab** completes it and **Esc** closes the list. The terminal handles commands locally and keeps them out of the conversation history.
+
+| Command | Action |
+| --- | --- |
+| `/compress` | Summarize older messages now, even when automatic compression is off. If all messages are in the part of the conversation you chose to keep, the terminal shows a hint. |
+| `/reasoning` | Open the list of reasoning levels. A check mark identifies the current level. |
+| `/reasoning xhigh` | Set and save the level for future requests. ChatGPT levels depend on the model. For other server profiles choose from `low`, `medium`, `high`, `xhigh`, `max` and `server` (server default). |
+| `/search MOEX ISS` | Find links via DuckDuckGo without calling the model. The default is five per page. |
+| `/fetch https://example.com/` | Read a page in the panel without sending it to the model. |
+| `/tables https://www.w3schools.com/html/html_tables.asp` | View HTML tables from a page. |
+| `/js return 6 * 7;` | Run JavaScript locally without sending code or output to the model. |
+| `/python --bars=100 print(df.tail())` | Show the last rows of the local candle DataFrame. Enable Python first. |
+
+### Web search with DuckDuckGo
+
+Type `/search` followed by a query of up to 300 characters. Press **Enter** to send the query to DuckDuckGo. The terminal shows titles, domains and snippets. Click a title to open the page in a new tab. Direct search results stay in the panel and are excluded from model requests.
+
+To have Trading Buddy use search results, choose **Analyst**, **Agent** or **Developer** and ask a question such as “Search the web for MOEX ISS documentation and cite the sources.” The `web_search` tool is also available through WebMCP. Review the query before approving each call. DuckDuckGo and the configured proxy can read the query, so keep personal details and keys out of it. The agent receives up to 10 results (5 by default) with snippets only. The tool is unavailable during replay.
+
+The search route is available with **npm start** in either edition and with `uv run --project proxy proxy/proxy.py` in the browser edition. Restart the server after updating. On **GitHub Pages**, open **Settings → Data sources and proxy**, enter a trusted HTTPS proxy, select **DuckDuckGo** and save. The proxy must allow GET requests to `https://html.duckduckgo.com/html/` with the `q` parameter, return the original HTML and allow CORS for the terminal origin.
+
+Search depends on DuckDuckGo's HTML layout. If a proxy is missing, the service limits requests or asks for a verification step, select **Open in DuckDuckGo** on the search card.
+
+### Web settings and cache
+
+Open **AI → ⚙ → Web Search · Web Fetch** and choose **Save and return** after editing. Commands, Trading Buddy and WebMCP share these settings.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| Results | 5 | From 1 to 10 per page. **Show more** displays the next batch of unique links, up to five pages. |
+| SafeSearch | Moderate | Choose strict filtering or turn the filter off. |
+| Region, language | Auto | For example, `us-en` and `en`. The language is a preference sent via an HTTP header. |
+| Period | Any time | Past day, week, month or year. The search provider handles region, date and safety filters. Check publication dates at the source. |
+| Search domains | All sites | Up to five comma-separated domains without a protocol or path, e.g. `moex.com, cbr.ru`. The terminal checks every result against these domains and their subdomains. |
+| Interval | 2 s | Minimum time between web request starts in this tab, from 0 to 10 seconds. |
+| Retries | 2 | From 0 to 3 retries on network failures, timeouts and HTTP 502, 503 or 504. No automatic retries for HTTP 429 or DuckDuckGo challenges. |
+| Cache | On | Search results last 5 minutes, page text and tables 15 minutes. Set each lifetime from 1 to 60 minutes. |
+
+Cards show the retrieval time. **Refresh** requests fresh data. **New**, reloading the tab and changing web settings clear the in-memory cache. Errors stay out of the cache. Error cards include the error code, HTTP status, attempt count and suggested wait when available. The proxy must forward search parameters `q`, `kl`, `kp`, `df`, `s`, `dc` and `vqd`. Forward `Accept-Language` for language preferences.
+
+### Reading pages with Web Fetch
+
+Type `/fetch` followed by a public HTTPS URL or click **Read** under a DuckDuckGo result. The terminal shows the title, link and first 12,000 characters. **Read more** uses the cached page while it is available. Positions may shift if the page changes after a reload. The command and buttons work without a model.
+
+For analysis, choose **Analyst**, **Agent** or **Developer** and ask “Read https://example.com/ and summarize it.” Trading Buddy can also find a source with `web_search` and request its text with `web_fetch`. Each fetch by Trading Buddy or a WebMCP agent requires approval. Review the URL and query parameters. Keep keys and tokens out of URLs. The agent tool is disabled during replay.
+
+Restart the local server after updating. It reads up to 2 MiB from public HTTPS domains over IPv4 on port 443. It checks the site's certificate, omits cookies and model credentials, and blocks redirects. Use the final URL if a page redirects. Supported formats include HTML, plain text, Markdown, CSV, JSON and XML. Page scripts do not run, so dynamic content may be missing. PDFs and pages requiring sign-in are unsupported.
+
+On **GitHub Pages**, open **Settings → Data sources and proxy**, set a trusted HTTPS proxy and select **Web Fetch** separately from DuckDuckGo. The proxy sees the URL and response. It must validate destinations at connection time, block local networks and redirects, return UTF-8 text with the original content type and allow CORS for the terminal origin.
+
+All three web tools accept `refresh: true` to bypass the cache. A successful response includes `cached` and a retrieval `timestamp` in Unix milliseconds. Network failures report `error`, `message`, `provider`, `attempts`, `retryable` and, when available, `status` and `retryAfter` in seconds.
+
+### Extracting tables
+
+Type `/tables` and a public HTTPS URL or select **Tables** on a page card. Choose a table by caption and size. Scroll sideways to see more columns or click **More rows**. Values remain strings with their original decimal separators and units. Merged cells expand across rows and columns.
+
+The terminal reads up to 20 HTML tables with up to 500 rows including headers, 40 columns and 400 characters per cell. The combined budget is approximately 250,000 characters. Extraction uses the HTML before scripts run. Trading Buddy and WebMCP calls require approval even for cached data.
+
+### Python sandbox
+
+**Python is off by default.** Open **AI → ⚙ → Python sandbox**, choose **On** and click **Save and return**. The `run_python` switch under **Tools** controls the same setting. Open **Python · Data analysis** in a new chat. All ten prompts are visible even when Python is off. The **Settings** button in the group opens the Python switch directly and keeps your selected prompt in the input field.
+
+Examples cover return distributions, volatility, drawdowns, an hourly heatmap, volume spikes, FFT, autocorrelation, scenario simulation, EMA strategy testing and a reusable Bollinger Bands script. All examples use the default NumPy, Pandas and Matplotlib packages.
+
+The initial download requires internet access and HTTPS or localhost. The first run or **Download** button fetches Pyodide, NumPy, Pandas and Matplotlib from jsDelivr (about 23 MB of traffic). The browser verifies the files and saves them in a separate cache if space permits. **Clear cache** removes these files. You can also select SciPy, scikit-learn and statsmodels. Import these optional packages explicitly in your code.
+
+**Manual use.** Type a command in the chat. The code and output stay local. Use **Shift+Enter** for new lines and **Enter** to run.
+
+```python
+/python --bars=200
+print(symbol, tf, len(df))
+print(df.close.describe())
+r = df.close.pct_change().dropna() * 100
+plt.hist(r, bins=20)
+plt.xlabel("Return (%)")
+plt.show()
+```
+
+- The sandbox imports `numpy as np`, `pandas as pd` and `matplotlib.pyplot as plt`. Chat shows printed text, the last expression and the current Matplotlib figure (one PNG up to 1 MiB). Use `plt.subplots()` for multiple plots.
+- `df` holds up to the requested number of recent candles, oldest first. Columns are `time` (UTC seconds), `open`, `high`, `low`, `close` and `volume`. Without `--bars` the DataFrame is empty. Buddy settings control the candle limit.
+- Each run uses a fresh isolated Web Worker. Variables and files are discarded. Python has no access to the terminal page or network, even when JavaScript networking is enabled. Installing packages from the internet is unavailable. The execution limit defaults to 60 seconds, adjustable from 5 to 180 seconds, excluding download and startup. Click **Stop** to interrupt execution.
+
+**With Trading Buddy.** In **Analyst**, **Agent** or **Developer**, ask “Use run_python to compare volatility on 5m and 1h with 300 candles each and plot the results.” The tool accepts `code`, `barCount`, `symbol`, `tf` and `timeframes`. Multiple intervals are available as `frames["5m"]` and `frames["1h"]`. The `df` variable holds the `tf` interval or the first requested one. Replay restricts data to the active chart through the current candle.
+
+Review the code and candle count before approving. The model receives text output and, when image support is enabled, the generated plot. External WebMCP agents receive both text and any PNG. Approve once or allow subsequent calls in the chat. WebMCP has a separate grant covering all connected agents. Click **Revoke** beside **Python auto-run** to restore individual prompts. Turning Python off clears both grants.
+
+### JavaScript sandbox
+
+**With Trading Buddy.** In **Analyst**, **Agent** or **Developer** mode, ask “Use run_javascript to calculate the average close of the last 20 candles.” Review the code, chart, candle count and time limit in the approval dialog. The requesting agent receives the result, including console output.
+
+- **Deny** cancels the run.
+- **Allow once** runs only the displayed code. The next call requires approval again.
+- **Allow all in this chat** runs this and subsequent JavaScript calls without further prompts. Trading Buddy can run different code and read candles for other symbols and timeframes. Starting a **New** chat or changing the model or API address resets this permission.
+
+Select **Revoke** next to **JS auto-run** above the chat to restore individual prompts. Use **Stop** to interrupt Trading Buddy's current calculation. **Allow all for WebMCP** grants separate permission to all connected WebMCP agents. Changing the WebMCP access level or disabling WebMCP resets that permission. Reloading the page or changing sandbox network settings resets both permissions.
+
+**Manually.** Type `/js` followed by your code in the message field. **Enter** runs it immediately. For example, `/js --bars=20 return bars.reduce((sum, b) => sum + b.close, 0) / bars.length;` averages up to 20 of the latest available closes. Without `--bars`, `bars` is empty. Use `console.log()` for intermediate values and `return` for the result. Top-level `await` works. Use the stop button to cancel a calculation. Stopping or encountering an error restores your code in the input field.
+
+`bars` contains copies of active chart candles, oldest first. Each candle has `time` (UTC seconds), `open`, `high`, `low`, `close` and `volume`. Replay includes data only through the current candle.
+
+Each run gets a fresh Web Worker inside an isolated frame. It has no access to the terminal page, site storage or indicator APIs. State is discarded after each run. The default timeout is 10 seconds. Output is capped at 8,192 characters. There is no separate memory limit.
+
+**Network access is off by default.** Under **AI → ⚙ → JavaScript sandbox → Network access**, select **On**, read the warning, choose **Enable network**, then **Save and return**. The setting persists in this browser for `/js`, Trading Buddy and WebMCP. The **JS online** badge shows when access is active. Replay always disables network access.
+
+**Risk of data exposure.** Code can include candles, strategy parameters or secrets in a request URL. The site and proxy can see that URL. A malicious page may trick the model into sending private information. Review the code and the complete URL, including query parameters.
+
+Leave **Trusted domains** blank to approve every request. You can list up to five exact hostnames separated by commas, such as `iss.moex.com, www.cbr.ru`. Requests to those hosts skip the URL prompt. Subdomains require their own entries. JS auto-run leaves network permissions unchanged.
+
+Try `/js return (await fetch("https://example.com/")).text();` or use `await response.json()` for JSON. Each run allows up to three public HTTPS GET requests through Web Fetch, with a 2 MiB limit per response. Requests omit cookies and terminal keys, skip caching and never retry automatically. HTTP errors reject the request. On GitHub Pages configure a trusted **Web Fetch** proxy that blocks private addresses and redirects. With networking enabled, manual `/js` commands get 30 seconds. Time spent approving URLs counts toward the limit.
+
+### Context compression
+
+Auto compact is enabled by default under **AI → ⚙ → Chat history and context compression**. At **80%** usage, the terminal asks the selected model to summarize older messages in a separate request. It can start earlier to reserve room for the reply. The terminal checks before sending a prompt and after the agent finishes its response. Tool calls within the current request stay intact.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| Auto compact | On | Turning this off restores the previous behavior of dropping older turns as history fills up. Manual compression remains available. |
+| Threshold (%) | 80 | Context usage that triggers compression. |
+| Summary tokens | 8,192 | Output limit per summary request, capped at one quarter of the context window. |
+| Keep messages | 10 | Recent messages kept verbatim. Each question and reply counts as two. Enter an even number or 0 to summarize everything. If the recent messages alone exceed the budget, the terminal summarizes additional pairs. |
+
+The meter above the input shows context usage from the last request. **≈** indicates an estimate, for example immediately after compression. Type `/compress` to start early.
+
+Expand **Messages summarized** to review the notes. They can include symbols, timeframes, indicator settings, findings and open tasks. The model may miss details. Earlier messages remain visible in the chat. Future requests include the summary and recent turns. Subsequent compression updates the previous notes. The summarizer has no tools. Cancellation or an error preserves the previous history. Each chat has its own conversation history and notes.
+
+### Modes and examples
+
+The chat initially shows 42 examples in eight groups. Each new chat opens the first enabled group with visible prompts. Click another group heading to see its buttons.
+
+Click a short title to insert the full prompt. You can edit it before sending. Each built-in button shows the minimum mode. If the current mode lacks the required tools, Trading Buddy switches to that mode. Otherwise your current mode stays active. Disabled tools remain off and their names appear above the input. Enable Python in settings before using the Python examples. You still send the message and approve actions yourself. To see the examples again, click **New**. This clears your current conversation.
+
+Under **Chart actions**, click **Draw support and resistance levels**, review the message and send it. Check the symbol, timeframe and price. **Allow once** approves one drawing. **Allow drawing in this chat** lets Trading Buddy add levels, trendlines and zones on any active chart until you change chats or reload the page. Click **Revoke** next to **Drawing · AI** above the conversation to stop automatic drawing. WebMCP has a separate grant for all connected agents until WebMCP disconnects or the page reloads. New lines preserve existing drawings. For manually typed requests, select **Agent** or **Developer**. In **Tools**, check that `draw_horizontal_line` for levels, `draw_trendline` for trendlines and `draw_zone` for zones are enabled.
+
+**Drawing styles for Trading Buddy and WebMCP**
+
+Pass `price` to `draw_horizontal_line`. For `draw_trendline` (alias `draw_line`) and `draw_zone`, supply two anchors with `from`, `price1`, `to`, `price2`. Use UTC Unix seconds within the chart history, earlier point first. All style fields are optional.
+
+| Field | Value |
+| --- | --- |
+| `kind` | `support` green, `resistance` red, `neutral` orange. Without a preset, trendlines are blue, levels and zones orange. |
+| `color` | A `#RRGGBB` color overrides `kind`. |
+| `width` | Line or border width in pixels. Supply an integer from 1 to 5. Default 1.5 px. |
+| `style` | `solid` (default), `dashed` or `dotted`. |
+| `opacity` | Integer from 0 to 100 percent. Default 100. Zone fill uses 12% of the specified opacity. |
+| `label` | Single-line caption of up to 80 characters. Horizontal levels retain the price on the right. |
+
+Try asking “Draw solid green support and dashed red resistance. Label both levels. Mark the consolidation zone with a dotted orange border.”
+
+Sample arguments for `draw_horizontal_line` at a specified price
+
+```json
+{"price":285.5,"kind":"support","color":"#22c55e","width":2,"style":"dashed","opacity":90,"label":"Support"}
+```
+
+| Mode | Capabilities | Sample prompt |
+| --- | --- | --- |
+| Chat | Conversation and HowTo without chart access | Explain how EMA and Super Smoother differ |
+| Analyst | Read data and perform calculations | Estimate the dominant cycle and phase. Include the time of the last candle |
+| Agent | Also edit charts and strategies | Add EMA 20 at 1h with a one-bar shift |
+| Developer | Also read source and draft code | Draft an EMA crossover indicator, validate it and open the draft |
+
+### Developing strategies with Trading Buddy
+
+Expand **Strategy development** in a new chat. Use **Analyst** to read rules, validate a strategy and request a report. Choose **Agent** or **Developer** to edit and save drafts. You can edit each sample prompt before sending.
+
+1. Ask “Open an EMA 9/21 crossover in the tester. Use a 2% stop and a 0.1% fee per side.” Trading Buddy can check the JSON with `validate_strategy`. It checks rules, inputs and indicator outputs. Request a historical test separately.
+2. Before approving `create_strategy`, compare the proposed settings with the current draft. Approval replaces that draft and clears the previous test results. Save earlier edits first if you need them.
+3. Ask “Add a time exit after 20 bars. Keep all other settings.” The `update_strategy` tool applies `changes` to the current draft or a copy of the selected strategy. Each supplied field replaces the entire previous field, including rule arrays and the `indicators` object. The saved original stays unchanged.
+4. Ask “Report on the current draft over the last 1000 bars and review the first 10 trades.” The `get_strategy_report` tool recalculates on the active chart’s displayed bars up to the replay cursor. Set `bars` from 50 to 3000. Results include the actual range, settings, statistics and chronological trades with prices, timestamps and exit reasons. Set `limit` from 1 to 100 trades per page, default 20. For the next page, pass `nextOffset` as `offset` and keep the other inputs unchanged. A value of `null` marks the end.
+5. Ask “Save the current draft as EMA 9–21.” The `save_strategy` tool shows the name and rules for separate confirmation. To replace a saved strategy, explicitly request an overwrite (`overwrite: true`) and approve it. If the underlying data changes during approval, request the action again.
+
+`list_strategies` returns separate lists of saved names and built-in presets. Without arguments, `get_strategy`, `validate_strategy` and `get_strategy_report` use the current draft, including manual edits. Supply `name` for a saved strategy or `preset` for a built-in template. Validation and reports also accept inline rules in `strategy`. Calling `run_backtest` without arguments still selects the EMA 9/21 preset.
+
+Tools support up to six built-in indicators and eight conditions per entry or exit group. Custom JavaScript and drawn lines are unsupported in these rules. For lower-timeframe fills (`intrabar: "magnifier"`), run the test in the tester itself. Differences in replay position, chart type, history range or execution settings can change results. These tools do not place orders.
+
+### Copying from chat
+
+Click the two-sheet icon in the upper-right corner of your message or a completed reply to copy the original Markdown, including links. Code blocks and tables have their own copy icons in the upper-right corner. Code copies without Markdown fences. Table columns are separated by tabs so you can paste them into a spreadsheet.
+
+Expand a tool call to copy its arguments, output, JavaScript code, page text or a search result with its link. The button copies the displayed excerpt, including rows outside the scroll area. Browsers that support writing images to the clipboard can also copy chart snapshots as PNG. A brief **✓** confirms success.
+
+### Prompt collection
+
+Open **AI → Buddy settings → Prompt collection** to customize the buttons at the start of a chat. **Role prompts** controls system instructions separately.
+
+1. Choose a group. The number beside its name counts available buttons. Click **Rename** to edit the name.
+2. Click a prompt row with a pencil. The first line labels the button, and clicking it inserts the full text. Select a suggested mode for the hint. Edited prompts and user-created prompts keep the current mode.
+3. Uncheck a prompt or **Show group** to hide buttons. Re-enabling a group preserves individual prompt selections.
+4. Click **+ Group** to create a section. **+ Prompt** adds an entry to the selected group, including a built-in group. Empty groups appear only in settings. Deleting your own prompt or a group with its contents requires confirmation in the editor.
+5. **Reset prompt** restores the original text and suggested mode and enables the button. **Reset group** restores one built-in group. **Reset built-ins** restores all eight default groups and 42 prompts. Resets keep your groups and added prompts.
+6. Click **Save and return**. Changes are stored in this browser for the current terminal address. Custom text stays as written when you switch languages. Unchanged defaults follow the interface language. Editing the collection preserves your conversation. To see the buttons again after sending a message, start a new chat.
+
+### Role prompts
+
+Open **AI → Buddy settings → Role prompts**. All four roles share a default prompt. It gives Bormotunchik a friendly tone with occasional gentle humor and asks him to distinguish facts from hypotheses, explain disagreements and flag risks. A custom prompt replaces this default for the selected role.
+
+1. Choose a role. This leaves the current chat mode unchanged.
+2. Edit **System prompt**. You can keep the original and append your own instructions. For Analyst, try “Start with a short conclusion. Then compare indicator signals in a table by timeframe and flag conflicts.”
+3. Edit other roles if needed. A dot next to a role marks a custom prompt.
+4. Click **Save and return**. Trading Buddy uses the current role’s prompt from your next message onward. Your chat history stays intact.
+
+**Reset role** restores the selected role’s default. **Reset all roles** restores all four defaults. Click **Save and return** to apply the reset. Saving an empty field also restores the default for that role.
+
+Prompts stay in this browser and can contain up to 16,000 characters per role. The model receives the text, so keep passwords and keys out of it. Expand **Instructions added automatically** to see how the terminal describes available tools and data handling. These instructions update with each request. Editing a prompt leaves tool permissions and approval requirements unchanged.
+
+### Choosing AI tools
+
+Open **AI → Tools**. Select a name to inspect its description and parameters. Use the switch on the right to turn a tool off or back on. Changes take effect immediately and persist in this browser.
+
+Ask Trading Buddy, for example, “How do I shift an hourly indicator by one hour? Link to the HowTo section.” Models with tool support can consult the guide in every mode. Click the link in a reply to open the corresponding section inside the terminal.
+
+| Tool | Purpose |
+|---|---|
+| `get_help_contents` | List chapters or the subsections of a chapter. |
+| `search_help` | Find excerpts by keywords, synonyms and function names such as `ta.ema`. |
+| `read_help_section` | Read a section in pages, including tables and code examples. |
+
+Search runs locally in the browser. The first lookup builds an index for the requested language in tab memory. You can ask for Russian or English. The model receives the results of its tool calls. No external search service is required.
+
+- The button counts the tool names available to the model in the current mode. **Chat** offers only the three help tools. You can disable each individually across all modes.
+- Settings apply to Trading Buddy and WebMCP. Additional tools available to external agents appear under **WebMCP only**. Manual commands `/js`, `/search`, `/fetch` and `/tables` remain available.
+- Disabled tools are omitted from model requests. Enabling a tool respects existing mode and approval requirements. Disabling any drawing tool clears the shared drawing permission. Disabling `run_javascript`, `run_python` or `set_timeframe` clears that tool’s session permissions.
+- Each tool shares a switch with its alias. The two pairs are `update_indicator` and `set_indicator_settings`, and `draw_trendline` and `draw_line`.
+
+Tool calls in the chat are collapsed by default. Select a call’s heading to see its details and result. Chart changes, screenshots, alerts, watchlists and source access require approval by default. Check the requester, symbol and arguments. Linked charts follow terminal synchronization settings.
+
+### Timeframe permissions
+
+In **Agent** and **Developer** modes, the `set_timeframe` prompt shows the current symbol, current timeframe and requested timeframe.
+
+- **Deny** leaves the chart unchanged.
+- **Allow once** approves only the current switch.
+- **Allow all in this chat** lets Trading Buddy change the timeframe of any active chart until you start a new chat or reload the page. Changing the model or API address also clears this permission.
+
+**Allow all for WebMCP** grants separate permission to all connected WebMCP agents. Disconnecting WebMCP, changing its access level or reloading the page clears that permission.
+
+Select **Revoke** next to **Timeframe changes · AI** or **Timeframe changes · WebMCP** above the chat to restore individual prompts. The chart keeps its current timeframe. JavaScript, symbol changes and other actions keep their own permissions.
+
+### WebMCP for an external agent
+
+Choose an access level under **AI → ⚙ → WebMCP**. Once enabled, a browser agent with WebMCP access can retrieve market data, calculations, the tester draft and saved strategies without individual prompts. No local model configuration is needed. Select **Off** to revoke access. Reloading the page also disables WebMCP. If the menu is disabled, check browser support for WebMCP. Experimental Chrome builds may require `chrome://flags/#enable-webmcp-testing`.
+
+### Indicators in AI context
+
+When you send a message in **Analyst**, **Agent** or **Developer**, the terminal automatically includes the active chart’s visible indicators. The model receives names, parameters, timeframes, shifts, defined levels and up to five recent readings. If space is limited, the snapshot is shortened and marked incomplete. It is refreshed for each request and kept out of conversation history. **Chat** receives no chart data.
+
+- **Displayed values.** `get_chart_context` returns chart details and an `indicators` array. Use `limit` for 1–50 recent rows per indicator, default 5. If a 5m chart displays a 1h indicator, each row corresponds to a five-minute bar and includes the hour-based shift.
+- **Independent calculations.** `get_multi_timeframe` returns `series[].indicators` for each requested interval. With `{"timeframes":["5m","1h","1D"],"limit":300,"indicatorLimit":5}` it recalculates each visible indicator using up to 300 recent candles per interval and returns five rows per indicator. The `indicatorLimit` range is 1–50. The calculation keeps the inputs, data source and shift measured in bars of the requested interval. The original indicator timeframe is `chartTf` and the calculation interval is `tf`. Results may differ from the chart if the interval or history length differs.
+- **Errors.** Missing history, unavailable sources and calculation failures produce an `error` and a notice in the chat. Other results remain available. Running custom indicators again requires approval of the listed scripts. If you decline, independent built-in calculations still run.
+- **Controls.** Disable `get_chart_context` under **AI → Tools** to stop automatic snapshots. Disabling `get_active_indicators` also excludes automatic indicator lists from multi-timeframe analysis. `get_indicator_values` controls access to displayed values and `calculate_indicator` controls recalculation.
+
+### Multi-timeframe analysis
+
+In **Analyst** mode, compare several intervals while keeping your current chart open. For example, on a five-minute chart ask
+
+> Compare the current symbol on 5m, 1h and 1D using 300 bars each. Analyze every visible indicator on each interval with its current settings. Compare the readings with price and volume and highlight conflicting signals or unavailable values. Keep the open chart unchanged.
+
+The current symbol is the default. Set `symbol` to a qualified name such as `MOEX:SBER` to use another instrument. Use intervals such as `5m`, `1h` and `1D`. For the active symbol and interval the tools use displayed bars, including chart transformations. Other combinations use provider candles. In replay only the active combination through the replay cursor is available.
+
+- **Candles.** Call `get_multi_timeframe` with `{"timeframes":["5m","1h","1D"],"limit":200}`. Request up to six distinct intervals. The configured candle limit applies per interval. Omitting `limit` requests up to 200 bars per interval within that limit. The `series` array contains `tf` and either `candles` or `error` for each interval. Successful results remain available if another interval fails.
+- **Indicators.** Call `calculate_indicator` with `{"id":"ema","params":{"length":50},"tf":"1h","bars":500,"limit":10}`. The `bars` argument sets input history including warm-up and defaults to the configured candle limit. The `limit` argument selects the latest 1–500 output rows and defaults to 10. Volume profiles report POC and value area boundaries. VPVR uses the requested history as its range. Discover IDs and inputs with `list_indicators` and `get_indicator_info`. Running an installed custom indicator requires separate approval. Its code runs in the terminal outside the sandbox. Approve only trusted scripts.
+- **Images.** With no arguments `capture_chart` captures the active chart including indicators. A different `symbol`, a different `tf` or an explicit `limit` renders a temporary UTC candlestick and volume chart without drawings or indicators. Try `{"tf":"1D","limit":120}`. You can select 1–500 bars, with a default of 150. Each capture requires approval.
+- **JavaScript.** For `run_javascript` set a positive `barCount` and request up to six intervals. Each interval can use up to 5,000 candles within the AI candle limit. Access hourly candles through `barsByTf["1h"]`. The `bars` array uses `tf` or the first requested interval. The terminal preloads the data even when sandbox networking is off. A failed data request stops the script from running. These example arguments return the last close for each interval
+
+```json
+{
+  "symbol": "MOEX:SBER",
+  "timeframes": ["5m", "1h", "1D"],
+  "barCount": 200,
+  "code": "return Object.entries(barsByTf).map(([tf, xs]) => [tf, xs.at(-1).time, xs.at(-1).close])"
+}
+```
+
+### Tool reference
+
+| Group | Names |
+| --- | --- |
+| Chart and bars | `get_active_chart`, `get_chart_context`, `get_candles`, `get_visible_candles`, `get_multi_timeframe`, `capture_chart` |
+| Market | `search_symbols`, `get_quotes`, `scan_market`, `get_watchlist`, `get_alerts`, `get_news`, `get_financials` |
+| Web search | `web_search` requires `query`. Optional fields include `limit` (1–10), `page` (1–5), `domains` (array), `region`, `language`, `timeRange` (all/day/week/month/year), `safeSearch` (moderate/strict/off). Pass `nextPage` as `page` with the same filters and limit to continue. |
+| Tables | `extract_tables` accepts `url`, `table` (starts at 1), `offset` (starts at 0) and `limit` (1–50, default 20). Returns a list of tables, `columns`, `rows` and `nextOffset`. |
+| JavaScript | `run_javascript` takes `code` (up to 16,000 characters), optional `symbol`, `tf`, `timeframes`, `barCount` (default 0) and `timeout_ms` (100–30,000, default 10,000). Returns output text in `content`, an `isError` flag and the actual `barCount`. |
+| Read a page | `web_fetch` accepts `url`, optional `maxChars` (1,000–30,000) and `offset` (starts at 0). Pass the returned `nextOffset` as `offset` to continue. A value of `null` marks the end. |
+| Indicators | `list_indicators`, `get_indicator_info`, `get_active_indicators`, `get_indicator_values`, `calculate_indicator` |
+| Ehlers DSP | `get_dominant_cycle`, `get_cycle_spectrum`, `get_cycle_phase`, `get_hurst_coefficient`, `analyze_market_regime` |
+| Research | `run_backtest`, `compare_strategies`, `optimize_parameters`, `run_walk_forward`, `run_monte_carlo` |
+| Strategy development | `list_strategies`, `get_strategy`, `validate_strategy`, `create_strategy`, `update_strategy`, `save_strategy`, `get_strategy_report` |
+| JavaScript | `validate_js_strategy`, `get_js_strategy`, `create_js_strategy`, `update_js_strategy`, `run_js_strategy`, `optimize_js_strategy` |
+| Chart edits | `open_symbol`, `open_tab`, `set_timeframe`, `set_visible_range`, `add_indicator`, `update_indicator` (alias `set_indicator_settings`), `remove_indicator` |
+| Drawings | `draw_horizontal_line`, `draw_trendline` (alias `draw_line`), `draw_zone` |
+| Code | `get_indicator_source`, `validate_indicator`, `create_indicator`, `update_indicator_source` |
+
+Times are UTC Unix seconds. Active bars reflect the chart type and replay position. Live quotes and candles for other charts are blocked in replay.
+
+Set **Candle limit** under **AI → Buddy settings → Context and output**. The default is 3,000 candles per call. Enter a value from 1 to 10,000. The browser saves this setting for Trading Buddy and WebMCP. `get_candles` and `get_visible_candles` request the configured maximum when `limit` is omitted. For a smaller sample, ask for a specific count, such as 200 candles per timeframe.
+
+- `get_candles` reads the most recent candles from the active chart’s loaded history. For a different symbol or timeframe it requests history from the provider. Fewer candles may be available.
+- `get_visible_candles` returns only candles in the chart viewport.
+
+Trading Buddy sends column names once, followed by rows of time, open, high, low, close and volume. The 128,000-character cap for text results does not apply to these rows. Large samples can exceed the model’s context window, especially across multiple timeframes.
+
+The scanner compares percentage changes for up to 12 symbols. Strategy tests use up to 3,000 displayed bars. Choose candlesticks for untransformed prices. Comparison runs preset strategies. Other checks also accept JSON rules with built-in indicators, entries and exits. Optimization ranks nearby settings by in-sample Sharpe. The Hurst regime label is a heuristic.
+
+Call `validate_indicator` without arguments for a template and the available `ta` helpers. With code, it checks syntax and literal metadata in the default export. Review the calculations and code safety manually. Create and update open an unsaved draft without running it. Save or discard earlier edits first. Review all code before saving, particularly on the server edition where custom JavaScript can access local files.
+
+## Local LLMs and CORS
+
+**If the terminal and model run on the same computer**, start `uv run --project proxy proxy/proxy.py` or `npm start` in the terminal folder, open the printed local URL and leave the connection on **Auto**. For the standard `/v1` path, requests use the built-in proxy. You can leave the model server's CORS settings unchanged.
+
+**If you opened the terminal on GitHub Pages**, your browser sends requests to the local model. Choose **Direct** or **Auto** and configure the model server below. Starting `proxy/proxy.py` in another window leaves the GitHub Pages tab on its direct route.
+
+### Terminal settings
+
+1. Start the model server. Under **AI → ⚙ → Model and provider**, choose **Local LLM** for any of the six servers and select **OpenAI · Chat Completions**. Servers supporting `/v1/messages` can also use **Anthropic · Messages**.
+2. Enter the **Base URL** with the actual server port. The terminal appends `/models`, `/chat/completions` or `/messages`. Assign different ports to servers listening on the same IP at the same time.
+
+| Server | Example Base URL | Where to allow browser requests |
+| --- | --- | --- |
+| llama.cpp | `http://127.0.0.1:8080/v1` | `--cors-origins` in `llama-server` |
+| LM Studio | `http://127.0.0.1:1234/v1` | **Enable CORS** or `--cors` |
+| Ollama | `http://127.0.0.1:11434/v1` | `OLLAMA_ORIGINS` |
+| Strata | `http://127.0.0.1:8080/v1` | `cors_origins` in the engine server profile |
+| Basalt | `http://127.0.0.1:8080/v1` | `cors-origin` in the `server` block |
+| Maya | `http://127.0.0.1:8080/v1` | `cors_origins` in the model profile |
+
+3. Choose a **Connection** mode. The text below the selector shows the route for the current address.
+
+| Mode | Request route |
+| --- | --- |
+| **Auto** | Uses the built-in proxy when the terminal is served locally on `127.0.0.1` or `localhost` by the terminal server and the API path is `/v1`. GitHub Pages, plain static hosting and custom paths use direct requests. Errors do not trigger an automatic route change. |
+| **Direct** | Sends requests from the browser to the model server. The browser checks CORS when the scheme, host or port differs between the page and the API. |
+| **Proxy** | Requires the local terminal page and its built-in proxy. It handles `/v1/models`, `/v1/chat/completions` and `/v1/messages` independently of the market data proxy. |
+
+4. Enter the API key if required. Changing the address clears the key field. Click **Load models**, select an ID or enter it manually if the server does not list models. Click **Save and return**. Send a short message in **Chat** mode to verify that the server accepts generation requests as well.
+
+**Model on another computer.** Use its private IP, for example `http://192.168.1.50:11434/v1`. The address `127.0.0.1` always refers to the machine sending the request. Supported hosts include `localhost`, loopback addresses, private IPv4 addresses (10.x.x.x, 172.16.x.x–172.31.x.x and 192.168.x.x) and IPv6 ULA such as `https://[fd00::50]:8443/v1`. Other hostnames are unsupported in Local LLM. Configure the model service to listen on its LAN address and restrict incoming connections to the required computers. Use authentication and HTTPS with a trusted certificate. Plain HTTP exposes messages and the API key in transit.
+
+### Which origin to allow
+
+Open the developer console in the terminal tab and run `location.origin`. Copy the result without a path or trailing slash. The allowed origin identifies the terminal page. The API address belongs in **Base URL**.
+
+| Terminal page | Allowed origin |
+| --- | --- |
+| `https://alex-shur.github.io/quant-terminal-browser/` | `https://alex-shur.github.io` |
+| `http://127.0.0.1:4175/` in Direct mode | `http://127.0.0.1:4175` |
+| `http://127.0.0.1:4173/` in Direct mode | `http://127.0.0.1:4173` |
+| `http://localhost:4173/` in Direct mode | `http://localhost:4173` |
+
+Access covers every page on that origin, including other projects on the same GitHub Pages domain. Keep only the addresses you use. For the Python scripts in Direct mode, replace 4173 with 4175 in the examples below. Avoid `*`. CORS controls browser access. Use API authentication and network rules to restrict access to the service itself.
+
+### llama.cpp
+
+For builds supporting `--cors-origins`, add the following options to your usual `llama-server` command. Separate multiple origins with commas. Replace the path to the GGUF file.
+
+```bash
+llama-server -m /path/to/model.gguf --host 127.0.0.1 --port 8080 \
+  --cors-origins "https://alex-shur.github.io,http://127.0.0.1:4173" \
+  --cors-headers "Content-Type,Authorization,anthropic-version,x-api-key"
+```
+
+The special setting `--cors-origins localhost` restricts requests to the same origin, such as the built-in llama.cpp UI. For a terminal on another port, supply the full origin. If `llama-server --help` does not list these flags, use the local **Proxy** or update the build.
+
+### LM Studio
+
+Open **Developer → Server Settings**, turn on **Enable CORS** and check **Server Port**. Enable **Require Authentication** and enter the token in the terminal. **Serve on Local Network** is needed only for other devices. To start the server from the CLI when it is stopped, run the command below.
+
+```bash
+lms server start --bind 127.0.0.1 --port 1234 --cors
+```
+
+The `--cors` switch enables browser access without selecting a specific site. For local terminal use alone, leave CORS off and use **Proxy**.
+
+### Ollama
+
+For a manual start, set the environment variable in the process launching the server. If Ollama already runs as a service, configure that service to avoid starting a second instance.
+
+```bash
+OLLAMA_ORIGINS="https://alex-shur.github.io,http://127.0.0.1:4173" ollama serve
+```
+
+On Linux with systemd, run `sudo systemctl edit ollama.service`. Add the lines below, save the file and run the two commands that follow.
+
+```ini
+[Service]
+Environment="OLLAMA_ORIGINS=https://alex-shur.github.io,http://127.0.0.1:4173"
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl restart ollama.service
+```
+
+On Windows, set `OLLAMA_ORIGINS` in your user environment variables, quit Ollama from the system tray and reopen it. The `OLLAMA_HOST` variable sets the listening address. Leave it unchanged for same-computer use.
+
+### Strata
+
+For **Strata Inference Engine** running from source, open the active `strata-<model>.json`. Add `cors_origins` at the top level alongside `host` and `port`, outside the `args` array. Preserve the rest of the profile and restart the engine server.
+
+```json
+{
+  "cors_origins": ["https://alex-shur.github.io", "http://127.0.0.1:4173"]
+}
+```
+
+This field allows browser requests to `/v1/*`. The Strata desktop app has its own API address and CORS policy. Copy its API URL from the app, check the port and configure a key. The `trusted_origins` setting concerns reverse proxy access.
+
+### Basalt
+
+In a v2 `basalt_config.json`, add the `cors-origin` list inside the existing `server` block. Keep `version`, `models`, `engine` and your other settings. This example shows only the relevant fragment.
+
+```json
+{
+  "server": {
+    "cors-origin": ["https://alex-shur.github.io", "http://127.0.0.1:4173"]
+  }
+}
+```
+
+Restart the server with `bin/basalt serve --config basalt_config.json`. When configuring it from the command line, repeat `--cors-origin` once per origin.
+
+### Maya
+
+Open the active `maya-<model>.json` profile used to launch your model. Add or edit the top-level `cors_origins` field. The example shows just that field. Keep your other model settings.
+
+```json
+{
+  "cors_origins": ["https://alex-shur.github.io", "http://127.0.0.1:4173"]
+}
+```
+
+Restart Maya with that profile. This rule allows access to `/v1/*`. Use the same **Base URL** `http://127.0.0.1:8080/v1` for OpenAI and Anthropic and choose the protocol in the terminal. If the profile sets `api_key`, enter it in the key field.
+
+### Checking CORS and troubleshooting
+
+To test **Direct**, send a preflight `OPTIONS` request from Bash. Replace both addresses with your own. This check requires no key and does not start generation.
+
+```bash
+BASE="http://127.0.0.1:8080/v1"
+ORIGIN="https://alex-shur.github.io"
+curl -i -X OPTIONS "$BASE/chat/completions" \
+  -H "Origin: $ORIGIN" \
+  -H "Access-Control-Request-Method: POST" \
+  -H "Access-Control-Request-Headers: content-type"
+```
+
+Expect HTTP 200 or 204. Check `Access-Control-Allow-Origin` for your origin, `Access-Control-Allow-Methods` for `POST` and `Access-Control-Allow-Headers` for the requested headers. For OpenAI with a key, request `content-type,authorization`. For Anthropic, use `$BASE/messages` and request `content-type,anthropic-version` plus `x-api-key` when using a key. Actual `GET` and `POST` responses must also include `Access-Control-Allow-Origin`.
+
+| Symptom | What to check |
+| --- | --- |
+| The model list loads but the message fails | Open **Network** in developer tools. Check `OPTIONS` and `POST` separately. The model list uses `GET` and may succeed without a preflight. |
+| `403 Local requests only` on `__llm` | Open the local terminal URL printed by `proxy/proxy.py` or Node.js. On GitHub Pages, choose **Direct** and configure CORS on the model server. |
+| `401` or `403` from the model | Check the key, allowed origin and active profile. Restart the correct server after changing settings. |
+| `404` | Check the port, `/v1` path and selected API. |
+| `Failed to fetch` or blocked before `OPTIONS` | Check reachability, certificate trust and the browser's local network permission for the trusted site. Browsers can block HTTP from HTTPS pages. Use trusted HTTPS or open the terminal locally with **Proxy**. |
 
 ## Local API
 

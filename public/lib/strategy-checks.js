@@ -259,17 +259,23 @@ function withParams(strategy, settings) {
   return s;
 }
 
-export function quantChecks(bars, strategy, { mcRuns = 2000, subBars = null } = {}) {
+export function quantChecks(bars, strategy, { mcRuns = 2000, subBars = null, simulate = backtest, parameters, vary = withParams } = {}) {
   const ppy = periodsPerYear(bars),
     ann = Math.sqrt(ppy);
-  const base = backtest(bars, strategy, { subBars });
+  const base = simulate(bars, strategy, { subBars });
   const baseR = perBar(base.equity);
-  const tun = tunables(strategy);
+  const tun = parameters ?? tunables(strategy);
   const MULT = [0.6, 0.8, 1, 1.2, 1.4];
   const axis = ({ base, min = 2, max = Infinity, step = 1 }) => [
     ...new Set(MULT.map(m => Math.min(max, Math.max(min, step * Math.round(base * m / step))))),
   ];
-  const axes = tun.map(axis);
+  const axes = tun.map(p => {
+    if (!parameters) return axis(p);
+    const {base,min = base > 0 ? Math.min(base,p.step) : -Infinity,max = Infinity,step} = p;
+    const delta = Math.max(step,Math.round(Math.abs(base) * 0.2 / step) * step);
+    return [...new Set([-2,-1,0,1,2].map(n => n === 0 ? base :
+      Math.max(min, Math.min(max, Number((base + n * delta).toPrecision(12))))))];
+  });
   const variants = [];
   const grid =
     tun.length === 0
@@ -280,7 +286,7 @@ export function quantChecks(bars, strategy, { mcRuns = 2000, subBars = null } = 
   for (const vals of grid) {
     const settings = tun.map((t, k) => ({ ...t, value: vals[k] }));
     const isBase = settings.every((x) => x.value === x.base);
-    const r = isBase ? base : backtest(bars, withParams(strategy, settings), { subBars });
+    const r = isBase ? base : simulate(bars, vary(strategy, settings), { subBars });
     const ret = perBar(r.equity);
     variants.push({
       values: vals,
@@ -364,7 +370,7 @@ export function quantChecks(bars, strategy, { mcRuns = 2000, subBars = null } = 
 
   // costs
   const stressSlip = Math.max((strategy.slippagePct ?? 0.05) * 3, 0.05);
-  const stressed = backtest(
+  const stressed = simulate(
     bars,
     {
       ...strategy,

@@ -14,6 +14,7 @@ import { INDICATORS, BY_ID, compute } from "../lib/indicators.js";
 import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS } from "../lib/look.js";
 import { initPanels } from "./panels.js";
+import { takeRestoredSession } from "./ai/chat-sessions.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const LAYOUTS = { 1: 1, "2v": 2, "2h": 2, 3: 3, 4: 4, 6: 6, 8: 8, 16: 16 };
@@ -43,6 +44,12 @@ class App {
 
   async init() {
     const state = api.store.read("state", {});
+    let restored;
+    if (state.resumeBackup) {
+      restored = await takeRestoredSession();
+      delete state.resumeBackup;
+      api.store.write("state", state);
+    }
     this.state = {
       layout: "1",
       panes: [
@@ -84,8 +91,8 @@ class App {
     this.tabStrip = mountInstrumentTabs(this);
     this.buildToolbar();
     this.buildDrawbar();
-    this.setLayout(this.state.layout, false);
-    this.panels = initPanels(this);
+    this.setLayout(this.state.layout, false, restored?.panels.views);
+    this.panels = initPanels(this, restored);
     window.addEventListener("pagehide", () => this.flushSave());
     document.addEventListener("visibilitychange", () => { if (document.hidden) this.flushSave(); });
     window.addEventListener("online", () => {
@@ -101,13 +108,14 @@ class App {
 
   // ---------- persistence ----------
   persist() {
+    if (this.restoring) return;
     this.state.panes = this.panes.map((p) => p.tabs.config());
     this.state.active = this.panes.indexOf(this.active);
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => this.flushSave(), 400);
   }
   flushSave() {
-    if (this.saveTimer === null) return;
+    if (this.restoring || this.saveTimer === null) return;
     clearTimeout(this.saveTimer);
     this.saveTimer = null;
     try {
@@ -120,13 +128,17 @@ class App {
     return structuredClone(this.state.drawings[symbol] || []);
   }
   saveDrawings(symbol, items) {
-    this.state.drawings[symbol] = items.map(({ id, type, points, text, color, rr }) => ({
+    this.state.drawings[symbol] = items.map(({ id, type, points, text, color, rr, width, style, opacity, label }) => ({
       id,
       type,
       points,
       text,
       color,
       rr,
+      width,
+      style,
+      opacity,
+      label,
     }));
     for (const p of this.panes)
       if (p.cfg.symbol === symbol && p.drawings.items !== items)
@@ -153,7 +165,7 @@ class App {
   }
 
   // ---------- layout ----------
-  setLayout(layout, save = true) {
+  setLayout(layout, save = true, views) {
     const count = LAYOUTS[layout] || 1;
     this.state.layout = String(layout);
     const grid = $("#grid");
@@ -193,7 +205,8 @@ class App {
       };
       const pane = new ChartPane(this, el, base);
       this.panes.push(pane);
-      pane.load();
+      const view = pane.tabs.restoreViews(views?.[i]);
+      pane.load(view ? { tab: { view } } : undefined);
     }
     [...grid.children].forEach((el) => {
       if (!this.panes.some((p) => p.el === el)) el.remove();
@@ -314,7 +327,7 @@ class App {
         this.toast("Click a drawing first to select it.");
       if (
         b.dataset.act === "clear" &&
-        confirm(`Remove every drawing on ${ticker(this.active.cfg.symbol)}?`)
+        confirm(`${t("Remove every drawing on")} ${ticker(this.active.cfg.symbol)}?`)
       )
         this.active.clearDrawings();
     };
@@ -359,6 +372,7 @@ class App {
     return card;
   }
   closeModal() {
+    if (this.restoring) return;
     if (this.restoreModal) {
       this.restoreModal();
       this.restoreModal = null;
@@ -428,7 +442,7 @@ class App {
       if (anchor) {
         this.closeModal();
         this.pickAnchor(this.active, uid, anchor.key);
-      } else this.toast(`Added ${BY_ID[it.dataset.id].name}`);
+      } else this.toast(`${t("Added")} ${BY_ID[it.dataset.id].name}`);
     };
     card.querySelector("[data-new]").onclick = () => {
       this.closeModal();
@@ -652,7 +666,8 @@ class App {
       } catch (error) { this.toast(error.message, "err"); }
     };
     $("#clearHistory").onclick = async () => {
-      if (!confirm(t("Delete downloaded candle history?"))) return;
+      const shared = document.querySelector('meta[name="qt-ohlcv-cache"]')?.content === "1";
+      if (!confirm(t(shared ? "Clear candle history in this browser and the shared SQLite cache?" : "Delete downloaded candle history?"))) return;
       try { await api.clearHistory(); this.toast(t("History cleared")); }
       catch (error) { this.toast(error.message, "err"); }
     };
@@ -700,6 +715,10 @@ class App {
         setLanguage(s.language);
         translatePage();
         this.buildDrawbar();
+        for (const pane of this.panes) {
+          pane.translateMessage?.();
+          pane.translateReplay();
+        }
         this.panels.translate();
         this.checkHealth();
       }
@@ -904,7 +923,7 @@ class App {
   listenAlerts() {
     api.alerts.start();
     api.alerts.onFire((e) => {
-      this.toast(`Alert: ${e.text}`, "alert", 12000);
+      this.toast(`${t("Alert")} · ${e.text}`, "alert", 12000);
       this.beep();
       if ("Notification" in window && Notification.permission === "granted")
         new Notification("Quant Terminal alert", { body: e.text });

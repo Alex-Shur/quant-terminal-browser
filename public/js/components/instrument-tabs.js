@@ -61,6 +61,19 @@ export class InstrumentTabs {
     return { ...cfg, instrumentTabs: { index, others: this.items.filter((item) => item !== cfg) } };
   }
 
+  snapshotViews() {
+    return this.items.map(cfg => cfg === this.pane.cfg
+      ? (this.pane.loading ? null : captureView(this.pane))
+      : this.views.get(cfg) ?? null);
+  }
+
+  restoreViews(views) {
+    this.items.forEach((cfg, i) => {
+      if (views?.[i]) this.views.set(cfg, views[i]);
+    });
+    return this.views.get(this.pane.cfg);
+  }
+
   forget(cfg) {
     this.previews.delete(cfg);
     this.views.delete(cfg);
