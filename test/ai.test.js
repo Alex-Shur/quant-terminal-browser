@@ -29,6 +29,8 @@ import { readWebSettings } from "../public/js/ai/web-settings.js";
 import {
   compactDefaults,
   newConversation,
+  resumeInterrupted,
+  restoreConversation,
   compactCount,
   contextStats,
   shouldCompact,
@@ -1902,10 +1904,10 @@ test("reasoning choice reaches both APIs, server mode omits overrides, context t
   );
 });
 
-test("default allows exactly twelve calls across one or multiple responses", async () => {
-  for (const count of [12, 13]) {
+test("default allows 32 calls across multiple responses and skips oversized batches", async () => {
+  for (const count of [32, 33]) {
     const { tools } = fixture();
-    let rounds = 0;
+    let rounds = 0, used = 0;
     const send = async () => ({
       choices: [
         {
@@ -1927,9 +1929,10 @@ test("default allows exactly twelve calls across one or multiple responses", asy
       tools,
       signal: new AbortController().signal,
       send,
+      callProgress: (n, limit) => { used = n; assert.equal(limit, 32); },
     });
-    if (count === 12) assert.equal(await result, "done");
-    else await assert.rejects(result, /limit/);
+    assert.equal(await result, "done");
+    assert.equal(used, count === 32 ? 32 : 6);
   }
 });
 
@@ -2657,4 +2660,100 @@ test("JS strategy tools require developer approval and separate edits, execution
   allow = false;
   await assert.rejects(dev("run_js_strategy"),/denied/);
   await assert.rejects(dev("optimize_js_strategy"),/denied/);
+});
+
+test("the call limit preserves results and requests a tool-free final answer for both APIs", async () => {
+  for (const protocol of ["openai", "anthropic"]) {
+    for (const steps of [1, 2]) {
+      const requests = [], counts = [], notices = [];
+      let executions = 0;
+      const tools = fixture().tools;
+      tools.execute = async () => ({ value: "kept-result-" + ++executions });
+      const reply = await runAgent({
+        config: { mode: "analyst", protocol, model: "test", steps },
+        history: [{ role: "user", content: "Check the market" }],
+        signal: new AbortController().signal, tools,
+        notice: text => notices.push(text),
+        callProgress: (used, limit) => counts.push([used, limit]),
+        send: async (_, body) => {
+          requests.push(body);
+          if (!body.tools) return protocol === "anthropic"
+            ? { content: [{ type: "text", text: "done" }] }
+            : { choices: [{ message: { content: "done" } }] };
+          assert.ok(requests.length <= 2);
+          const ids = requests.length === 1 ? ["first"] : ["skipped-a", "skipped-b"];
+          return protocol === "anthropic"
+            ? { content: ids.map(id => ({ type: "tool_use", id, name: "get_active_chart", input: {} })) }
+            : { choices: [{ message: { tool_calls: ids.map(id => ({
+                id, function: { name: "get_active_chart", arguments: "{}" },
+              })) } }] };
+        },
+      });
+      assert.equal(reply,"done");
+      assert.equal(executions,1);
+      assert.deepEqual(counts,[[0,steps],[1,steps]]);
+      const final = requests.at(-1);
+      assert.equal(final.tool_choice, undefined);
+      assert.match(final.system ?? final.messages[0].content, /final answer now/);
+      assert.match(JSON.stringify(final), /kept-result-1/);
+      assert.doesNotMatch(JSON.stringify(final), /skipped-a/);
+      assert.equal(notices.length,1);
+      assert.match(notices[0], new RegExp("1/" + steps));
+    }
+  }
+});
+
+test("calls default to 32, allow 128 streamed calls and distinguish disabled tools", async () => {
+  const calls = Array.from({length:128}, (_,index) => ({
+    index, id: "c" + index, function:{name:"get_active_chart", arguments:"{}"},
+  }));
+  const streamed = await readModelStream(eventsBody([delta({tool_calls:calls},"tool_calls"),"[DONE]"]),false);
+  const tools = fixture().tools;
+  let executions = 0;
+  tools.execute = async () => ({ number:++executions });
+  const run = (steps, registry = tools) => runAgent({
+    config:{steps, mode:"analyst", model:"test", loopGuard:false}, tools:registry,
+    history:[], signal:new AbortController().signal,
+    send:async (_,body) => body.tools || registry !== tools ? streamed : {choices:[{message:{content:"finished"}}]},
+  });
+  assert.equal(await run(undefined),"finished");
+  assert.equal(executions,0);
+  await assert.rejects(run(129),/Invalid tool call limit/);
+  await assert.rejects(run(32,{list:()=>[]}),/Tools disabled/);
+  assert.equal(await run(128),"finished");
+  assert.equal(executions,128);
+});
+
+test("resume repairs an interrupted turn even after an earlier unsuccessful continuation", async () => {
+  const entries = [
+    {role:"user", text:"Проанализируй SBER"},
+    {origin:"AI", name:"get_active_chart", args:{}, output:{symbol:"SBER", image:"private-image"}},
+    {origin:"WebMCP", name:"get_active_chart", output:{symbol:"other-client"}},
+    {origin:"/", name:"run_javascript", output:{content:"manual-output"}},
+    {role:"error", text:"Tool limit reached or tools disabled"},
+    {role:"user", text:"продолжи"},
+    {role:"reply", text:"Напомни, на чём мы остановились"},
+  ];
+  const state = restoreConversation({entries, conversation:newConversation()});
+  assert.equal(state.history.length,2);
+  assert.equal(resumeInterrupted(state,entries,"Новый вопрос"),null);
+  const recovery = resumeInterrupted(state,entries,"Продолжи, пожалуйста");
+  assert.deepEqual(recovery.state.history.map(m=>m.role), ["user","assistant","user","assistant"]);
+  assert.equal(recovery.state.history[0].content, entries[0].text);
+  assert.equal(resumeInterrupted(recovery.state,entries,"continue"),null);
+  assert.equal(resumeInterrupted(state,[...entries,{role:"summary",text:"Summary"}],"continue"),null);
+  const {tools} = fixture();
+  const reply = await runAgent({
+    config:{model:"test",mode:"analyst"}, tools, signal:new AbortController().signal,
+    history:[...recovery.state.history,{role:"user", content:"продолжи"}],
+    recoveredResults:recovery.results,
+    send:async (_,body)=>{
+      assert.match(body.messages.at(-1).content,/get_active_chart.*SBER/);
+      assert.doesNotMatch(JSON.stringify(body),/private-image|other-client|manual-output/);
+      return {choices:[{message:{content:"done"}}]};
+    },
+  });
+  assert.equal(reply,"done");
+  const compacted = {summary:"old notes",history:[],usage:0};
+  assert.deepEqual(restoreConversation({entries,conversation:compacted}),compacted);
 });

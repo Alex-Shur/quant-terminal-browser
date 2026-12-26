@@ -1142,6 +1142,7 @@ try {
   }
   browser = await chromium.launch({ executablePath: process.env.QT_TEST_CHROMIUM || undefined });
   await checkCandleArchive(browser);
+  await (await import("./test-chat-resume.js")).checkChatResume(browser, url);
   const page = await browser.newPage({
     viewport: { width: 1280, height: 800 },
     locale: "ru-RU",

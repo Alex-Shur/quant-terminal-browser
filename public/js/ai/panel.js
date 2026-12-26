@@ -46,6 +46,7 @@ import {
   contextSize,
   defaultMaxTokens,
   defaultSteps,
+  maxSteps,
   defaultReasoning,
   contextCapacity,
   modelRoute,
@@ -53,6 +54,8 @@ import {
 import {
   compactDefaults,
   newConversation,
+  restoreConversation,
+  resumeInterrupted,
   contextStats,
   compactCount,
   shouldCompact,
@@ -144,8 +147,8 @@ function attachFieldHelp(form, webHints, tr) {
       "Лимит токенов на один ответ модели, включая рассуждения, если сервер их учитывает. По умолчанию 32 768.",
     ),
     steps: tr(
-      "Maximum total tool calls per user message, including parallel calls. Default 12.",
-      "Сколько раз агент может вызвать инструменты за одно ваше сообщение. Каждый вызов считается отдельно. По умолчанию 12.",
+      `Tool calls per message (1–${maxSteps}, default ${defaultSteps}). Each call counts separately. At the limit the model is asked to finish with existing results.`,
+      `Вызовы за одно сообщение (1–${maxSteps}, по умолчанию ${defaultSteps}). Каждый вызов считается отдельно. При достижении лимита модель подводит итог по полученным данным.`,
     ),
     candleLimit: tr(
       "Maximum candles per request for AI and WebMCP (1–10,000). Default 3,000. Large requests use more model context.",
@@ -875,7 +878,7 @@ function buildPanel(root, tr) {
       '<input class="in" name="maxTokens" type="number" min="64" max="32768" required></label>',
     "<label>" +
       tr("Calls", "Вызовы") +
-      '<input class="in" name="steps" type="number" min="1" max="16" required></label>',
+      '<input class="in" name="steps" type="number" min="1" max="' + maxSteps + '" required></label>',
     "<label>" +
       tr("Candle limit", "Лимит свечей") +
       '<input class="in" name="candleLimit" type="number" min="1" max="' +
@@ -979,7 +982,7 @@ function buildPanel(root, tr) {
       '<small id="aiPlan" hidden>' + tr("Using ChatGPT plan", "План ChatGPT") +
       ' · <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">' +
       tr("Manage usage", "Управление лимитами") + '</a></small>' +
-      '<div class="ai-memory"><small id="aiUsage"></small><progress id="aiMeter" max="100" value="0" aria-label="' +
+      '<div class="ai-memory"><div class="ai-counts"><small id="aiUsage"></small><small id="aiCallCount" hidden></small></div><progress id="aiMeter" max="100" value="0" aria-label="' +
       tr("Context usage", "Заполнение контекста") +
       '"></progress></div><div class="ai-status">' +
       '<span id="aiActivity" aria-hidden="true" hidden><i></i><i></i><i></i></span>' +
@@ -1191,6 +1194,8 @@ export function assistantPanel(app, api, restored) {
       // Upgrade the previous default, preserving explicit overrides on future saves.
       if (!saved.defaultsVersion && saved.maxTokens === 8192) delete saved.maxTokens;
       if ((saved.defaultsVersion ?? 1) < 3 && saved.steps === 6) delete saved.steps;
+      if ((saved.defaultsVersion ?? 1) < 7 && saved.steps === 12) delete saved.steps;
+      if (!Number.isInteger(saved.steps) || saved.steps < 1 || saved.steps > maxSteps) delete saved.steps;
       if ((saved.defaultsVersion ?? 1) < 4 && saved.miniMaxTokens === 2048 && +saved.miniContextK !== 8)
         delete saved.miniMaxTokens;
       if ((saved.defaultsVersion ?? 1) < 5 && +saved.miniContextK === 32) delete saved.miniContextK;
@@ -1363,7 +1368,7 @@ export function assistantPanel(app, api, restored) {
     try {
       localStorage.setItem(
         settingsKey,
-        JSON.stringify({ ...config, profiles, miniProfiles, collection, disabledTools: tools.disabledNames().filter(name => name !== "run_python"), defaultsVersion: 6, key: undefined }),
+        JSON.stringify({ ...config, profiles, miniProfiles, collection, disabledTools: tools.disabledNames().filter(name => name !== "run_python"), defaultsVersion: 7, key: undefined }),
       );
     } catch {
       setStatus(q("State"), () => tr("Settings saved in memory only. Check browser storage.",
@@ -2004,8 +2009,9 @@ export function assistantPanel(app, api, restored) {
     client.clear();
     transcript = chatTranscript(session?.entries);
     q("SaveChat").disabled = !transcript.entries.length;
-    conversation = session?.conversation ?? newConversation();
+    conversation = restoreConversation(session);
     if (session && modes.includes(session.mode)) mode.value = session.mode;
+    q("CallCount").hidden = true;
     stream.replaceChildren(welcome, earlier);
     visibleFrom = transcript.entries.length;
     welcome.hidden = visibleFrom > 0;
@@ -2459,6 +2465,7 @@ export function assistantPanel(app, api, restored) {
     e.preventDefault();
     const text = prompt.value.trim();
     if (!text || busy) return;
+    q("CallCount").hidden = true;
     if (text.startsWith("/")) return runCommand(text);
     if (requireSetup()) return show("config");
     // The active tab or timeframe can change while the model is replying.
@@ -2492,6 +2499,8 @@ export function assistantPanel(app, api, restored) {
         );
     }
     try {
+      const recovery = resumeInterrupted(conversation, transcript.entries, text);
+      if (recovery) conversation = recovery.state;
       // A longer prompt or a smaller context setting can cross the threshold between turns.
       if (shouldCompact(conversation, config, text)) {
         try {
@@ -2509,11 +2518,18 @@ export function assistantPanel(app, api, restored) {
         config: { ...config, mode: mode.value },
         send: config.protocol === "minicpm" ? mini.send : request,
         history: turn,
+        recoveredResults: recovery?.results,
         summary: conversation.summary,
         tools,
         signal: busy.signal,
         preview,
         notice: (message) => appendMessage("notice", message),
+        callProgress: (used, limit) => {
+          const counter = q("CallCount");
+          counter.hidden = false;
+          counter.classList.toggle("ai-full", used === limit);
+          setStatus(counter, () => tr("Calls", "Вызовы") + " · " + used + "/" + limit);
+        },
         progress: (used) => {
           if (used) usage = used;
           else setStatus(q("State"), () => config.protocol === "minicpm"

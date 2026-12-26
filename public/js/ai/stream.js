@@ -1,3 +1,4 @@
+import { maxSteps } from "./guard.js";
 import { tr } from "./web-client.js";
 
 export function generationError(message, retryable = true) {
@@ -143,7 +144,7 @@ export async function readModelStream(body, anthropic, receive = () => {}) {
       }
       for (const part of delta.tool_calls || []) {
         const i = part.index ?? 0;
-        if (!Number.isInteger(i) || i < 0 || i > calls.length || i >= 16)
+        if (!Number.isInteger(i) || i < 0 || i > calls.length || i >= maxSteps)
           throw generationError("Invalid tool index", false);
         const call = (calls[i] ??= { id: "", type: "function", function: { name: "", arguments: "" } });
         if (part.id) call.id = part.id;

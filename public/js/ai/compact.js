@@ -12,6 +12,58 @@ export function newConversation() {
   return { history: [], summary: "", usage: 0 };
 }
 
+// Some saved chats have visible messages but no model history. Never undo
+// compaction or mix tool activity, commands and error messages into chat roles.
+export function restoreConversation(session) {
+  const state = { ...newConversation(), ...session?.conversation };
+  if (state.summary || state.history.length || !session?.entries?.length) return state;
+  const history = [];
+  let user;
+  for (const entry of session.entries) {
+    if (entry.role === "user") user = entry.text;
+    if (entry.role === "reply" && user) {
+      history.push({role: "user", content: user}, {role: "assistant", content: entry.text});
+      user = null;
+    }
+  }
+  return { ...state, history, usage: 0 };
+}
+
+const continuation = /^(?:(?:пожалуйста|please)[, ]+)?(?:продолжи(?:ть|м|те)?|продолжай|дальше|continue|resume|go on)(?:[\s,.!?…]|$)/iu;
+
+const shortFollowUp = /^(?:(?:пожалуйста|please)[, ]+)?(?:продолжи(?:ть|м|те)?|продолжай|дальше|continue|resume|go on)(?:[, ]+(?:пожалуйста|please))?[\s,.!?…]*$/iu;
+const interruptedNote = "The previous attempt was interrupted before a final answer. Check progress before repeating actions.";
+
+// A failed turn has no assistant message and was never committed to history.
+// Look past previous requests to continue, including a failed attempt to resume
+// in an older version. Never dispatch a saved call or restore its permissions.
+export function resumeInterrupted(state, entries, text) {
+  if (!continuation.test(text)) return null;
+  let end = entries.length;
+  for (let i = end - 1; i >= 0; i--) {
+    const entry = entries[i];
+    if (entry.role === "summary") break;
+    if (entry.role !== "user") continue;
+    if (shortFollowUp.test(entry.text)) {
+      end = i;
+      continue;
+    }
+    const turn = entries.slice(i + 1, end);
+    if (turn.some(e => e.role === "reply") || !turn.some(e => e.role === "error")) break;
+    // Keep an already committed recovery and its following replies intact.
+    let index = state.history.length;
+    while (index >= 2 && shortFollowUp.test(state.history[index - 2].content)) index -= 2;
+    if (index && state.history[index - 2].content === entry.text && state.history[index - 1].content === interruptedNote) break;
+    const history = state.history.slice();
+    history.splice(index, 0,
+      { role: "user", content: entry.text },
+      { role: "assistant", content: interruptedNote });
+    const results = turn.filter(e => !e.role && e.origin === "AI" && e.output !== undefined);
+    return { state: { ...state, history, usage: 0 }, results };
+  }
+  return null;
+}
+
 // The local endpoint does not require a tokenizer. Use reported totals when
 // available and mark estimates (new prompts, summaries, missing usage) in the UI.
 const encoder = new TextEncoder();

@@ -817,7 +817,14 @@
 .qt-ai .ai-memory {
   margin-bottom: 8px;
 }
-#aiCompose #aiUsage {
+.ai-counts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 8px;
+}
+#aiCallCount.ai-full { color: #d99731; }
+#aiCompose .ai-counts small {
   margin: 0 0 5px;
   font-variant-numeric: tabular-nums;
 }

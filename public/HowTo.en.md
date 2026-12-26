@@ -1562,7 +1562,7 @@ Under **AI → ⚙**, select a heading to expand or collapse a section. Opening 
 
 1. **Model and provider** defaults to Local LLM with OpenAI Chat Completions, `http://127.0.0.1:8080/v1` and `deepseek-v4.1-flash`. You can also select Anthropic Messages for this service. The terminal appends `/chat/completions` or `/messages` to the base URL.
 2. Enter an API key if required. Click **Load models** to request `GET /v1/models`. In **Model ID**, click the arrow to see the full list or type part of a name to filter it. Click a result or use **↑ / ↓** and **Enter**. The field takes the full model ID and remains editable. **Esc** closes the list. You can also enter an ID manually without loading the list.
-3. Open **Context and output** and set **Context (k)** from 8 to 512, where 1k equals 1,024 tokens. The local profile uses 256k by default to select recent history and reserve space for a reply. This leaves the server's context window unchanged. **Max output** limits each response to a number of tokens (default 32,768) and must be smaller than the context. **Calls** limits tool calls per user message (default 12). Set **Reasoning** to Low, Medium, High (default), XHigh, Max or Server default to leave the choice to the server. Temperature always comes from the server. Hover, tap or tab to a **?** button to see a field description. Select **Save and return**. The counter above the input shows usage reported for the last request.
+3. Open **Context and output** and set **Context (k)** from 8 to 512, where 1k equals 1,024 tokens. The local profile uses 256k by default to select recent history and reserve space for a reply. This leaves the server's context window unchanged. **Max output** limits each response to a number of tokens (default 32,768) and must be smaller than the context. **Calls** sets the tool call limit per message (1–128, default 32). Set **Reasoning** to Low, Medium, High (default), XHigh, Max or Server default to leave the choice to the server. Temperature always comes from the server. Hover, tap or tab to a **?** button to see a field description. Select **Save and return**. The counter above the input shows usage reported for the last request.
 4. Start with a short message in **Chat** mode. If the model lacks tool support, turn off the three help tools in **Chat** mode.
 5. Press **Enter** to send or **Shift + Enter** for a newline. **Stop** interrupts the request. Completed actions remain in place. **New** starts an empty chat. The previous conversation stays in **Chats**.
 
@@ -1644,6 +1644,7 @@ Click **Chats** on the left below the Trading Buddy header. Each row shows the c
 - **Pencil** lets you rename the chat. The initial name comes from the first request. Enter up to 100 characters and press **Enter** or click the checkmark. Press **Esc** to cancel. New messages keep your chosen name.
 
 - **New** starts a separate conversation. Empty chats stay off the list. Select a row to restore the conversation, role, summary and tool results. In long chats, click **Show older messages** at the top to read earlier entries.
+- After an error, reopen the chat and send **continue**. The assistant recovers the unfinished request and can use short excerpts from recent AI tool results. It treats those results as historical data. Reopening the chat never runs saved actions or restores session approvals.
 - **Autosave** is on by default. After each reply the browser saves the chat in IndexedDB for this terminal address. After a reload, open **Chats** and select a conversation. Unsent drafts stay in memory.
 - Turn off **AI → ⚙ → Chat history and context compression → Automatically save history** and click **Save and return** to make new chats temporary by default. Existing chats keep their storage mode.
 - **Temporary chat** starts a conversation that disappears when you reload or close the tab. Full terminal exports include temporary conversations.
@@ -1676,6 +1677,8 @@ On the first detection the terminal shows the reason, interrupts the repetition 
 | Timeout (s) | 600 | Maximum time per generation attempt, including the full response stream. |
 
 Retries reuse completed tool results. Denied permission and output token limits do not trigger automatic retries. **Calls** under **Context and output** still limits the whole turn. Timeout and retries remain active with protection off.
+
+**Calls** above the input shows the number of calls used for this message, for example 7/32. Each call in a batch counts separately, including failed attempts. If the entire next batch would exceed the remaining allowance, the terminal skips that batch. At the limit or after skipping a batch, it asks the model for a final answer using the results already received, with tools disabled. The next message starts a new count.
 
 The detector looks for literal repetitions. Templates and repetitive tables can trigger false positives. Increase thresholds if needed. Verify meaning and factual accuracy separately.
 
