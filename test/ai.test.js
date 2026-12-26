@@ -1904,8 +1904,8 @@ test("reasoning choice reaches both APIs, server mode omits overrides, context t
   );
 });
 
-test("default allows 32 calls across multiple responses and skips oversized batches", async () => {
-  for (const count of [32, 33]) {
+test("default allows 64 calls across multiple responses and skips oversized batches", async () => {
+  for (const count of [64, 65]) {
     const { tools } = fixture();
     let rounds = 0, used = 0;
     const send = async () => ({
@@ -1929,10 +1929,10 @@ test("default allows 32 calls across multiple responses and skips oversized batc
       tools,
       signal: new AbortController().signal,
       send,
-      callProgress: (n, limit) => { used = n; assert.equal(limit, 32); },
+      callProgress: (n, limit) => { used = n; assert.equal(limit, 64); },
     });
     assert.equal(await result, "done");
-    assert.equal(used, count === 32 ? 32 : 6);
+    assert.equal(used, count === 64 ? 64 : 6);
   }
 });
 
@@ -2703,8 +2703,8 @@ test("the call limit preserves results and requests a tool-free final answer for
   }
 });
 
-test("calls default to 32, allow 128 streamed calls and distinguish disabled tools", async () => {
-  const calls = Array.from({length:128}, (_,index) => ({
+test("calls default to 64, allow 512 streamed calls and distinguish disabled tools", async () => {
+  const calls = Array.from({length:512}, (_,index) => ({
     index, id: "c" + index, function:{name:"get_active_chart", arguments:"{}"},
   }));
   const streamed = await readModelStream(eventsBody([delta({tool_calls:calls},"tool_calls"),"[DONE]"]),false);
@@ -2718,10 +2718,10 @@ test("calls default to 32, allow 128 streamed calls and distinguish disabled too
   });
   assert.equal(await run(undefined),"finished");
   assert.equal(executions,0);
-  await assert.rejects(run(129),/Invalid tool call limit/);
-  await assert.rejects(run(32,{list:()=>[]}),/Tools disabled/);
-  assert.equal(await run(128),"finished");
-  assert.equal(executions,128);
+  await assert.rejects(run(513),/Invalid tool call limit/);
+  await assert.rejects(run(64,{list:()=>[]}),/Tools disabled/);
+  assert.equal(await run(512),"finished");
+  assert.equal(executions,512);
 });
 
 test("resume repairs an interrupted turn even after an earlier unsuccessful continuation", async () => {
@@ -2756,4 +2756,39 @@ test("resume repairs an interrupted turn even after an earlier unsuccessful cont
   assert.equal(reply,"done");
   const compacted = {summary:"old notes",history:[],usage:0};
   assert.deepEqual(restoreConversation({entries,conversation:compacted}),compacted);
+});
+
+test("call increases are per turn, preserve pending batches and stop at 512", async () => {
+  const calls = n => ({choices:[{message:{tool_calls:Array.from({length:n}, (_, i) =>
+    ({id:String(i), function:{name:"get_active_chart", arguments:"{}"}}))}}]});
+  const done = {choices:[{message:{content:"summary"}}]};
+  for (const [steps, batches, approve, expectedLimits, expectedCalls, finalized] of [
+    [1, [1], true, [], 1, false],
+    [1, [1,1,2], true, [2,4], 4, false],
+    [2, [1,2], false, [4], 1, true],
+    [64, [65], true, [128], 65, false],
+    [300, [512], true, [512], 512, true],
+    [512, [511,2], true, [], 511, true],
+  ]) {
+    const tools = fixture().tools, limits = [], counts = [], requests = [];
+    let executions = 0;
+    tools.execute = async () => ({ n:++executions });
+    const config = {steps, mode:"analyst",model:"test",loopGuard:false};
+    const answer = await runAgent({
+      config, history:[], tools, signal:new AbortController().signal,
+      confirmMoreCalls: ({next}) => { limits.push(next); return approve; },
+      callProgress: (used, limit) => counts.push([used,limit]),
+      send: async (_,body) => {
+        requests.push(body);
+        return batches.length ? calls(batches.shift()) : done;
+      },
+    });
+    assert.equal(answer,"summary");
+    assert.equal(config.steps,steps);
+    assert.deepEqual(limits,expectedLimits);
+    assert.equal(executions,expectedCalls);
+    assert.equal(!requests.at(-1).tools,finalized);
+    assert.equal(requests.at(-1).messages.filter(m=>m.role==="tool").length,expectedCalls);
+    assert.deepEqual(counts.at(-1),[expectedCalls, approve ? (limits.at(-1) ?? steps) : steps]);
+  }
 });

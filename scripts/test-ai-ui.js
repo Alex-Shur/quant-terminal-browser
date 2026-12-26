@@ -189,7 +189,7 @@ export async function checkAssistant(page) {
       },
     });
     localStorage.setItem("qt-ai-local-v1", JSON.stringify({
-      rolePrompts: { agent: "Stored role" }, defaultsVersion: 5, steps: 12,
+      rolePrompts: { agent: "Stored role" }, defaultsVersion: 5, steps: 32,
       miniProfiles: { "MiniCPM5-15B-A2.5B-Tarkh-v2": { miniSource: "file" } },
     }));
     const calls = (window.testCalls = new Map());
@@ -442,8 +442,8 @@ export async function checkAssistant(page) {
   assert.equal(await page.inputValue('[name="model"]'), "deepseek-v4.1-flash");
   assert.equal(await page.inputValue('[name="maxTokens"]'), "32768");
   assert.equal(await page.inputValue('[name="contextK"]'), "256");
-  assert.equal(await page.inputValue('[name="steps"]'), "32");
-  assert.equal(await page.getAttribute('[name="steps"]', "max"), "128");
+  assert.equal(await page.inputValue('[name="steps"]'), "64");
+  assert.equal(await page.getAttribute('[name="steps"]', "max"), "512");
   assert.equal(await page.inputValue('[name="candleLimit"]'), "3000");
   assert.equal(await page.inputValue('[name="reasoning"]'), "high");
   assert.deepEqual(
@@ -1317,7 +1317,7 @@ export async function checkAssistant(page) {
   await switchLanguage("en");
   assert.equal(await input.inputValue(), "Мой черновик {{qt42}}");
   assert.equal(await page.getAttribute(".ai-user > .ai-copy", "title"), "Copy · Message");
-  assert.equal(await page.textContent("#aiCallCount"), "Calls · 1/32");
+  assert.equal(await page.textContent("#aiCallCount"), "Calls · 1/64");
   assert.equal(await page.textContent(".ai-call .ai-copy-bar"), "Arguments");
   assert.equal(await page.inputValue("#aiMode"), "analyst");
   assert.match(await page.textContent("#aiTools"), /Tools/);
@@ -1327,7 +1327,7 @@ export async function checkAssistant(page) {
   await input.waitFor();
   assert.equal(await input.inputValue(), "Мой черновик {{qt42}}");
   assert.equal(await page.getAttribute(".ai-user > .ai-copy", "title"), "Копировать · Сообщение");
-  assert.equal(await page.textContent("#aiCallCount"), "Вызовы · 1/32");
+  assert.equal(await page.textContent("#aiCallCount"), "Вызовы · 1/64");
   assert.equal(await page.textContent(".ai-call .ai-copy-bar"), "Аргументы");
   await input.fill("");
   assert.equal(await copy(page.locator(".ai-user > .ai-copy")), "Chart?");

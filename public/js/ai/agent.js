@@ -19,7 +19,7 @@ export { localBase, modelBase };
 export const localModel = "deepseek-v4.1-flash";
 export const contextSize = 256 * 1024;
 export const defaultMaxTokens = 32768;
-export const defaultSteps = 32;
+export const defaultSteps = 64;
 export { maxSteps };
 export const defaultReasoning = "high";
 export const defaultSupportsImages = true;
@@ -326,6 +326,7 @@ export async function runAgent({
   progress = () => {},
   recoveredResults = [],
   callProgress = () => {},
+  confirmMoreCalls,
   preview = () => {},
   notice = () => {},
 }) {
@@ -407,20 +408,31 @@ export async function runAgent({
   const settings = guardSettings(config);
   const guard = toolGuard(settings);
   const previousAnswer = history.at(-2)?.role === "assistant" ? history.at(-2).content?.trim() : "";
-  callProgress(0, steps);
-  let finalizing = false;
+  let limit = steps, used = 0, finalizing = false, retries = 0, warned = false;
+  callProgress(used, limit);
   function finalize(skipped = 0) {
     finalizing = true;
-    const count = (steps - remaining) + "/" + steps;
+    const count = used + "/" + limit;
     notice(skipped
-      ? tr(`Tool calls · ${count}. Skipped a batch of ${skipped} that would exceed the limit. Preparing the final answer.`,
-          `Вызовы · ${count}. Группа из ${skipped} вызовов превысила бы лимит. Пропускаю её и готовлю итог.`)
+      ? tr(`Tool calls · ${count}. Skipped a batch of ${skipped}. Preparing the final answer.`,
+          `Вызовы · ${count}. Пропускаю группу из ${skipped} вызовов и готовлю итог.`)
       : tr(`Tool call limit reached · ${count}. Preparing the final answer.`,
           `Достигнут лимит вызовов · ${count}. Готовлю итог по полученным данным.`));
   }
-  let remaining = steps,
-    retries = 0,
-    warned = false;
+  async function allowBatch(requested) {
+    if (used + requested > maxSteps) return false;
+    while (used + requested > limit) {
+      if (!confirmMoreCalls) return false;
+      const next = Math.min(maxSteps, limit * 2);
+      signal.throwIfAborted();
+      const approved = await confirmMoreCalls({used, limit, next, requested}, signal);
+      signal.throwIfAborted();
+      if (approved !== true) return false;
+      limit = next;
+      callProgress(used, limit);
+    }
+    return true;
+  }
   function warn(kind) {
     if (warned)
       throw new Error(
@@ -538,7 +550,7 @@ export async function runAgent({
     check(!finalizing, tr("The model requested tools again after the tool call limit. No further calls were made.",
       "После достижения лимита модель снова запросила инструменты. Дополнительные вызовы не выполнялись."));
     // Keep batches atomic and never send unmatched tool IDs to the provider.
-    if (msg.tool_calls.length > remaining) {
+    if (used + msg.tool_calls.length > limit && !(await allowBatch(msg.tool_calls.length))) {
       finalize(msg.tool_calls.length);
       continue;
     }
@@ -547,7 +559,7 @@ export async function runAgent({
       const args = typeof fn.arguments === "string" ? fn.arguments : JSON.stringify(fn.arguments ?? {});
       check(args.length <= 48000, "Oversized tool arguments");
       return {
-        id: id || "call_" + remaining + "_" + i,
+        id: id || "call_" + used + "_" + i,
         // Gemini verifies this opaque signature on the tool result round trip.
         ...(extra_content?.google?.thought_signature && { extra_content }),
         type: "function",
@@ -573,8 +585,7 @@ export async function runAgent({
     let blocked = false;
     for (const call of calls) {
       signal.throwIfAborted();
-      remaining--;
-      callProgress(steps - remaining, steps);
+      callProgress(++used, limit);
       let output, image;
       const loop = blocked ? null : guard.before(call.function);
       if (loop) {
@@ -619,7 +630,9 @@ export async function runAgent({
         ...(image ? { image } : {}),
       });
     }
-    if (!remaining) finalize();
+    // If approval is possible, let the model finish normally at the exact
+    // limit. Ask only when it actually requests another batch.
+    if (used === limit && (!confirmMoreCalls || limit === maxSteps)) finalize();
     if (images.length)
       messages.push({
         role: "user",

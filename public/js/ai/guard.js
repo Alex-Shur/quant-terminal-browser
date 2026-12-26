@@ -1,6 +1,6 @@
 import { tr } from "./web-client.js";
 
-export const maxSteps = 128;
+export const maxSteps = 512;
 
 const definitions = (tr) => ({
   loopGuard: [

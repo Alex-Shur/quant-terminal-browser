@@ -28,6 +28,43 @@ for (const [interval, minutes] of [
 }
 const tickers = ["SBER", "GAZP", "LKOH", "GMKN", "IMOEX", "ROSN"];
 
+async function checkCallIncrease(browser, url) {
+  const page = await browser.newPage({serviceWorkers:"block"});
+  page.setDefaultTimeout(8000);
+  let round, final;
+  await page.route("**/*", route => {
+    const req = route.request();
+    if (!req.url().startsWith(url)) return route.abort();
+    if (!req.url().includes("/__llm/")) return route.continue();
+    final = req.postDataJSON();
+    const message = ++round <= 2 ? {
+      tool_calls:[{id:"id"+round,type:"function",function:{name:"get_active_chart",arguments:"{}"}}],
+    } : {content:"Finished"};
+    return route.fulfill({json:{choices:[{message}]}});
+  });
+  try {
+    await page.addInitScript(() => localStorage.setItem("qt-ai-local-v1",JSON.stringify({steps:1})));
+    await page.goto(url);
+    await page.click('[data-tab="ai"]');
+    for (const approve of [true,false]) {
+      round = 0;
+      await page.fill("#aiPrompt","Chart " + approve);
+      await page.click("#aiSend");
+      const dialog = page.locator(".ai-confirm");
+      await dialog.waitFor();
+      assert.match(await dialog.innerText(),/1\/1/);
+      assert.match(await dialog.locator(".primary").innerText(),/2/);
+      await dialog.locator(approve ? ".primary" : "button:not(.primary)").click();
+      await page.waitForFunction(()=>!document.querySelector("#aiPrompt").disabled);
+      assert.equal(round,3);
+      assert.equal(!!final.tools,approve);
+      assert.equal(final.messages.filter(m=>m.role==="tool").length,approve ? 2 : 1);
+      assert.ok((await page.innerText("#aiCallCount")).endsWith(approve ? "2/2" : "1/1"));
+    }
+    console.log("Passed: increase and stop tool calls, reset on next turn");
+  } finally { await page.context().close(); }
+}
+
 async function checkLargeMarkdown(page) {
   const result = await page.evaluate(async () => {
     const { renderMarkdown } = await import("./js/ai/markdown.js");
@@ -1238,6 +1275,7 @@ try {
   }
   browser = await chromium.launch({ executablePath: process.env.QT_TEST_CHROMIUM || undefined });
   await checkCandleArchive(browser);
+  await checkCallIncrease(browser, url);
   await (await import("./test-chat-resume.js")).checkChatResume(browser, url);
   const page = await browser.newPage({
     viewport: { width: 1280, height: 800 },

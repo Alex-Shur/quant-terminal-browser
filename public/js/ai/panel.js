@@ -147,8 +147,8 @@ function attachFieldHelp(form, webHints, tr) {
       "Лимит токенов на один ответ модели, включая рассуждения, если сервер их учитывает. По умолчанию 32 768.",
     ),
     steps: tr(
-      `Tool calls per message (1–${maxSteps}, default ${defaultSteps}). Each call counts separately. At the limit the model is asked to finish with existing results.`,
-      `Вызовы за одно сообщение (1–${maxSteps}, по умолчанию ${defaultSteps}). Каждый вызов считается отдельно. При достижении лимита модель подводит итог по полученным данным.`,
+      `Tool calls per message (1–${maxSteps}, default ${defaultSteps}). Each call counts separately. If more calls are needed, you can double the limit for this message or stop tool calls.`,
+      `Вызовы за одно сообщение (1–${maxSteps}, по умолчанию ${defaultSteps}). Каждый вызов считается отдельно. При нехватке вызовов можно удвоить лимит для этого сообщения или остановить вызовы.`,
     ),
     candleLimit: tr(
       "Maximum candles per request for AI and WebMCP (1–10,000). Default 3,000. Large requests use more model context.",
@@ -285,8 +285,9 @@ function confirmAction(
   accept = tr("Allow once", "Разрешить один раз"),
   decline = tr("Deny", "Отказать"),
   sessionLabel,
+  waitForUser = false,
 ) {
-  if (signal?.aborted || document.querySelector(".ai-confirm") || document.hidden) return false;
+  if (signal?.aborted || document.querySelector(".ai-confirm") || (!waitForUser && document.hidden)) return false;
   return new Promise((resolve) => {
     const dlg = element("dialog", undefined, "ai-confirm");
     const no = element("button", decline, "btn");
@@ -302,7 +303,7 @@ function confirmAction(
       resolve(accepted);
     };
     const cancel = () => finish(false);
-    const timer = setTimeout(cancel, 120000);
+    const timer = waitForUser ? null : setTimeout(cancel, 120000);
     dlg.onkeydown = (e) => e.stopPropagation();
     dlg.oncancel = cancel;
     no.onclick = cancel;
@@ -317,6 +318,22 @@ function confirmAction(
     dlg.showModal();
     no.focus();
   });
+}
+
+function confirmMoreCalls({ used, limit, next, requested }, signal) {
+  return confirmAction([
+    element("small", tr("Tool calls", "Вызовы инструментов") + " · " + used + "/" + limit),
+    element("h3", tr("Increase the call limit?", "Увеличить лимит вызовов?")),
+    element("p", tr(
+      `The model requested ${requested} more. Increase the limit from ${limit} to ${next} for this message only?`,
+      `Модель запрашивает ещё ${requested}. Увеличить лимит с ${limit} до ${next} только для этого сообщения?`,
+    )),
+    element("p", tr(
+      "If you stop tool calls, the model will give a final answer using the results already received.",
+      "Если остановить вызовы, модель подведёт итог по уже полученным данным.",
+    )),
+  ], signal, tr("Increase to ", "Увеличить до ") + next,
+    tr("Stop tool calls", "Остановить вызовы"), undefined, true);
 }
 
 function confirmNetwork() {
@@ -1195,6 +1212,7 @@ export function assistantPanel(app, api, restored) {
       if (!saved.defaultsVersion && saved.maxTokens === 8192) delete saved.maxTokens;
       if ((saved.defaultsVersion ?? 1) < 3 && saved.steps === 6) delete saved.steps;
       if ((saved.defaultsVersion ?? 1) < 7 && saved.steps === 12) delete saved.steps;
+      if ((saved.defaultsVersion ?? 1) < 8 && saved.steps === 32) delete saved.steps;
       if (!Number.isInteger(saved.steps) || saved.steps < 1 || saved.steps > maxSteps) delete saved.steps;
       if ((saved.defaultsVersion ?? 1) < 4 && saved.miniMaxTokens === 2048 && +saved.miniContextK !== 8)
         delete saved.miniMaxTokens;
@@ -1368,7 +1386,7 @@ export function assistantPanel(app, api, restored) {
     try {
       localStorage.setItem(
         settingsKey,
-        JSON.stringify({ ...config, profiles, miniProfiles, collection, disabledTools: tools.disabledNames().filter(name => name !== "run_python"), defaultsVersion: 7, key: undefined }),
+        JSON.stringify({ ...config, profiles, miniProfiles, collection, disabledTools: tools.disabledNames().filter(name => name !== "run_python"), defaultsVersion: 8, key: undefined }),
       );
     } catch {
       setStatus(q("State"), () => tr("Settings saved in memory only. Check browser storage.",
@@ -2524,6 +2542,7 @@ export function assistantPanel(app, api, restored) {
         signal: busy.signal,
         preview,
         notice: (message) => appendMessage("notice", message),
+        confirmMoreCalls,
         callProgress: (used, limit) => {
           const counter = q("CallCount");
           counter.hidden = false;
