@@ -25,7 +25,7 @@ async function archiveRequest(key, value) {
     }
     const response = await fetch(archive + path, {
       method: value || !key ? "POST" : "GET",
-      headers: { "X-QT": "1", ...bridgeHeaders(archive), ...(value && { "Content-Type": "application/json" }) },
+      headers: { "x-qt": "1", ...bridgeHeaders(archive), ...(value && { "Content-Type": "application/json" }) },
       body: value ? JSON.stringify(value) : undefined,
       cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
       signal: AbortSignal.timeout(value ? 5000 : 1200),

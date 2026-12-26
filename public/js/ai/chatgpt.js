@@ -21,13 +21,16 @@ async function auth(path) {
   const url = bridgeURL("oauth", "/__chatgpt/" + path);
   const response = await fetch(url, {
     method: path === "status" ? "GET" : "POST",
-    headers: { "X-QT": "1", ...bridgeHeaders(url) },
+    headers: { "x-qt": "1", ...bridgeHeaders(url) },
     cache: "no-store",
     credentials: "omit",
     redirect: "error",
     referrerPolicy: "no-referrer",
     signal: AbortSignal.timeout(50000),
   });
+  if (response.status === 403 && onPages)
+    throw Error(tr("Proxy access denied. Reconnect under Settings → Data sources and proxy with ChatGPT OAuth enabled.",
+      "Прокси отклонил запрос. В разделе «Настройки → Источники данных и прокси» включите ChatGPT OAuth и повторите подключение."));
   if (response.status === 404)
     throw Error(tr("Restart the local terminal server to enable ChatGPT sign-in.",
       "Перезапустите локальный сервер терминала, чтобы включить вход через ChatGPT."));
