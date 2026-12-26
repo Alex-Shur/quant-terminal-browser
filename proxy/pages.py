@@ -83,8 +83,12 @@ class Pages:
             return end(204)
         with self.lock:
             scopes = self.grants.get(headers.get("X-QT-Token"))
-        if not scopes or headers.get("X-QT") != "1":
-            return end(403)
+        if not scopes:
+            return end(403, {"error": "Proxy access expired. Reconnect under Data sources and proxy."})
+        # Cached Pages builds combined X-QT and x-qt for OAuth and SQLite.
+        legacy = feature in ("oauth", "cache") and headers.get("X-QT") == "1, 1"
+        if headers.get("X-QT") != "1" and not legacy:
+            return end(403, {"error": "Invalid X-QT header. Reload the terminal."})
         if feature == "disconnect" and request.command == "POST":
             with self.lock:
                 self.grants.pop(headers.get("X-QT-Token"), None)
@@ -93,6 +97,6 @@ class Pages:
             return end(200, {"runtime": "Python", "markets": request.server.markets,
                              "cache": bool(request.server.candles), "scopes": scopes})
         if feature not in scopes:
-            return end(403)
+            return end(403, {"error": "Enable " + feature + " under Data sources and proxy."})
         request.pages_scopes = scopes
         return False

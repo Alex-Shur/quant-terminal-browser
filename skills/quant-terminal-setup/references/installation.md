@@ -17,7 +17,7 @@ If cloning fails, check the URL, access and network before trying a different so
 | --- | --- | --- |
 | Local terminal, public MOEX and AI | `./proxyctl.sh start` or PowerShell `.\proxyctl.bat start` | `http://127.0.0.1:4175/` |
 | Python with AI only | `uv run --project proxy --locked proxy/proxy.py --port 4173` | `http://127.0.0.1:4173/` |
-| Node.js with AI | `npm run serve` or `npm start` to open a browser | Default 4173 |
+| Node.js with AI | `npm run serve` or `npm start` to open a browser. Equivalent launchers are `.\start-term.bat` (Windows), `start-term.command` (macOS) and `./start-term.sh` (Linux) | Default 4173 |
 | Node.js with market proxy | `npm run preview:moex` | Default 4173 |
 | Static preview with an existing Python interpreter | `python3 -m http.server 4180 --bind 127.0.0.1 --directory public` | `http://127.0.0.1:4180/` |
 

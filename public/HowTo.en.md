@@ -39,6 +39,8 @@ For local use, open a command prompt in `quant-terminal-browser` and choose a la
 - For Node.js, use `npm start` to open a browser or `npm run serve` to start the server without opening one. Both include AI routes. The usual URL is `http://127.0.0.1:4173/`.
 - `npm run preview:moex` starts a local test preview with a temporary proxy for public MOEX data. See [Data sources and proxies](#data-sources-and-proxies).
 
+In either edition, you can use a launcher in the corresponding project folder in place of `npm start`. Run `.\start-term.bat` on Windows, double-click `start-term.command` on macOS, or run `./start-term.sh` on Linux.
+
 Use an HTTP or HTTPS address. Double-clicking `index.html` can cause the browser to block module loading. Use the `stop` command for a background Python proxy. Press **Ctrl+C** to stop a foreground process.
 
 ### Server edition

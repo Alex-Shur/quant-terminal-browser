@@ -91,6 +91,26 @@ try {
     await page.selectOption("#ai-provider","chatgpt");
     const reply = await status;
     assert.equal(reply.status(),200, runtime + " status X-QT=" + reply.request().headers()["x-qt"]);
+    // Older Pages tabs can still have the two differently cased header names.
+    assert.deepEqual(await page.evaluate(async () => {
+      const {grant, bridgeHeaders} = await import("./browser/pages.js");
+      const url = grant.address + "/__chatgpt/status";
+      const codes = [];
+      for (const value of ["1, 1","1, 0"]) {
+        const res = await fetch(url,{headers:{...bridgeHeaders(url),"x-qt":value}});
+        await res.json();
+        codes.push(res.status);
+      }
+      return codes;
+    }),[200,403]);
+    for (const [status, body] of [[502,""],[200,""],[200,"{"]]) {
+      await page.route(base+"/__chatgpt/start",route=>route.fulfill({
+        status,body,contentType:"application/json",headers:{"Access-Control-Allow-Origin":origin},
+      }),{times:1});
+      await page.click("#aiSignIn");
+      await page.locator("#aiLoginStatus").filter({hasText:"__chatgpt/start · HTTP "+status}).waitFor();
+      assert.doesNotMatch(await page.innerText("#aiLoginStatus"), /Unexpected end/);
+    }
     const login = page.waitForEvent("popup");
     const start = page.waitForResponse(r => r.url() === base + "/__chatgpt/start");
     await page.click("#aiSignIn");

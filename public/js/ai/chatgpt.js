@@ -34,7 +34,24 @@ async function auth(path) {
   if (response.status === 404)
     throw Error(tr("Restart the local terminal server to enable ChatGPT sign-in.",
       "Перезапустите локальный сервер терминала, чтобы включить вход через ChatGPT."));
-  const result = await response.json();
+  const endpoint = "__chatgpt/" + path.split("?")[0] + " · HTTP " + response.status;
+  const raw = await response.text();
+  if (!raw.trim()) {
+    if (path === "cancel" && response.ok) return {};
+    throw Error(endpoint + tr(" · Empty proxy response. Check the proxy connection.",
+      " · Пустой ответ прокси. Проверьте подключение к прокси."));
+  }
+  let result;
+  try {
+    result = JSON.parse(raw);
+  } catch {
+    // Don't include a possible login URL, account or credentials in the error.
+    throw Error(endpoint + tr(" · Invalid JSON from proxy.", " · Прокси вернул некорректный JSON."));
+  }
+  if (!result || typeof result !== "object" || Array.isArray(result) ||
+      (response.ok && path.startsWith("start") && typeof result.url !== "string") ||
+      (response.ok && path === "status" && typeof result.connected !== "boolean"))
+    throw Error(endpoint + tr(" · Unexpected proxy response.", " · Неожиданный ответ прокси."));
   if (!response.ok) throw Error(result.error?.message || result.error || "ChatGPT HTTP " + response.status);
   return result;
 }

@@ -65,13 +65,16 @@ export function pagesBridge(markets, cache) {
       return end(204);
     }
     const scopes = grants.get(h["x-qt-token"]);
-    if (!scopes || h["x-qt"] !== "1") return end(403);
+    if (!scopes) return end(403, {error:"Proxy access expired. Reconnect under Data sources and proxy."});
+    // Cached Pages builds combined X-QT and x-qt for OAuth and SQLite.
+    if (["oauth", "cache"].includes(feature) && h["x-qt"] === "1, 1") h["x-qt"] = "1";
+    if (h["x-qt"] !== "1") return end(403, {error:"Invalid X-QT header. Reload the terminal."});
     if (feature === "disconnect" && req.method === "POST") {
       grants.delete(h["x-qt-token"]);
       return end(204);
     }
     if (feature === "status") return end(200, {runtime:"Node.js", markets, cache:!!cache, scopes});
-    if (!scopes.includes(feature)) return end(403);
+    if (!scopes.includes(feature)) return end(403, {error:"Enable " + feature + " under Data sources and proxy."});
     req.pagesScopes = scopes;
     return false;
   };

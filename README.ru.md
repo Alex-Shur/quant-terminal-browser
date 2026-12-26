@@ -201,6 +201,8 @@ google-chrome \
 
 ### Временный прокси для MOEX на Node.js
 
+Вместо `npm start` можно запустить скрипт из папки `quant-terminal-browser`. В Windows используйте `.\start-term.bat`, в macOS дважды щёлкните `start-term.command`, в Linux выполните `./start-term.sh`.
+
 Для запуска без прокси котировок выполните `npm run serve` или `npm start`. Для проверки MOEX используйте команду
 
 ```sh

@@ -199,6 +199,8 @@ See the [Python proxy guide](proxy/README.md) for all options, AI connections, c
 
 ### Temporary MOEX proxy on Node.js
 
+You can use a launcher in the `quant-terminal-browser` folder in place of `npm start`. Run `.\start-term.bat` on Windows, double-click `start-term.command` on macOS, or run `./start-term.sh` on Linux.
+
 Use `npm run serve` or `npm start` without the market proxy. To test MOEX, run
 
 ```sh
