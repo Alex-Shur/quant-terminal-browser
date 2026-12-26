@@ -351,6 +351,10 @@ export async function checkAssistant(page) {
   const short = await dimensions();
   assert.ok(short.height < full.height && short.bottom <= short.window);
   await page.setViewportSize(viewport);
+  await input.fill("First line");
+  await input.press("Enter");
+  assert.equal(await input.inputValue(), "First line\n");
+  assert.match(await page.getAttribute("#aiSend", "title"), /Ctrl\+Enter/);
   await input.fill("1\n2\n3");
   await input.press("Shift+Enter");
   assert.ok((await dimensions()).height > empty.height);
@@ -499,7 +503,7 @@ export async function checkAssistant(page) {
   assert.match(await page.innerText("#aiPendingProvider"), /ChatGPT/);
   const beforeDraft = modelRequests.length;
   await input.fill("Only for ChatGPT");
-  await input.press("Enter");
+  await input.press("Control+Enter");
   await page.locator("#aiConfig").waitFor();
   assert.equal(modelRequests.length, beforeDraft);
   assert.equal(await provider.inputValue(), "chatgpt");
@@ -1397,15 +1401,15 @@ export async function checkAssistant(page) {
   await prompt.fill("/co");
   await prompt.press("Tab");
   assert.equal(await prompt.inputValue(), "/compress");
-  await prompt.press("Enter");
+  await prompt.press("Control+Enter");
   assert.match(await page.textContent("#aiState"), /нечего сжимать|No older messages/);
   await prompt.fill("/");
   await prompt.press("ArrowDown");
-  await prompt.press("Enter");
+  await prompt.press("Control+Enter");
   assert.deepEqual(await options.allTextContents(), ["server", "low", "medium", "high", "xhigh", "max"]);
   assert.equal(await menu.locator('[aria-selected="true"] code').textContent(), "xhigh");
   await prompt.press("ArrowUp");
-  await prompt.press("Enter");
+  await prompt.press("Control+Enter");
   assert.equal(await page.inputValue('[name="reasoning"]'), "high");
   assert.equal(await prompt.inputValue(), "");
   await ask("/reasoning");
@@ -1495,7 +1499,7 @@ export async function checkAssistant(page) {
   await menu.getByText("/search").click();
   assert.equal(await prompt.inputValue(), "/search ");
   await prompt.fill("/search Сбер & MOEX");
-  await prompt.press("Enter");
+  await prompt.press("Control+Enter");
   const card = page.locator(".ai-search").last();
   const openWebResult = async () => {
     await card.locator("summary").filter({ hasText: /^✓/ }).waitFor();
@@ -1641,7 +1645,7 @@ export async function checkAssistant(page) {
   assert.equal(timeout.isError, true);
   assert.match(timeout.content, /timed out/);
   await prompt.fill("/js await new Promise(()=>{})");
-  await prompt.press("Enter");
+  await prompt.press("Control+Enter");
   await page.locator('iframe[src$="sandbox-frame.html"]').waitFor({ state: "attached" });
   await checkActivity(true);
   assert.match(await page.textContent("#aiState"), /JavaScript/);
@@ -1813,7 +1817,7 @@ export async function checkAssistant(page) {
   await prompt.fill(markdown);
   assert.equal(await page.locator("#aiCompose .ai-md, #aiStream .ai-user").count(), 0);
   assert.equal(await prompt.inputValue(), markdown);
-  await prompt.press("Enter");
+  await prompt.press("Control+Enter");
   const answerMd = page.locator("#aiStream .ai-md:not(.ai-user)").last();
   await answerMd.locator("h3").waitFor();
   assert.equal(posts.at(-1).messages.at(-1).content.split("\n\nUser request:\n").at(-1), markdown);

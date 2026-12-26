@@ -1564,7 +1564,7 @@ Under **AI → ⚙**, select a heading to expand or collapse a section. Opening 
 2. Enter an API key if required. Click **Load models** to request `GET /v1/models`. In **Model ID**, click the arrow to see the full list or type part of a name to filter it. Click a result or use **↑ / ↓** and **Enter**. The field takes the full model ID and remains editable. **Esc** closes the list. You can also enter an ID manually without loading the list.
 3. Open **Context and output** and set **Context (k)** from 8 to 512, where 1k equals 1,024 tokens. The local profile uses 256k by default to select recent history and reserve space for a reply. This leaves the server's context window unchanged. **Max output** limits each response to a number of tokens (default 32,768) and must be smaller than the context. **Calls** sets the tool call limit per message (1–512, default 64). Set **Reasoning** to Low, Medium, High (default), XHigh, Max or Server default to leave the choice to the server. Temperature always comes from the server. Hover, tap or tab to a **?** button to see a field description. Select **Save and return**. The counter above the input shows usage reported for the last request.
 4. Start with a short message in **Chat** mode. If the model lacks tool support, turn off the three help tools in **Chat** mode.
-5. Press **Enter** to send or **Shift + Enter** for a newline. **Stop** interrupts the request. Completed actions remain in place. **New** starts an empty chat. The previous conversation stays in **Chats**.
+5. Press **Ctrl + Enter** to send or **Enter** for a newline. **Stop** interrupts the request. Completed actions remain in place. **New** starts an empty chat. The previous conversation stays in **Chats**.
 
 The terminal sends your messages, recent conversation and tool results to the configured endpoint. Use a trusted service. The browser stores the URL, model ID and generation settings locally. The key and WebMCP permissions last only for this page. Settings backups exclude conversations, credentials and permissions. Switching models or endpoints starts a new chat.
 
@@ -1633,7 +1633,7 @@ Choose **Local LLM**. When running locally with `uv run --project proxy proxy/pr
 
 ### Markdown in chat
 
-The message field shows your original text. Markdown formatting appears in the chat after you send the message. Press **Shift + Enter** for a new line and **Enter** to send.
+The message field shows your original text. Markdown formatting appears in the chat after you send the message. Press **Enter** for a new line and **Ctrl + Enter** to send.
 
 Chat formats your messages and displays model replies as they arrive. It supports headings, lists, quotes, tables, **bold**, *italics*, HTTP and HTTPS links, inline code and code blocks. HTML appears as text. External Markdown images do not load. Commands including `/js` use the original text without formatting.
 
@@ -1684,7 +1684,7 @@ The detector looks for literal repetitions. Templates and repetitive tables can 
 
 ### Chat commands
 
-Type `/` at the start of a message. Click a command or use **↑** and **↓** to select one. **Enter** runs the selection, **Tab** completes it and **Esc** closes the list. The terminal handles commands locally and keeps them out of the conversation history.
+Type `/` at the start of a message. Click a command or use **↑** and **↓** to select one. **Ctrl + Enter** runs the selection, **Tab** completes it and **Esc** closes the list. The terminal handles commands locally and keeps them out of the conversation history.
 
 | Command | Action |
 | --- | --- |
@@ -1699,7 +1699,7 @@ Type `/` at the start of a message. Click a command or use **↑** and **↓** t
 
 ### Web search with DuckDuckGo
 
-Type `/search` followed by a query of up to 300 characters. Press **Enter** to send the query to DuckDuckGo. The terminal shows titles, domains and snippets. Click a title to open the page in a new tab. Direct search results stay in the panel and are excluded from model requests.
+Type `/search` followed by a query of up to 300 characters. Press **Ctrl + Enter** to send the query to DuckDuckGo. The terminal shows titles, domains and snippets. Click a title to open the page in a new tab. Direct search results stay in the panel and are excluded from model requests.
 
 To have Trading Buddy use search results, choose **Analyst**, **Agent** or **Developer** and ask a question such as “Search the web for MOEX ISS documentation and cite the sources.” The `web_search` tool is also available through WebMCP. Review the query before approving each call. DuckDuckGo and the configured proxy can read the query, so keep personal details and keys out of it. The agent receives up to 10 results (5 by default) with snippets only. The tool is unavailable during replay.
 
@@ -1750,7 +1750,7 @@ Examples cover return distributions, volatility, drawdowns, an hourly heatmap, v
 
 The initial download requires internet access and HTTPS or localhost. The first run or **Download** button fetches Pyodide, NumPy, Pandas and Matplotlib from jsDelivr (about 23 MB of traffic). The browser verifies the files and saves them in a separate cache if space permits. **Clear cache** removes these files. You can also select SciPy, scikit-learn and statsmodels. Import these optional packages explicitly in your code.
 
-**Manual use.** Type a command in the chat. The code and output stay local. Use **Shift+Enter** for new lines and **Enter** to run.
+**Manual use.** Type a command in the chat. The code and output stay local. Use **Enter** for new lines and **Ctrl + Enter** to run.
 
 ```python
 /python --bars=200
@@ -1780,7 +1780,7 @@ Review the code and candle count before approving. The model receives text outpu
 
 Select **Revoke** next to **JS auto-run** above the chat to restore individual prompts. Use **Stop** to interrupt Trading Buddy's current calculation. **Allow all for WebMCP** grants separate permission to all connected WebMCP agents. Changing the WebMCP access level or disabling WebMCP resets that permission. Reloading the page or changing sandbox network settings resets both permissions.
 
-**Manually.** Type `/js` followed by your code in the message field. **Enter** runs it immediately. For example, `/js --bars=20 return bars.reduce((sum, b) => sum + b.close, 0) / bars.length;` averages up to 20 of the latest available closes. Without `--bars`, `bars` is empty. Use `console.log()` for intermediate values and `return` for the result. Top-level `await` works. Use the stop button to cancel a calculation. Stopping or encountering an error restores your code in the input field.
+**Manually.** Type `/js` followed by your code in the message field. **Ctrl + Enter** runs it immediately. For example, `/js --bars=20 return bars.reduce((sum, b) => sum + b.close, 0) / bars.length;` averages up to 20 of the latest available closes. Without `--bars`, `bars` is empty. Use `console.log()` for intermediate values and `return` for the result. Top-level `await` works. Use the stop button to cancel a calculation. Stopping or encountering an error restores your code in the input field.
 
 `bars` contains copies of active chart candles, oldest first. Each candle has `time` (UTC seconds), `open`, `high`, `low`, `close` and `volume`. Replay includes data only through the current candle.
 

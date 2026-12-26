@@ -626,6 +626,7 @@ function attachCommands(prompt, setPrompt, menu, state, levels, currentLevel) {
   };
   prompt.onkeydown = (e) => {
     if (e.isComposing || e.shiftKey) return;
+    if (e.key === "Enter" && (!e.ctrlKey || e.altKey || e.metaKey)) return;
     if (!menu.hidden && ["ArrowUp", "ArrowDown", "Escape", "Enter", "Tab"].includes(e.key)) {
       e.preventDefault();
       e.stopPropagation();
@@ -1709,7 +1710,7 @@ export function assistantPanel(app, api, restored) {
       ? tr("Stop", "Стоп")
       : config.model ? tr("Send", "Отправить") : tr("Set up", "Настроить");
     send.setAttribute("aria-label", label);
-    send.title = !busy && config.model ? label + " (Enter)" : label;
+    send.title = !busy && config.model ? label + " (Ctrl+Enter)" : label;
     send.classList.toggle("ai-stop", !!busy);
     if (busy || config.model) send.innerHTML = icon(busy ? "stop" : "send");
     else send.textContent = label;
