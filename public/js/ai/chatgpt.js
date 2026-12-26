@@ -1,3 +1,4 @@
+import { onPages, enabled, bridgeURL, bridgeHeaders } from "../../browser/pages.js";
 import { tr } from "./web-client.js";
 
 export function chatGPTFields(t) {
@@ -17,9 +18,10 @@ export function chatGPTFields(t) {
 }
 
 async function auth(path) {
-  const response = await fetch("/__chatgpt/" + path, {
+  const url = bridgeURL("oauth", "/__chatgpt/" + path);
+  const response = await fetch(url, {
     method: path === "status" ? "GET" : "POST",
-    headers: { "X-QT": "1" },
+    headers: { "X-QT": "1", ...bridgeHeaders(url) },
     cache: "no-store",
     credentials: "omit",
     redirect: "error",
@@ -36,7 +38,7 @@ async function auth(path) {
 
 export function attachChatGPT(q, controls, resetModels, onChange) {
   const selected = () => controls.provider.value === "chatgpt";
-  const available =
+  const available = enabled("oauth") ||
     location.hostname === "127.0.0.1" &&
     document.querySelector('meta[name="qt-local-model"]')?.content === "__llm/";
   const login = q("SignIn"),
@@ -63,7 +65,10 @@ export function attachChatGPT(q, controls, resetModels, onChange) {
     q("LoginCancel").hidden = !waiting;
     login.disabled = other.disabled = logout.disabled = waiting;
     q("Test").disabled = !connected() || waiting;
-    q("Account").textContent = !available
+    q("Account").textContent = !available && onPages
+      ? tr("Enable ChatGPT OAuth under Settings → Data sources and proxy.",
+          "Включите ChatGPT OAuth в разделе Настройки → Источники данных и прокси.")
+      : !available
       ? tr(
           "Run uv run --project proxy proxy/proxy.py or npm run serve and open the terminal on 127.0.0.1.",
           "Запустите uv run --project proxy proxy/proxy.py или npm run serve и откройте терминал на 127.0.0.1.",

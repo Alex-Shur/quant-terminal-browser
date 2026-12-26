@@ -28,6 +28,47 @@ for (const [interval, minutes] of [
 }
 const tickers = ["SBER", "GAZP", "LKOH", "GMKN", "IMOEX", "ROSN"];
 
+async function checkLargeMarkdown(page) {
+  const result = await page.evaluate(async () => {
+    const { renderMarkdown } = await import("./js/ai/markdown.js");
+    const stream = document.createElement("div");
+    stream.className = "qt-ai";
+    stream.style.cssText = "position:fixed;inset:0 auto auto 0;height:380px;width:420px;overflow:auto;display:block";
+    const message = document.createElement("div");
+    message.className = "ai-msg ai-streaming";
+    stream.append(message);
+    document.body.append(stream);
+    try {
+      const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      const text = "~~~js\r\n" + "const x = 1;\r\n".repeat(200) + "~~~\r\n\r\n" +
+        "## Section\n\n**Text** and more.\n\n".repeat(500) + "[Guide][ref]\n\n";
+      renderMarkdown(message, text);
+      await frame();
+      await frame();
+      const code = message.querySelector("pre");
+      stream.scrollTop = 700;
+      const more = text + "| A | B |\n|---|---|\n| 1 | 2 |\n\n<script>alert(1)</script>";
+      renderMarkdown(message, more);
+      await frame();
+      const stable = code?.isConnected && stream.scrollTop === 700;
+      message.classList.remove("ai-streaming");
+      renderMarkdown(message, more + "\n\n[ref]: https://example.com");
+      await frame();
+      return {
+        stable, retained: code?.isConnected && stream.scrollTop === 700,
+        headings: message.querySelectorAll("h2").length,
+        cells: message.querySelectorAll("td").length,
+        link: message.querySelector("a")?.href, unsafe: !!message.querySelector("script"),
+      };
+    } finally {
+      stream.remove();
+    }
+  });
+  assert.deepEqual(result, {
+    stable: true, retained: true, headings: 500, cells: 2, link: "https://example.com/", unsafe: false,
+  });
+}
+
 async function checkHowTo(page) {
   const guide = page.locator(".guide");
   const field = guide.locator("input");
@@ -1061,7 +1102,7 @@ async function checkCandleArchive(browser) {
           return route.fulfill({ json: [{}, respondISS(target)] });
         });
         await page.goto(local.url);
-        await page.waitForFunction(() => window.app?.active.bars.length === 1000, null, {timeout: 8000});
+        await page.waitForFunction(() => window.app?.active?.bars?.length === 1000, null, {timeout: 8000});
         if (mode === "cold") {
           await page.waitForFunction(() => performance.getEntriesByType("resource")
             .filter(r => r.name.includes("__ohlcv?")).length >= 2, null, {timeout: 5000});
@@ -1234,6 +1275,7 @@ try {
   await click('[data-tab="paper"]');
   await page.context().setOffline(false);
   await page.waitForFunction(() => !app.active.loading && !app.active.cachedAt);
+  await checkLargeMarkdown(page);
   await checkHowTo(page);
   await checkSymbolBrowser(page, "MOEX", "moex", "MOEX:GAZP", "MOEX:ROSN", "MOEX:SB");
   await checkInstrumentTabs(page, "MOEX", "moex", "MOEX:GAZP");

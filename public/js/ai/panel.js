@@ -1,3 +1,4 @@
+import { grant } from "../../browser/pages.js";
 /**
  * Copyright 2026 Google LLC
  * SPDX-License-Identifier: Apache-2.0
@@ -13,7 +14,7 @@ import {
 } from "./chatgpt-model.js";
 import { guardFields, guardSettings } from "./guard.js";
 import { attachCollection, visibleGroups } from "./prompt-collection.js";
-import { renderMarkdown, helpLink } from "./markdown.js";
+import { renderMarkdown, watchMarkdownWidth, helpLink } from "./markdown.js";
 import { openHowTo } from "../components/howto.js";
 import { copyBar, copyButton, tableText, translateCopies } from "./copy.js";
 import { chatTranscript } from "./chat-export.js";
@@ -71,15 +72,16 @@ function element(tag, text, cls) {
   return node;
 }
 
-function chatMessage(text, cls = "", markdown = true) {
-  const node = element("div", undefined, "ai-msg " + cls);
-  if (markdown) {
-    renderMarkdown(node, text);
-    for (const pre of node.querySelectorAll("pre"))
-      pre.before(copyBar("Code", () => pre.textContent));
-    for (const table of node.querySelectorAll("table"))
-      table.before(copyBar("Table", () => tableText(table)));
-  } else node.textContent = text;
+function decorateMarkdown(node) {
+  for (const pre of node.querySelectorAll("pre"))
+    pre.before(copyBar("Code", () => pre.textContent));
+  for (const table of node.querySelectorAll("table"))
+    table.before(copyBar("Table", () => tableText(table)));
+}
+
+function chatMessage(text, cls = "", markdown = true, node = element("div", undefined, "ai-msg " + cls)) {
+  if (markdown) renderMarkdown(node, text, decorateMarkdown);
+  else node.textContent = text;
   // Use the original message, without controls or the model's chart snapshot.
   node.prepend(copyButton("Message", () => text));
   return node;
@@ -1004,6 +1006,7 @@ export function assistantPanel(app, api, restored) {
     prompt = q("Prompt"),
     mode = q("Mode"),
     web = q("Web");
+  watchMarkdownWidth(stream);
   const controls = form.elements;
   root.addEventListener("click", event => {
     const link = event.target.closest(".ai-md a[href]");
@@ -1069,8 +1072,8 @@ export function assistantPanel(app, api, restored) {
     try {
       const provider = controls.provider.value;
       const { local } = modelRoute({ provider, base, connection: controls.connection.value }, null);
-      const runtime = document.querySelector('meta[name="qt-proxy-runtime"]')?.content === "Python"
-        ? "Python" : "Node.js";
+      const runtime = grant?.runtime || (document.querySelector('meta[name="qt-proxy-runtime"]')?.content === "Python"
+        ? "Python" : "Node.js");
       hint.textContent = local
         ? tr("Via the terminal’s local proxy · ", "Через локальный прокси терминала · ") + runtime
         : tr("Direct from the browser · check CORS", "Напрямую из браузера · проверьте CORS");
@@ -1699,17 +1702,17 @@ export function assistantPanel(app, api, restored) {
   const earlier = q("Earlier");
   const pageSize = 100;
   let visibleFrom = 0, replay;
-  function append(node) {
+  function append(node, stick = true) {
     if (replay) return replay.append(node);
     welcome.hidden = true;
     q("SaveChat").disabled = false;
-    stream.append(node);
+    if (node.parentElement !== stream) stream.append(node);
     while (transcript.entries.length - visibleFrom > pageSize) {
       earlier.nextElementSibling.remove();
       visibleFrom++;
     }
     earlier.hidden = !visibleFrom;
-    stream.scrollTop = stream.scrollHeight;
+    if (stick) stream.scrollTop = stream.scrollHeight;
   }
   // Build history off screen without executing tools or making model requests.
   function prependHistory() {
@@ -2482,7 +2485,7 @@ export function assistantPanel(app, api, restored) {
           () => {
             paint = null;
             const stick = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 48;
-            renderMarkdown(partial, pending);
+            renderMarkdown(partial, pending, decorateMarkdown);
             if (stick) stream.scrollTop = stream.scrollHeight;
           },
           pending.length > 8000 ? 180 : 60,
@@ -2518,7 +2521,8 @@ export function assistantPanel(app, api, restored) {
             : tr("Thinking… ", "Обработка… ") + config.model);
         },
       });
-      preview(null);
+      clearTimeout(paint);
+      pending = "";
       const full = [...turn, { role: "assistant", content: reply }];
       conversation = {
         summary: conversation.summary,
@@ -2527,7 +2531,13 @@ export function assistantPanel(app, api, restored) {
           ? full
           : recentHistory(full, contextCapacity(config), config.maxTokens, conversation.summary),
       };
-      appendMessage("reply", reply);
+      if (partial?.isConnected) {
+        const stick = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 48;
+        transcript.message("reply", reply);
+        partial.classList.remove("ai-streaming");
+        append(chatMessage(reply, "", true, partial), stick);
+        partial = null;
+      } else appendMessage("reply", reply);
       updateMeter();
       // The completed turn is committed even if the separate summary request fails.
       if (shouldCompact(conversation, config)) {

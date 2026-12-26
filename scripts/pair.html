@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Quant Terminal · Local proxy</title>
+<style>body{color-scheme:dark;background:#131722;color:#e5e9f0;font:16px/1.55 system-ui;margin:32px;max-width:560px}strong{color:#8ac6ff}button{padding:10px 18px;font:inherit;border:0;border-radius:6px;cursor:pointer}#allow{background:#2863ed;color:white}</style>
+<h2>Quant Terminal</h2>
+<strong id="site">{{origin}}</strong>
+<p id="info"></p><ul id="scopes"></ul>
+<button id="allow" disabled></button> <button id="cancel"></button>
+<script nonce="{{nonce}}">
+const ru = new URLSearchParams(location.search).get("lang") === "ru";
+const origin = document.querySelector("#site").textContent;
+const labels = ru
+  ? ["Котировки","Новости","SQLite (чтение, запись и очистка)","Модели AI и ключи прокси","Web Search","Web Fetch","ChatGPT OAuth и запросы к аккаунту"]
+  : ["Markets","News","SQLite (read, write and clear)","AI models and proxy keys","Web Search","Web Fetch","ChatGPT OAuth and account requests"];
+const features = ["markets","news","cache","ai","search","fetch","oauth"];
+const requested = new URLSearchParams(location.search).get("features")?.split(",") || [];
+const selected = features.filter(f => requested.includes(f));
+const allow = document.querySelector("#allow"), cancel = document.querySelector("#cancel");
+document.querySelector("#info").textContent = ru
+  ? "Разрешить сайту доступ к локальному прокси? Подтверждайте только свой запрос из доверенной вкладки. Запросы к моделям могут быть платными."
+  : "Allow this site to use the local proxy? Only approve your own request from a trusted tab. Model requests may incur charges.";
+for (const f of selected) {
+  const item = document.createElement("li");
+  item.textContent = labels[features.indexOf(f)];
+  document.querySelector("#scopes").append(item);
+}
+cancel.textContent = ru ? "Отмена" : "Cancel";
+cancel.onclick = () => window.close();
+allow.textContent = ru ? "Разрешить" : "Allow";
+allow.onclick = async () => {
+  allow.disabled = true;
+  try {
+    const response = await fetch("/__pair?features=" + selected.join(","), {
+      method:"POST", headers:{"X-QT":"1"}, credentials:"omit", redirect:"error"
+    });
+    if (!response.ok) throw Error();
+    window.opener.postMessage({type:"qt-grant", token:(await response.json()).token}, origin);
+    window.close();
+  } catch { allow.textContent = ru ? "Ошибка подключения" : "Connection failed"; }
+};
+window.onmessage = event => {
+  if (event.source === window.opener && event.origin === origin && event.data === "qt-connect" && selected.length)
+    allow.disabled = false;
+};
+window.opener?.postMessage("qt-ready", origin);
+</script></html>

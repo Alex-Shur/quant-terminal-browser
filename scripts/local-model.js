@@ -17,8 +17,8 @@ export function localRequest(req) {
     loopback.has(req.socket.remoteAddress) &&
     /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(headers.host || "") &&
     headers["x-qt"] === "1" &&
-    (!headers.origin || headers.origin === "http://" + headers.host) &&
-    (!headers["sec-fetch-site"] || headers["sec-fetch-site"] === "same-origin")
+    (!!req.pagesScopes || (!headers.origin || headers.origin === "http://" + headers.host) &&
+    (!headers["sec-fetch-site"] || headers["sec-fetch-site"] === "same-origin"))
   );
 }
 

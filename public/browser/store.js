@@ -1,9 +1,10 @@
+import { enabled } from "./pages.js";
 // GitHub Pages projects of the same owner share an origin. Keep data separate by path.
 const scope = new URL("../", import.meta.url).pathname;
 export const prefix = "quant-terminal:" + scope + ":";
 // A test run on the same port may contain unverified ISS prices. Don't reuse
 // these chart snapshots or history ranges in ordinary static mode.
-const previewHistory =
+const previewHistory = enabled("markets") ||
   typeof document !== "undefined" &&
   document.querySelector('meta[name="qt-local-preview"]')?.content === "moex";
 const historyPrefix = previewHistory ? "preview:" : "direct:";

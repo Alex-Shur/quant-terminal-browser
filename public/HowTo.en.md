@@ -1355,6 +1355,16 @@ Running `uv run --project proxy --locked proxy/proxy.py` from the root without f
 
 Open `http://127.0.0.1:4175/` or the address for your chosen port. A GitHub Pages tab stays on GitHub Pages when a local server starts. Each port has separate browser storage. Use full terminal export and import to transfer settings and chats.
 
+### GitHub Pages with a local proxy
+
+1. Start one server on the browser computer from the project root. Use `./proxyctl.sh start` (Windows `.\proxyctl.bat start`) for Python or `npm run preview:moex` for Node.js. Restart after updating the server.
+2. On GitHub Pages open **Settings → Data sources and proxy → Use local proxy**. Enter `http://127.0.0.1:4175` for Python or `http://127.0.0.1:4173` for Node.js. Adjust the port if needed. You can leave the external HTTPS proxy blank.
+3. Select features and click **Check connection**. Allow pop-ups and local network access in the browser. Review the site and permissions in the local window and click **Allow**. Wait for the runtime name and **Connected**, then save. The page reloads.
+4. Select **AI / LLM** and use **Auto** or **Proxy** in AI settings. Keep the model address in **Base URL**, for example `http://127.0.0.1:8080/v1`. Select **ChatGPT OAuth** separately for account access. The callback runs on the local server. Requests may consume account allowances.
+5. Supported market and news routes take priority over external relays. MOEX Passport connects directly to ISS. For markets, news and SQLite use `--moex-proxy`, included in both commands above. SQLite on Node.js needs `node:sqlite`. Web Search and Web Fetch are independent options.
+
+The default site is `https://alex-shur.github.io`. For another Pages site set `QT_PAGES_ORIGIN=https://your-login.github.io` before launch, using your login without a path or trailing slash. Projects on that domain share an origin. Only approve your own requests from a trusted tab. The grant stays in tab sessionStorage, is excluded from exports and expires on proxy restart. Uncheck and save to disconnect. Starting without a reachable proxy uses the usual browser settings. Check the connection again after restoring the server.
+
 Port 4175 serves the terminal. In AI settings keep the model address, for example `http://127.0.0.1:8080/v1`. For `403 Local requests only`, check the tab address. If the port is occupied, run `./proxyctl.sh status` or `.\proxyctl.bat status`. The background log contains startup details.
 
 ## Data sources and proxies
@@ -1561,7 +1571,7 @@ The terminal sends your messages, recent conversation and tool results to the co
 This option uses [Sign in with ChatGPT for local apps](https://developers.openai.com/siwc/token-sharing-open-source) and the allowances available on your ChatGPT plan. Grant permission to use your plan in addition to signing in. The separate **OpenAI** provider accepts an API key.
 
 1. Start the [Python proxy](#python-proxy) or run `npm run serve`. `uv` installs `cryptography` for signature verification automatically. If you run the proxy directly with `python3`, install the package in that environment yourself.
-2. Open `http://127.0.0.1:4175/` for the Python scripts or `http://127.0.0.1:4173/` for Node.js. Adjust the port if necessary. GitHub Pages and static servers do not support this sign-in flow.
+2. Open `http://127.0.0.1:4175/` for the Python scripts or `http://127.0.0.1:4173/` for Node.js. Adjust the port if necessary. On GitHub Pages select ChatGPT OAuth when connecting the local proxy.
 3. In **AI → ⚙ → Model and provider**, select **ChatGPT (OAuth)** and click **Continue with ChatGPT**. Allow the new tab to open. On the OpenAI page select your account and workspace and approve plan usage. To stop signing in, click **Cancel** in the terminal.
 4. After successful sign-in return to the terminal. Check the connected account and choose a model. Click **Load models** to refresh the list. Click **Save and return**. Signing in and loading the model list alone do not switch the chat provider. If you closed settings with the gear button, click **Review settings** and save your selection. OpenAI will receive your messages, chart context and tool results.
 5. To switch accounts, click **Sign out** and choose a saved account or **Different account**. You can review usage and disconnect the app in ChatGPT settings. If sign-out could not confirm remote revocation, disconnect the app there.
@@ -1586,7 +1596,7 @@ Streaming is always on. This [Responses API mode](https://developers.openai.com/
 ### Cloud providers
 
 1. Open **AI → ⚙ → Model and provider** and choose a **Provider**. Anthropic uses Messages, ChatGPT (OAuth) uses Responses and other cloud presets use Chat Completions. Select **Local LLM** to return to your local model.
-2. Choose a **Connection**. **Auto** uses the terminal's local Python or Node.js proxy for cloud services when available. On GitHub Pages it uses **Direct**, which requires CORS permission from the service. **Proxy** needs a locally served terminal. The route stays fixed if a request fails.
+2. Select a **Connection**. **Auto** uses the local proxy, including on GitHub Pages with AI / LLM enabled. Without a proxy **Auto** uses **Direct**, which requires CORS. **Proxy** requires a connected proxy. Errors do not change the route.
 3. For **Proxy**, set the environment variable below before starting the server and leave the browser key field blank. For **Direct**, enter a personal API key in the form. Page scripts can access this key. An entered key takes precedence and stays in tab memory until reload. Never publish keys in the site files.
 4. Click **Load models** and choose a chat model from the list or enter its ID manually. A public model list does not confirm access to paid generation. Analyst and Agent modes need tool calling. Check pricing and model limits. The service receives messages, chart context and tool results.
 5. Click **Save and return**. Switching providers starts a new chat. Each profile saves the model, connection, image support, context, output limit, reasoning and streaming preferences. Cloud profiles using API keys start with 32k context, 4096 output tokens, server-default reasoning and text only. Adjust these to match your model.
@@ -1615,7 +1625,7 @@ unset QT_OPENROUTER_API_KEY
 
 ### Connecting to a model on this computer or the LAN
 
-Choose **Local LLM**. When running locally with `uv run --project proxy proxy/proxy.py` or `npm start` and the `/v1` path, leave **Auto** selected. For GitHub Pages, configure browser access on the model server. See [Local LLMs and CORS](#local-llms-and-cors) for API addresses, six server configurations and connection checks.
+Choose **Local LLM**. When running locally with `uv run --project proxy proxy/proxy.py` or `npm start` and the `/v1` path, leave **Auto** selected. For GitHub Pages without a paired proxy, configure browser access on the model server. See [Local LLMs and CORS](#local-llms-and-cors) for API addresses, six server configurations and connection checks.
 
 **Image support.** Under **AI → ⚙ → Model and provider → Image support**, the default is **On · Text and images**. If your model supports vision, Trading Buddy can request a screenshot of the active chart or a background chart for another symbol or timeframe with `capture_chart`. Each screenshot requires your approval. For a text-only model, choose **Off · Text only** and select **Save and return**. Screenshots become unavailable to the model. Candle data and indicator values remain available in modes with tools. The setting persists in this browser and leaves external WebMCP permissions unchanged.
 
@@ -1688,7 +1698,7 @@ Type `/search` followed by a query of up to 300 characters. Press **Enter** to s
 
 To have Trading Buddy use search results, choose **Analyst**, **Agent** or **Developer** and ask a question such as “Search the web for MOEX ISS documentation and cite the sources.” The `web_search` tool is also available through WebMCP. Review the query before approving each call. DuckDuckGo and the configured proxy can read the query, so keep personal details and keys out of it. The agent receives up to 10 results (5 by default) with snippets only. The tool is unavailable during replay.
 
-The search route is available with **npm start** in either edition and with `uv run --project proxy proxy/proxy.py` in the browser edition. Restart the server after updating. On **GitHub Pages**, open **Settings → Data sources and proxy**, enter a trusted HTTPS proxy, select **DuckDuckGo** and save. The proxy must allow GET requests to `https://html.duckduckgo.com/html/` with the `q` parameter, return the original HTML and allow CORS for the terminal origin.
+The search route is available with **npm start** in either edition and with `uv run --project proxy proxy/proxy.py` in the browser edition. Restart the server after updating. Enable **Web Search** on the paired proxy. On **GitHub Pages** without a local proxy, open **Settings → Data sources and proxy**, enter a trusted HTTPS proxy, select **DuckDuckGo** and save. The proxy must allow GET requests to `https://html.duckduckgo.com/html/` with the `q` parameter, return the original HTML and allow CORS for the terminal origin.
 
 Search depends on DuckDuckGo's HTML layout. If a proxy is missing, the service limits requests or asks for a verification step, select **Open in DuckDuckGo** on the search card.
 
@@ -1717,7 +1727,7 @@ For analysis, choose **Analyst**, **Agent** or **Developer** and ask “Read htt
 
 Restart the local server after updating. It reads up to 2 MiB from public HTTPS domains over IPv4 on port 443. It checks the site's certificate, omits cookies and model credentials, and blocks redirects. Use the final URL if a page redirects. Supported formats include HTML, plain text, Markdown, CSV, JSON and XML. Page scripts do not run, so dynamic content may be missing. PDFs and pages requiring sign-in are unsupported.
 
-On **GitHub Pages**, open **Settings → Data sources and proxy**, set a trusted HTTPS proxy and select **Web Fetch** separately from DuckDuckGo. The proxy sees the URL and response. It must validate destinations at connection time, block local networks and redirects, return UTF-8 text with the original content type and allow CORS for the terminal origin.
+Enable **Web Fetch** on the paired proxy. On **GitHub Pages** without a local proxy, open **Settings → Data sources and proxy**, set a trusted HTTPS proxy and select **Web Fetch** separately from DuckDuckGo. The proxy sees the URL and response. It must validate destinations at connection time, block local networks and redirects, return UTF-8 text with the original content type and allow CORS for the terminal origin.
 
 All three web tools accept `refresh: true` to bypass the cache. A successful response includes `cached` and a retrieval `timestamp` in Unix milliseconds. Network failures report `error`, `message`, `provider`, `attempts`, `retryable` and, when available, `status` and `retryAfter` in seconds.
 
@@ -1978,7 +1988,7 @@ Call `validate_indicator` without arguments for a template and the available `ta
 
 **If the terminal and model run on the same computer**, start `uv run --project proxy proxy/proxy.py` or `npm start` in the terminal folder, open the printed local URL and leave the connection on **Auto**. For the standard `/v1` path, requests use the built-in proxy. You can leave the model server's CORS settings unchanged.
 
-**If you opened the terminal on GitHub Pages**, your browser sends requests to the local model. Choose **Direct** or **Auto** and configure the model server below. Starting `proxy/proxy.py` in another window leaves the GitHub Pages tab on its direct route.
+**On GitHub Pages** you can connect the local proxy with AI / LLM enabled. For direct access configure CORS on the model server as described below.
 
 ### Terminal settings
 
@@ -1998,9 +2008,9 @@ Call `validate_indicator` without arguments for a template and the available `ta
 
 | Mode | Request route |
 | --- | --- |
-| **Auto** | Uses the built-in proxy when the terminal is served locally on `127.0.0.1` or `localhost` by the terminal server and the API path is `/v1`. GitHub Pages, plain static hosting and custom paths use direct requests. Errors do not trigger an automatic route change. |
+| **Auto** | Uses the built-in or paired proxy for `/v1` when available. Otherwise sends direct requests. Errors do not change the route. |
 | **Direct** | Sends requests from the browser to the model server. The browser checks CORS when the scheme, host or port differs between the page and the API. |
-| **Proxy** | Requires the local terminal page and its built-in proxy. It handles `/v1/models`, `/v1/chat/completions` and `/v1/messages` independently of the market data proxy. |
+| **Proxy** | Requires the built-in or paired proxy. It handles `/v1/models`, `/v1/chat/completions` and `/v1/messages` independently of the market data proxy. |
 
 4. Enter the API key if required. Changing the address clears the key field. Click **Load models**, select an ID or enter it manually if the server does not list models. Click **Save and return**. Send a short message in **Chat** mode to verify that the server accepts generation requests as well.
 
@@ -2119,7 +2129,7 @@ Expect HTTP 200 or 204. Check `Access-Control-Allow-Origin` for your origin, `Ac
 | Symptom | What to check |
 | --- | --- |
 | The model list loads but the message fails | Open **Network** in developer tools. Check `OPTIONS` and `POST` separately. The model list uses `GET` and may succeed without a preflight. |
-| `403 Local requests only` on `__llm` | Open the local terminal URL printed by `proxy/proxy.py` or Node.js. On GitHub Pages, choose **Direct** and configure CORS on the model server. |
+| `403 Local requests only` on `__llm` | Open the local terminal URL printed by `proxy/proxy.py` or Node.js. On GitHub Pages, reconnect the proxy or choose **Direct** and configure CORS on the model server. |
 | `401` or `403` from the model | Check the key, allowed origin and active profile. Restart the correct server after changing settings. |
 | `404` | Check the port, `/v1` path and selected API. |
 | `Failed to fetch` or blocked before `OPTIONS` | Check reachability, certificate trust and the browser's local network permission for the trusted site. Browsers can block HTTP from HTTPS pages. Use trusted HTTPS or open the terminal locally with **Proxy**. |

@@ -88,8 +88,8 @@ export async function openCandleCache(file = defaultFile) {
         res.setHeader("Cache-Control", "no-store");
         res.setHeader("X-Content-Type-Options", "nosniff");
         const end = status => res.writeHead(status).end();
-        if (req.headers["x-qt"] !== "1" || (req.headers.origin && req.headers.origin !== url.origin) ||
-            (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin")) return end(403);
+        if (!req.pagesScopes && (req.headers["x-qt"] !== "1" || (req.headers.origin && req.headers.origin !== url.origin) ||
+            (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin"))) return end(403);
         if (relative === "__ohlcv/clear" && req.method === "POST" && !url.search) {
           db.exec("DELETE FROM ohlcv_pages");
           return end(204);

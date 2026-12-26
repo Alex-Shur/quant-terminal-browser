@@ -1,3 +1,4 @@
+import { enabled, bridgeURL, bridgeHeaders } from "../../browser/pages.js";
 import { createWebClient, tr, webError } from "./web-client.js";
 
 export const queryLimit = 300;
@@ -207,13 +208,13 @@ export async function webSearch(api, args, signal, client = createWebClient()) {
   for (let batch = 0; batch < 5; batch++) {
     const params = searchParams(query, filters, cursor);
     const target = searchTarget(params);
-    let url = api.searchProxy?.(target) ?? target;
+    let url = enabled("search") ? target : api.searchProxy?.(target) ?? target;
     const headers = {};
     if (language !== "auto") headers["Accept-Language"] = language;
     if (url === target) {
-      if (
+      if (!enabled("search") && (
         !globalThis.document?.querySelector('meta[name="qt-local-model"]') ||
-        !["127.0.0.1", "localhost", "[::1]"].includes(location.hostname)
+        !["127.0.0.1", "localhost", "[::1]"].includes(location.hostname))
       )
         throw webError(
           "proxy_required",
@@ -227,7 +228,8 @@ export async function webSearch(api, args, signal, client = createWebClient()) {
         params.set("q", query);
         params.set("domains", domains.join(","));
       }
-      url = "./__search?" + params;
+      url = bridgeURL("search", "./__search?") + params;
+      Object.assign(headers, bridgeHeaders(url));
       headers["x-qt"] = "1";
     }
     let hit;

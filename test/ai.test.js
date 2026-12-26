@@ -1661,7 +1661,7 @@ test("the prompt collection persists only edits and keeps disabled entries avail
   const groups = readCollection();
   assert.deepEqual(collectionEdits(groups), []);
   assert.equal(groups.length, 8);
-  assert.equal(groups.flatMap(g => g.items).length, 44);
+  assert.equal(groups.flatMap(g => g.items).length, 45);
   const python = groups.find(g => g.id === "python");
   assert.equal(new Set(python.items.map(item => item.id)).size, 10);
   for (const item of python.items) {

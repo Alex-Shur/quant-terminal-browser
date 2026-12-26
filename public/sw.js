@@ -1,7 +1,7 @@
 // Only same-project application assets. Never intercept external market data or proxies.
 const scope = self.registration.scope;
 const prefix = "qt-shell:" + scope + ":";
-const version = prefix + "121";
+const version = prefix + "124";
 const assets = [
   "LICENSE",
   "LICENSE.ru.md",
@@ -24,6 +24,8 @@ const assets = [
   "browser/news.js",
   "browser/providers.js",
   "browser/sources.js",
+  "browser/pages.js",
+  "js/components/pages.js",
   "browser/store.js",
   "browser/terminal.js",
   "css/app.css",

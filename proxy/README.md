@@ -56,7 +56,16 @@ Running `uv run --project proxy --locked proxy/proxy.py` from the root without f
 - **Local model.** In AI → ⚙ → Model and provider, choose Local LLM, enter a base URL such as `http://127.0.0.1:8080/v1` and select Auto or Proxy. Start the model separately. For a model on another computer, use its private IP address. In Direct mode the browser contacts the model itself, so the model server may need to allow the terminal origin through CORS.
 - **Cloud model.** Select the provider in AI. To store a key on the server side, set an environment variable such as `QT_OPENAI_API_KEY` or `QT_DEEPSEEK_API_KEY` before launch. For Custom, match the HTTPS URL in settings and `QT_CUSTOM_BASE_URL`. Restart from the same shell after changing variables. Keep keys out of `public/`.
 - **ChatGPT OAuth.** Open the local terminal, choose ChatGPT (OAuth) and complete sign-in in the browser. The proxy keeps credentials in `~/.config/quant-terminal/openai-oauth.json`. Do not share that file with logs.
-- **GitHub Pages.** Only `public/` is deployed. A Pages tab cannot use the local proxy routes. Open the terminal served by the proxy on its own host and port to use them. For an external market relay, see [Your own proxy](../README.md#your-own-proxy).
+
+### GitHub Pages with a local proxy
+
+1. Start one server on the browser computer from the project root. Use `./proxyctl.sh start` (Windows `.\proxyctl.bat start`) for Python or `npm run preview:moex` for Node.js. Restart after updating the server.
+2. On GitHub Pages open **Settings → Data sources and proxy → Use local proxy**. Enter `http://127.0.0.1:4175` for Python or `http://127.0.0.1:4173` for Node.js. Adjust the port if needed. You can leave the external HTTPS proxy blank.
+3. Select features and click **Check connection**. Allow pop-ups and local network access in the browser. Review the site and permissions in the local window and click **Allow**. Wait for the runtime name and **Connected**, then save. The page reloads.
+4. Select **AI / LLM** and use **Auto** or **Proxy** in AI settings. Keep the model address in **Base URL**, for example `http://127.0.0.1:8080/v1`. Select **ChatGPT OAuth** separately for account access. The callback runs on the local server. Requests may consume account allowances.
+5. Supported market and news routes take priority over external relays. MOEX Passport connects directly to ISS. For markets, news and SQLite use `--moex-proxy`, included in both commands above. SQLite on Node.js needs `node:sqlite`. Web Search and Web Fetch are independent options.
+
+The default site is `https://alex-shur.github.io`. For another Pages site set `QT_PAGES_ORIGIN=https://your-login.github.io` before launch, using your login without a path or trailing slash. Projects on that domain share an origin. Only approve your own requests from a trusted tab. The grant stays in tab sessionStorage, is excluded from exports and expires on proxy restart. Uncheck and save to disconnect. Starting without a reachable proxy uses the usual browser settings. Check the connection again after restoring the server.
 
 ## Cache and troubleshooting
 

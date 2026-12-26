@@ -1,3 +1,4 @@
+import { onPages, enabled, bridgeURL, bridgeHeaders } from "../../browser/pages.js";
 /**
  * Copyright 2026 Google LLC
  * SPDX-License-Identifier: Apache-2.0
@@ -38,17 +39,22 @@ export function modelRoute(config, body) {
   const path = !body ? "models" : config.protocol === "anthropic" ? "messages" : "chat/completions";
   const mode = config.connection ?? "auto";
   check(["auto", "direct", "proxy"].includes(mode), "Invalid model connection mode");
-  const bridge =
+  const paired = enabled(provider === "chatgpt" ? "oauth" : "ai");
+  const bridge = paired ||
     globalThis.document?.querySelector('meta[name="qt-local-model"]')?.content === "__llm/" &&
     loopbackHost(globalThis.location?.hostname);
   if (provider === "chatgpt") {
-    check(bridge && location.hostname === "127.0.0.1" && mode !== "direct", tr(
+    check(!onPages || paired, tr("Enable ChatGPT OAuth under Data sources and proxy.",
+      "Включите ChatGPT OAuth в разделе «Источники данных и прокси»."));
+    check(bridge && (paired || location.hostname === "127.0.0.1") && mode !== "direct", tr(
       "ChatGPT requires the local terminal. Run uv run --project proxy proxy/proxy.py or npm run serve and open the 127.0.0.1 address.",
       "Для ChatGPT запустите uv run --project proxy proxy/proxy.py или npm run serve и откройте терминал на 127.0.0.1.",
     ));
-    return { url: "./__llm/chatgpt/" + (body ? "responses" : "models"), local: true, origin: null };
+    return { url: bridgeURL("oauth", "./__llm/chatgpt/") + (body ? "responses" : "models"), local: true, origin: null };
   }
   if (mode === "proxy") {
+    check(!onPages || paired, tr("Enable AI / LLM under Data sources and proxy.",
+      "Включите AI / LLM в разделе «Источники данных и прокси»."));
     check(bridge, tr(
       "Proxy requires the local terminal server. Run uv run --project proxy proxy/proxy.py or npm start, or choose Direct.",
       "Для Proxy нужен локальный сервер терминала. Запустите uv run --project proxy proxy/proxy.py или npm start либо выберите Direct.",
@@ -59,11 +65,11 @@ export function modelRoute(config, body) {
     ));
   }
   const local = mode !== "direct" && bridge && (cloud || pathname === "/v1");
-  if (cloud && local) return { url: "./__llm/cloud/" + provider + "/" + path, local, origin: null };
+  if (cloud && local) return { url: bridgeURL("ai", "./__llm/cloud/") + provider + "/" + path, local, origin: null };
   // Both generations of the proxy support the fixed loopback endpoint.
   // Never send a different model's prompts or credentials through that route.
-  if (local && base === localBase) return { url: "./__llm/" + path, local, origin: null };
-  return { url: local ? "./__llm/v1/" + path : base + "/" + path, local, origin };
+  if (local && base === localBase) return { url: bridgeURL("ai", "./__llm/") + path, local, origin: null };
+  return { url: local ? bridgeURL("ai", "./__llm/v1/") + path : base + "/" + path, local, origin };
 }
 
 export async function request(config, body, signal, receive) {
@@ -73,6 +79,7 @@ export async function request(config, body, signal, receive) {
   const headers = { Accept: body?.stream ? "text/event-stream, application/json" : "application/json" };
   if (local) {
     headers["x-qt"] = "1";
+    Object.assign(headers, bridgeHeaders(url));
     if (origin) headers["x-qt-model-origin"] = origin;
     if (config.provider === "custom") headers["x-qt-model-base"] = modelBase(config.base, "custom");
   }

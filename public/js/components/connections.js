@@ -1,3 +1,4 @@
+import { pagesHtml, bindPages } from "./pages.js";
 import { t } from "../i18n.js";
 import { write } from "../../browser/store.js";
 import {
@@ -34,6 +35,7 @@ export function sourceSettingsHtml() {
         </div>
         <div class="hint-text" id="passportResult" role="status" aria-live="polite"></div>
       </div>
+      ${pagesHtml()}
       <p class="hint-text">${t("Requests go directly to each source unless selected below. Only use a proxy you trust. It can read and change market data.")}</p>
       <label class="field">${t("Proxy URL")}<input class="in" id="proxyUrl" type="url" autocomplete="off" placeholder="https://example.org/proxy?url={url}"></label>
       <p class="hint-text" id="previewNote" hidden>${t("Local proxy may skip certificate checks for public MOEX ISS and six MOEX RSS feeds. Data may be altered in transit.")}</p>
@@ -44,6 +46,7 @@ export function sourceSettingsHtml() {
 }
 
 export function bindSourceSettings(card) {
+  const savePages = bindPages(card);
   const passport = card.querySelector("#moexPassport");
   const check = card.querySelector("#checkPassport");
   const result = card.querySelector("#passportResult");
@@ -104,6 +107,7 @@ export function bindSourceSettings(card) {
       if (!address && selected.length)
         throw new Error(t("Enter your proxy URL or clear the selected sources."));
       const changed =
+        savePages() ||
         address !== proxy.address ||
         selected.join() !== proxy.selected.join() ||
         passport.checked !== moexPassport;

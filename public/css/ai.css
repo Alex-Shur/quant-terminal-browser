@@ -892,7 +892,8 @@
   border-radius: 4px;
   font-size: 12px;
 }
-.ai-streaming > p:last-child::after {
+.ai-streaming > p:last-child::after,
+.ai-streaming > .ai-md-part:last-child > p:last-child::after {
   content: "";
   display: inline-block;
   vertical-align: text-bottom;
@@ -1304,3 +1305,15 @@
 #aiTemporaryNew, #aiClearHistory { margin: 5px 10px; justify-content: center; }
 #aiTemporaryBadge { color: var(--muted); font-style: italic; }
 #aiClearHistory:hover:enabled { color: var(--down); }
+
+/* Keep each large reply in independently paintable sections. */
+#aiStream { overscroll-behavior: contain; }
+.ai-md-part { display: flow-root; }
+/* Reserve the same width as the floated copy button added at completion. */
+.ai-streaming > .ai-md-part:first-child { margin-right: 32px; }
+.ai-md-part[style*="--md-height"] {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto var(--md-height);
+}
+.qt-ai .ai-md-part > :first-child { margin-top: 0; }
+.qt-ai .ai-md-part:last-child > :last-child { margin-bottom: 0; }

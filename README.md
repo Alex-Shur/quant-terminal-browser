@@ -16,11 +16,11 @@ Quant Terminal Browser runs on static hosting. The entire site is in `public/`. 
 
 Open **HowTo** in the top tab bar and use **RU / EN** to switch guides. Read or download the Markdown files in [English](public/HowTo.en.md) or [Russian](public/HowTo.md).
 
-The **AI** tab offers [Trading Buddy and WebMCP](public/HowTo.en.md#ai-and-webmcp). **AI → ⚙** defaults to `deepseek-v4.1-flash` at `http://127.0.0.1:8080/v1` with a choice of OpenAI Chat Completions or Anthropic Messages. Choose Auto, Direct or Proxy under **Model and provider → Connection**. For a model on another computer, enter its private IP and port in Base URL, for example `http://192.168.1.50:11434/v1`. In Auto mode, a local Node.js or Python (`proxy/proxy.py`) launch uses the built-in proxy for `/v1`. GitHub Pages requires CORS on the model service. WebMCP is a separate opt-in that expires on reload. Chart edits and code drafts require approval.
+The **AI** tab offers [Trading Buddy and WebMCP](public/HowTo.en.md#ai-and-webmcp). **AI → ⚙** defaults to `deepseek-v4.1-flash` at `http://127.0.0.1:8080/v1` with a choice of OpenAI Chat Completions or Anthropic Messages. Choose Auto, Direct or Proxy under **Model and provider → Connection**. For a model on another computer, enter its private IP and port in Base URL, for example `http://192.168.1.50:11434/v1`. In Auto mode, a local Node.js or Python (`proxy/proxy.py`) launch uses the built-in proxy for `/v1`. Direct access from GitHub Pages requires CORS on the model service. WebMCP is a separate opt-in that expires on reload. Chart edits and code drafts require approval.
 
 **Python in Trading Buddy is off by default.** Enable the [Python sandbox](public/HowTo.en.md#python-sandbox) under **AI → ⚙**. The browser loads Pyodide with NumPy, Pandas and Matplotlib from jsDelivr on demand (about 23 MB). Use `/python` for local work or approve `run_python` calls from Trading Buddy and WebMCP. Python code runs in the browser without network access.
 
-Open **AI → ⚙ → Model and provider → Provider** and select **Local LLM** for a local model server such as Maya or **Browser WebGPU** for MiniCPM5, Tarkh, Nanbeige, Neutrino 2 or Gemma 4 E4B in the tab. Cloud options include OpenRouter, OpenAI, DeepSeek, Anthropic, Google Gemini, Groq, Mistral or Custom. For server models, click **Load models** or enter a model ID manually. Auto routes cloud requests through the local proxy when available. On GitHub Pages, the browser connects directly if the provider allows CORS. Set an environment variable such as `QT_OPENROUTER_API_KEY` before starting the proxy to keep the key on the server. Keys entered in the browser stay in tab memory until reload. See [cloud provider setup](public/HowTo.en.md#cloud-providers).
+Open **AI → ⚙ → Model and provider → Provider** and select **Local LLM** for a local model server such as Maya or **Browser WebGPU** for MiniCPM5, Tarkh, Nanbeige, Neutrino 2 or Gemma 4 E4B in the tab. Cloud options include OpenRouter, OpenAI, DeepSeek, Anthropic, Google Gemini, Groq, Mistral or Custom. For server models, click **Load models** or enter a model ID manually. Auto routes cloud requests through the local proxy when available. On GitHub Pages without a paired proxy, the browser connects directly if the provider allows CORS. Set an environment variable such as `QT_OPENROUTER_API_KEY` before starting the proxy to keep the key on the server. Keys entered in the browser stay in tab memory until reload. See [cloud provider setup](public/HowTo.en.md#cloud-providers).
 
 To write a custom JavaScript indicator, start with the [indicator editor guide](public/HowTo.en.md#indicator-editor) and the [reference for all 60 methods of `ta`](public/HowTo.en.md#ta-methods).
 
@@ -161,11 +161,21 @@ Settings, lists and drawings stay in the current browser. [Export your settings]
 
 Run the commands from `quant-terminal-browser`. The browser needs HTTP or HTTPS to load the modules.
 
+### GitHub Pages with a local proxy
+
+1. Start one server on the browser computer from the project root. Use `./proxyctl.sh start` (Windows `.\proxyctl.bat start`) for Python or `npm run preview:moex` for Node.js. Restart after updating the server.
+2. On GitHub Pages open **Settings → Data sources and proxy → Use local proxy**. Enter `http://127.0.0.1:4175` for Python or `http://127.0.0.1:4173` for Node.js. Adjust the port if needed. You can leave the external HTTPS proxy blank.
+3. Select features and click **Check connection**. Allow pop-ups and local network access in the browser. Review the site and permissions in the local window and click **Allow**. Wait for the runtime name and **Connected**, then save. The page reloads.
+4. Select **AI / LLM** and use **Auto** or **Proxy** in AI settings. Keep the model address in **Base URL**, for example `http://127.0.0.1:8080/v1`. Select **ChatGPT OAuth** separately for account access. The callback runs on the local server. Requests may consume account allowances.
+5. Supported market and news routes take priority over external relays. MOEX Passport connects directly to ISS. For markets, news and SQLite use `--moex-proxy`, included in both commands above. SQLite on Node.js needs `node:sqlite`. Web Search and Web Fetch are independent options.
+
+The default site is `https://alex-shur.github.io`. For another Pages site set `QT_PAGES_ORIGIN=https://your-login.github.io` before launch, using your login without a path or trailing slash. Projects on that domain share an origin. Only approve your own requests from a trusted tab. The grant stays in tab sessionStorage, is excluded from exports and expires on proxy restart. Uncheck and save to disconnect. Starting without a reachable proxy uses the usual browser settings. Check the connection again after restoring the server.
+
 ### ChatGPT via OAuth
 
 Open the [terminal on 4175](http://127.0.0.1:4175/) with the Python launch scripts or [on 4173](http://127.0.0.1:4173/) with `npm run serve`. Choose **AI → ⚙ → Model and provider → ChatGPT (OAuth) → Continue with ChatGPT**. Approve plan usage, return to the terminal, select a model and save. `uv` installs the Python dependencies automatically. Node.js needs no additional packages.
 
-Access depends on the account’s permissions. GitHub Pages cannot run the local callback. The existing **OpenAI** provider still uses an API key. See the [OAuth instructions](public/HowTo.en.md#chatgpt-oauth).
+Access depends on the account’s permissions. On GitHub Pages enable ChatGPT OAuth on the paired proxy for the local callback. The existing **OpenAI** provider still uses an API key. See the [OAuth instructions](public/HowTo.en.md#chatgpt-oauth).
 
 ### Python proxy with uv
 
@@ -217,7 +227,7 @@ With `--moex-proxy`, Python and Node.js builds with `node:sqlite` share `data/oh
 2. In your repository, select **Settings → Pages → Build and deployment → Source → GitHub Actions**. See [GitHub’s instructions for publishing via Actions](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
 3. Select **Actions → Deploy static terminal to Pages → Run workflow**. Changes under `public/` or to `.github/workflows/pages.yml` on `main` or `master` also trigger deployment.
 
-The [deployment workflow](.github/workflows/pages.yml) uploads only `public/`. All paths are relative, including when you host the site under a path such as `/quant-terminal-browser/`. The project retains `lib/` and `server.js` for compatibility with the original tests. The browser does not load them. GitHub Pages has no local test proxy.
+The [deployment workflow](.github/workflows/pages.yml) uploads only `public/`. All paths are relative, including when you host the site under a path such as `/quant-terminal-browser/`. The project retains `lib/` and `server.js` for compatibility with the original tests. The browser does not load them. The proxy runs on the user’s computer.
 
 ## Data sources and CORS
 

@@ -1,3 +1,4 @@
+import { enabled, bridgeURL, bridgeHeaders } from "./pages.js";
 import { read } from "./store.js";
 
 // Only public data and web search are eligible. Webhooks, local files and sockets never
@@ -30,6 +31,7 @@ const localPreview =
   location.hostname === "127.0.0.1" &&
   document.querySelector('meta[name="qt-local-preview"]')?.content === "moex";
 export const localURL = localPreview ? new URL("../__preview", import.meta.url).href : "";
+export const pagesPreview = enabled("markets") || enabled("news") ? bridgeURL(enabled("markets") ? "markets" : "news", "./__preview") : "";
 const newsSources = ["moexrss", "finam", "finmarket"];
 export const previewSources = new Set(["moex", ...newsSources, "yahoo", "nasdaq", "calendar", "cointelegraph"]);
 export let unverifiedMOEX = false;
@@ -66,6 +68,12 @@ export function marketURL(input, config = proxy) {
   const target = new URL(input);
   if (config.moexPassport === true && isISS(target)) return target.href;
   const source = sources.find(([, , domains]) => domains.includes(target.hostname));
+  if (config === proxy && pagesPreview && previewSources.has(source?.[0]) &&
+      target.protocol === "https:" && !target.port && !target.username && !target.password) {
+    const news = newsSources.includes(source[0]) || source[0] === "cointelegraph" ||
+      target.pathname === "/iss/sitenews.json" || target.pathname.startsWith("/api/news/");
+    if (enabled(news ? "news" : "markets")) return pagesPreview + "?" + new URLSearchParams({url:target.href});
+  }
   if (
     !source ||
     target.protocol !== "https:" ||
@@ -106,14 +114,16 @@ export async function marketFetch(url, options = {}, config = proxy) {
     });
   }
   const request = marketURL(target, config);
+  const paired = pagesPreview && request.startsWith(pagesPreview + "?");
   const response = await fetch(request, {
     ...options,
+    ...(paired ? {headers: {...options.headers, ...bridgeHeaders(request)}, redirect:"error"} : {}),
     credentials: "omit",
     referrerPolicy: "no-referrer",
   });
   if (
-    localURL &&
-    isISS(target) && request.startsWith(localURL + "?") &&
+    (paired || (localURL && request.startsWith(localURL + "?"))) &&
+    isISS(target) &&
     response.headers.get("X-Preview-TLS") === "unverified"
   )
     unverifiedMOEX = true;

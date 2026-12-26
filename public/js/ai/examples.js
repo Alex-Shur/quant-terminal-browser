@@ -24,6 +24,11 @@ Use 300 candles per timeframe. Analyze every visible chart indicator on each int
         ),
         example("dominant", ["get_dominant_cycle"], "Find the dominant cycle", "Найди доминирующий цикл"),
         example("compare", ["compare_strategies"], "Compare strategies", "Сравни стратегии"),
+        example("local-proxy", ["search_help", "read_help_section"],
+          "How do I set up and start a local proxy for the terminal?\nUse the HowTo section “GitHub Pages with a local proxy”. Give step-by-step instructions for Python and Node.js as alternatives. Include the commands, addresses, browser permissions and how to verify the connection from GitHub Pages.",
+          "Как настроить и запустить локальный прокси для терминала?\nНайди в HowTo раздел «GitHub Pages и локальный прокси». Покажи пошагово два варианта запуска на выбор — Python и Node.js. Укажи команды, адреса, необходимые разрешения браузера и способ проверки подключения с GitHub Pages.",
+          "chat",
+        ),
       ],
     },
     {

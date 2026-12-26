@@ -19,9 +19,11 @@ from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
 if __package__:
+    from .pages import Pages
     from .chatgpt_oauth import ChatGPT, AuthError
     from . import ohlcv_cache as candles
 else:
+    from pages import Pages
     from chatgpt_oauth import ChatGPT, AuthError
     import ohlcv_cache as candles
 
@@ -177,6 +179,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", mime)
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        for key, value in self.cors.items():
+            self.send_header(key, value)
         for key, value in (headers or {}).items():
             self.send_header(key, str(value))
         self.end_headers()
@@ -301,7 +305,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def market(self, target):
         cache = self.server.candles
-        self.candle_key = cache and candles.cache_key(target, cache.live)
+        self.candle_key = (not self.pages_scopes or "cache" in self.pages_scopes) and cache and candles.cache_key(target, cache.live)
         if self.candle_key:
             hit = cache.get(self.candle_key)
             if hit:
@@ -416,7 +420,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.command not in ("GET", "HEAD"):
                 raise Rejected(403)
             return self.static(path)
-        if (self.headers.get("Origin", "http://" + host) != "http://" + host
+        if self.server.pages.handle(self, path, url.query, "http://" + host):
+            return
+        if not self.pages_scopes and (self.headers.get("Origin", "http://" + host) != "http://" + host
                 or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
                 or (path != "__preview" and self.headers.get("X-QT") != "1")):
             raise Rejected(403)
@@ -454,6 +460,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.sent = False
+        self.cors = {}
+        self.pages_scopes = None
         try:
             return self.dispatch()
         except Rejected as error:
@@ -472,7 +480,7 @@ class Handler(BaseHTTPRequestHandler):
             with suppress(BrokenPipeError, ConnectionResetError):
                 self.reply(status, json.dumps({"error": {"message": message}}).encode(), "application/json")
 
-    do_HEAD = do_POST = do_GET
+    do_OPTIONS = do_HEAD = do_POST = do_GET
 
 
 def create_server(port, markets=False, verify_moex=False, cache_file=candles.DEFAULT_FILE, live=True):
@@ -481,6 +489,7 @@ def create_server(port, markets=False, verify_moex=False, cache_file=candles.DEF
         for name in ("moex-root.pem", "moex-sub-2024.pem"):
             moex_context.load_verify_locations(cafile=MOEX_CERTS / name)
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.pages = Pages()
     server.chatgpt = ChatGPT()
     server.moex_context = moex_context if markets else None
     server.candles = None

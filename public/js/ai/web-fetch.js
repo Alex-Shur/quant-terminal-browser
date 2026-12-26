@@ -1,3 +1,4 @@
+import { enabled, bridgeURL, bridgeHeaders } from "../../browser/pages.js";
 import { readPage } from "./search.js";
 
 import { createWebClient, tr, webError } from "./web-client.js";
@@ -203,9 +204,9 @@ async function requestPage(api, { url, refresh }, signal, client, rawOnly = fals
         "Укажите публичный HTTPS-адрес с доменным именем без логина и пароля.",
       ),
     );
-  const proxy = api.pageProxy?.(target);
+  const proxy = !enabled("fetch") && api.pageProxy?.(target);
   if (
-    !proxy &&
+    !proxy && !enabled("fetch") &&
     (!globalThis.document?.querySelector('meta[name="qt-local-model"]') ||
       !["127.0.0.1", "localhost", "[::1]"].includes(location.hostname))
   )
@@ -216,14 +217,14 @@ async function requestPage(api, { url, refresh }, signal, client, rawOnly = fals
         "Включите Web Fetch в разделе «Источники данных и прокси» или запустите терминал локально.",
       ),
     );
-  const request = proxy || "./__fetch?" + new URLSearchParams({ url: target });
+  const request = proxy || bridgeURL("fetch", "./__fetch?") + new URLSearchParams({ url: target });
   const result = await client.load({
     provider: "Web Fetch",
     origin: new URL(target).origin,
     url: request,
     key: JSON.stringify([request, target, rawOnly]),
     singleUse: rawOnly,
-    headers: proxy ? {} : { "x-qt": "1" },
+    headers: proxy ? {} : { "x-qt": "1", ...bridgeHeaders(request) },
     signal,
     refresh,
     statusMessage,

@@ -271,7 +271,7 @@ export async function checkAssistant(page) {
     "Работа с графиком", "Исследования и разработка", "Разработка стратегий", "Python · Анализ данных",
   ]);
   assert.deepEqual(await groups.evaluateAll(nodes => nodes.map(g => g.querySelectorAll(".ai-chip").length)),
-    [4, 5, 5, 4, 3, 4, 9, 10]);
+    [5, 5, 5, 4, 3, 4, 9, 10]);
   assert.ok(await groups.first().evaluate(g => g.open));
   const openExamples = async (index) => {
     const group = groups.nth(index);
@@ -296,7 +296,7 @@ export async function checkAssistant(page) {
   });
   const analysts = count => Array(count).fill("analyst");
   assert.deepEqual(selected, [
-    analysts(4), analysts(5), analysts(5), analysts(4), Array(3).fill("agent"),
+    [...analysts(4), "chat"], analysts(5), analysts(5), analysts(4), Array(3).fill("agent"),
     ["analyst", "analyst", "developer", "analyst"],
     ["agent", "agent", "analyst", "agent", "analyst", "analyst", "agent", "developer", "developer"], analysts(10),
   ]);
@@ -324,6 +324,8 @@ export async function checkAssistant(page) {
   await page.click("#aiNew");
   assert.ok(await groups.first().evaluate(g => g.open));
   assert.equal(await input.inputValue(), "");
+  await groups.first().getByText("Как настроить и запустить локальный прокси для терминала?", { exact: true }).click();
+  assert.match(await input.inputValue(), /HowTo.*Python и Node\.js.*GitHub Pages/);
   const analysisTitle = "Проведи мультитаймфреймовый анализ текущего инструмента.";
   await examples.getByText(analysisTitle, { exact: true }).click();
   const draftText = await page.inputValue("#aiPrompt");
@@ -397,7 +399,7 @@ export async function checkAssistant(page) {
   await page.click("#aiSave");
   assert.equal(await groups.count(), 8);
   assert.equal(await groups.last().locator("summary b").textContent(), "Мои идеи");
-  assert.equal(await groups.first().locator("button").count(), 4);
+  assert.equal(await groups.first().locator("button").count(), 5);
   assert.equal(await examples.locator("button b").count(), 0);
   await groups.first().locator("button").first().click();
   assert.equal(await input.inputValue(), "<b>Свой текст</b>\nБез автозапуска");
@@ -415,13 +417,13 @@ export async function checkAssistant(page) {
   await page.click("#aiCollectionGroupAction");
   await confirmChange();
   await chooseGroup("quick");
-  assert.equal(await collection.locator(".ai-collection-edit").count(), 5);
+  assert.equal(await collection.locator(".ai-collection-edit").count(), 6);
   assert.ok(await collection.locator(".ai-collection-line input").nth(1).isChecked());
   await collection.locator(".ai-collection-edit").last().click();
   await page.click("#aiCollectionItemAction");
   await confirmChange();
   await page.click("#aiSave");
-  assert.equal(await examples.locator(".ai-chip").count(), 44);
+  assert.equal(await examples.locator(".ai-chip").count(), 45);
   const pythonExamples = await openExamples(7);
   await pythonExamples.filter({hasText: "NumPy FFT"}).click();
   const spectrum = await input.inputValue();

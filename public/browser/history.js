@@ -1,12 +1,13 @@
+import { enabled, bridgeURL, bridgeHeaders } from "./pages.js";
 // Reuse only complete, continuous date ranges. Keep the original creation date
 // when expanding a series so that exchange corrections are eventually picked up.
 import { historyVersion, recall, remember } from "./store.js";
-import { localURL, unverifiedMOEX } from "./sources.js";
+import { localURL, pagesPreview, unverifiedMOEX } from "./sources.js";
 import { t } from "../js/i18n.js";
 
 // Only the local market server advertises this endpoint. Never send history to
 // a configured third-party proxy. Keep IndexedDB first, including on GitHub Pages.
-const archive = localURL && document.querySelector('meta[name="qt-ohlcv-cache"]')?.content === "1"
+const archive = enabled("cache") ? bridgeURL("cache", "./__ohlcv") : localURL && document.querySelector('meta[name="qt-ohlcv-cache"]')?.content === "1"
   ? new URL("../__ohlcv", import.meta.url).href : "";
 let retryAfter = 0;
 const writes = new Set();
@@ -18,13 +19,13 @@ async function archiveRequest(key, value) {
     if (key) {
       const parts = JSON.parse(key);
       // A local port is not a market. Keep different providers and boards separate.
-      if (parts[1].startsWith(localURL + "?")) parts[1] = new URL(parts[1]).searchParams.get("url");
+      if (parts[1].startsWith((pagesPreview || localURL) + "?")) parts[1] = new URL(parts[1]).searchParams.get("url");
       const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(parts)));
       path = "?key=" + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
     }
     const response = await fetch(archive + path, {
       method: value || !key ? "POST" : "GET",
-      headers: { "X-QT": "1", ...(value && { "Content-Type": "application/json" }) },
+      headers: { "X-QT": "1", ...bridgeHeaders(archive), ...(value && { "Content-Type": "application/json" }) },
       body: value ? JSON.stringify(value) : undefined,
       cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
       signal: AbortSignal.timeout(value ? 5000 : 1200),

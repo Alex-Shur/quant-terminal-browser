@@ -1,3 +1,4 @@
+import { pagesBridge } from "./pages.js";
 // Optional preview tool, outside the folder published on GitHub Pages.
 // The optional market-data endpoint is separate from the loopback-only model bridge.
 import { openCandleCache, maxBody, pageKey } from "./ohlcv-cache.js";
@@ -121,6 +122,7 @@ export async function preview({ port = 0, mount = "/", proxy = false, chatgpt = 
     cacheFile, live = !process.argv.includes("--fresh-ohlcv") } = {}) {
   const cache = proxy && cacheFile !== null && !process.argv.includes("--no-ohlcv-cache") &&
     await openCandleCache(cacheFile);
+  const pages = pagesBridge(proxy, cache);
   const server = http.createServer(async (req, res) => {
     const reject = (status) => res.writeHead(status).end();
     const host = "127.0.0.1:" + server.address().port;
@@ -128,6 +130,7 @@ export async function preview({ port = 0, mount = "/", proxy = false, chatgpt = 
     try {
       const url = new URL(req.url, "http://" + host);
       if (url.origin !== "http://" + host) return reject(403);
+      if (mount === "/" && pages(req, res, url)) return;
       if (url.pathname === "/auth/callback" || url.pathname.startsWith("/__chatgpt/"))
         return chatGPTAuth(chatgpt, req, res, url);
       if (url.host !== host || !url.pathname.startsWith(mount)) return reject(404);
@@ -145,13 +148,13 @@ export async function preview({ port = 0, mount = "/", proxy = false, chatgpt = 
       if (proxy && relative === "__preview") {
         if (
           req.method !== "GET" ||
-          (req.headers.origin && req.headers.origin !== url.origin) ||
-          (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin")
+          !req.pagesScopes && (req.headers.origin && req.headers.origin !== url.origin) ||
+          !req.pagesScopes && (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin")
         )
           return reject(403);
         const target = new URL(url.searchParams.get("url"));
         if (!permitted(target)) return reject(403);
-        const page = cache && pageKey(target, live);
+        const page = cache && (!req.pagesScopes || req.pagesScopes.includes("cache")) && pageKey(target, live);
         const hit = page && cache.get(page.key);
         if (hit) return res.writeHead(200, {
           "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
