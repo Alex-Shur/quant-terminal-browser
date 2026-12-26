@@ -175,11 +175,7 @@ export class ChartPane {
       const r = this.chartEl.getBoundingClientRect();
       const x = e.clientX - r.left,
         y = e.clientY - r.top;
-      const inPlot =
-        x >= 0 &&
-        x <= this.chart.timeScale().width() &&
-        y >= 0 &&
-        y <= this.chart.panes()[0].getHeight();
+      const inPlot = this.inPricePlot(x, y);
       this.onClick({
         point: inPlot ? { x, y } : undefined,
         logical: inPlot ? this.chart.timeScale().coordinateToLogical(x) : null,
@@ -1060,6 +1056,12 @@ export class ChartPane {
   }
 
   // ---------- drawing tools ----------
+  // Horizontal drawings match by price alone. Leave both axes to the chart.
+  inPricePlot(x, y) {
+    return x >= 0 && x < this.chart.timeScale().width() &&
+      y >= 0 && y < this.chart.panes()[0].getHeight();
+  }
+
   pointAt(p) {
     if (p.paneIndex) return null; // drawings live on the price pane only
     if (!p.point || p.logical == null) return null;
@@ -1099,7 +1101,7 @@ export class ChartPane {
       return;
     }
     if (tool === "cursor") {
-      if (!p.point) return;
+      if (p.paneIndex || !p.point || !this.inPricePlot(p.point.x, p.point.y)) return;
       this.drawings.selected = this.drawings.hitTest(p.point.x, p.point.y);
       this.drawings.update();
       return;
@@ -1168,7 +1170,7 @@ export class ChartPane {
     const r = this.chartEl.getBoundingClientRect();
     const x0 = e.clientX - r.left,
       y0 = e.clientY - r.top;
-    if (y0 > this.chart.panes()[0].getHeight()) return;
+    if (!this.inPricePlot(x0, y0)) return;
     const d = this.drawings;
     const handle = d.selected ? d.handleAt(d.selected, x0, y0) : -1;
     const item = handle >= 0 ? d.selected : d.hitTest(x0, y0);

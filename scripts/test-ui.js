@@ -427,6 +427,102 @@ async function checkDrawingSettings(page) {
   });
 }
 
+async function checkPriceAxisDrag(page) {
+  const chart = page.locator(".chart").first();
+  await page.evaluate(() => app.setTool("hline"));
+  await chart.click({position: {x: 260, y: 112}});
+  const read = () => page.evaluate(() => {
+    const p = app.active;
+    const rect = p.chartEl.getBoundingClientRect();
+    const point = p.drawings.items.at(-1).points[0];
+    return { point, y: rect.top + p.main.priceToCoordinate(point.price),
+      axis: rect.right - p.chart.priceScale("right").width() / 2,
+      plot: rect.left + 180, auto: p.chart.priceScale("right").options().autoScale };
+  });
+  const drag = async (x, y) => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 42, {steps: 6});
+    await page.mouse.up();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+  };
+  const before = await read();
+  await drag(before.axis, before.y);
+  const after = await read();
+  assert.deepEqual(after.point, before.point, "Scaling the price axis must leave the line unchanged");
+  assert.equal(after.auto, false);
+  assert.ok(Math.abs(after.y - before.y) > 1, "The price scale should change");
+  await drag(after.plot, after.y);
+  assert.notEqual((await read()).point.price, before.point.price, "Dragging inside the plot moves the line");
+  await page.evaluate(autoScale => {
+    const p = app.active;
+    p.drawings.setItems(p.drawings.items.slice(0,-1));
+    app.saveDrawings(p.cfg.symbol, p.drawings.items);
+    p.chart.priceScale("right").applyOptions({autoScale});
+  }, before.auto);
+  // Place a control point within the hit tolerance of the first pixels
+  // of the price scale. Exercise both the selected handle and the object.
+  const tools = await page.evaluate(async () => {
+    const { TOOLS } = await import("./js/drawings.js");
+    return TOOLS.filter(t => t.points).map(({id, points}) => ({id, points}));
+  });
+  const {original, range} = await page.evaluate(() => {
+    const ts = app.active.chart.timeScale();
+    const range = ts.getVisibleLogicalRange();
+    ts.applyOptions({barSpacing: 4});
+    return {original:app.active.drawings.items, range};
+  });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+  for (const tool of tools) {
+    for (const selected of [true, false]) {
+      const fixture = await page.evaluate(({tool, selected}) => {
+        const p = app.active, ts = p.chart.timeScale(), d = p.drawings;
+        const w = ts.width(), h = p.chart.panes()[0].getHeight();
+        const point = (x, y) => {
+          const index = ts.coordinateToLogical(x);
+          return {time:p.timeOfLogical(index), price:p.main.coordinateToPrice(y)};
+        };
+        const y = Math.round(h * 0.32);
+        const points = [point(w-2,y), point(w-140,y+47), point(w-70,y+86)].slice(0,tool.points);
+        const item = {id:"axis-test", type:tool.id, points, text:"Test"};
+        d.setItems([item]);
+        if (selected) d.selected = item;
+        const rect = p.chartEl.getBoundingClientRect();
+        const axis = Math.ceil(rect.left + w) + 1;
+        const x = axis - rect.left;
+        return {points, axis, y:rect.top+y, plot:rect.left+d.x(points[0].time),
+          overlaps: selected ? d.handleAt(item,x,y) === 0 : d.hitTest(x,y) === item};
+      }, {tool, selected});
+      const label = tool.id + (selected ? " handle" : " body");
+      assert.ok(fixture.overlaps, label + " must overlap the axis hit area");
+      await drag(fixture.axis, fixture.y);
+      const result = await page.evaluate(() => {
+        const p = app.active, item = p.drawings.items[0];
+        return {points:item.points, selected:p.drawings.selected === item,
+          y:p.chartEl.getBoundingClientRect().top + p.main.priceToCoordinate(item.points[0].price)};
+      });
+      assert.deepEqual(result.points, fixture.points, label + " moved while scaling");
+      assert.equal(result.selected, selected, label + " selection changed while scaling");
+      assert.ok(Math.abs(result.y - fixture.y) > 1, label + " blocked scaling");
+      if (selected) {
+        await drag(fixture.plot, result.y);
+        assert.notDeepEqual(await page.evaluate(() => app.active.drawings.items[0].points),
+          fixture.points, label + " cannot be dragged inside the plot");
+      }
+      await page.evaluate(() => app.active.chart.priceScale("right").applyOptions({autoScale:true}));
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    }
+  }
+  await page.evaluate(({original, range, autoScale}) => {
+    const p = app.active;
+    p.chart.timeScale().setVisibleLogicalRange(range);
+    p.drawings.setItems(original);
+    app.saveDrawings(p.cfg.symbol, original);
+    p.chart.priceScale("right").applyOptions({autoScale});
+  }, {original,range,autoScale:before.auto});
+  console.log("Price axis and plot dragging passed:", tools.map(t=>t.id).join(", "));
+}
+
 async function checkLineStyles(page) {
   let uid = await page.evaluate(() => app.active.addIndicator("macd"));
   const expand = key => page.locator('.plot-row:has([data-c="' + key + '"]) summary').click();
@@ -1256,6 +1352,7 @@ try {
   await checkZigZag(page);
   await checkEhlers(page);
   await checkDrawingSettings(page);
+  await checkPriceAxisDrag(page);
   await checkLineStyles(page);
   await checkPlotTypes(page);
   await (await import("./test-ai-ui.js")).checkAssistant(page);

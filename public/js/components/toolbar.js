@@ -330,8 +330,7 @@ export function chartMenu(app, e) {
   const ind = pane.indicatorAt(e);
   const rect = pane.chartEl.getBoundingClientRect();
   const x = e.clientX - rect.left, y = e.clientY - rect.top;
-  const item = pane.chartEl.contains(e.target) && x >= 0 && x <= pane.chart.timeScale().width() &&
-    y >= 0 && y <= pane.chart.panes()[0].getHeight() && pane.drawings.hitTest(x, y);
+  const item = pane.chartEl.contains(e.target) && pane.inPricePlot(x, y) && pane.drawings.hitTest(x, y);
   if (item) {
     pane.drawings.selected = item;
     pane.drawings.update();
