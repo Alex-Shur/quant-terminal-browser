@@ -15,9 +15,29 @@ export function pageKey(target, live = true) {
   const { hostname, pathname } = target;
   const params = new URLSearchParams(target.search);
   const fields = [...params.keys()];
-  if (new Set(fields).size !== fields.length || !params.get("interval")) return;
+  if (new Set(fields).size !== fields.length) return;
   let ttl = live ? 5000 : 0;
-  if (hostname === "iss.moex.com" && pathname.endsWith("/candles.json")) {
+  let prefix = "";
+  if (hostname === "iss.moex.com" && /^\/iss\/history\/engines\/stock\/markets\/bonds\/(?:securities|boards\/[A-Za-z0-9_-]+\/securities\/[A-Za-z0-9_-]+)\.json$/.test(pathname)) {
+    if (fields.some(k => !["iss.meta","iss.only","history.columns","start","limit","date","from","till"].includes(k))) return;
+    const end = params.get(pathname.endsWith("bonds/securities.json") ? "date" : "till");
+    const today = new Date(Date.now() + 10800000).toISOString().slice(0,10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(end) || end >= today) return;
+    prefix = "bond:history:";
+    ttl = historyTTL;
+  } else if (hostname === "iss.moex.com" && pathname === "/iss/securities.json" && params.get("market") === "bonds") {
+    if (fields.some(k => !["iss.meta","engine","market","is_trading","q","start","limit","securities.columns"].includes(k))) return;
+    prefix = "bond:issuer:";
+    ttl = day;
+  } else if (hostname === "iss.moex.com" && /^\/iss\/statistics\/engines\/stock\/markets\/bonds\/bondization\/[A-Za-z0-9_-]+\.json$/.test(pathname)) {
+    if (fields.some(k => !["iss.meta","start","limit","iss.only","from","coupons.columns"].includes(k))) return;
+    prefix = params.get("iss.only")==="coupons,coupons.cursor" ? "bond:months:" : "bond:payments:";
+    ttl = day;
+  } else if (hostname === "iss.moex.com" && /^\/iss\/engines\/stock\/markets\/bonds(?:\/(?:boards|boardgroups)\/[A-Za-z0-9_-]+)?\/securities(?:\/[A-Za-z0-9_-]+)?\.json$/.test(pathname)) {
+    if (fields.some(k => !["iss.meta","iss.only","securities.columns","marketdata.columns","start","limit","iss.dp"].includes(k))) return;
+    prefix = "bond:quotes:";
+  } else if (!params.get("interval")) return;
+  else if (hostname === "iss.moex.com" && pathname.endsWith("/candles.json")) {
     if (fields.some(k => !["from","till","interval","start","iss.meta","iss.json","iss.only","candles.columns"].includes(k))) return;
     const till = params.get("till");
     const today = new Date(Date.now() + 10800000).toISOString().slice(0, 10);
@@ -27,13 +47,33 @@ export function pageKey(target, live = true) {
   if (!ttl) return;
   params.sort();
   const key = createHash("sha256").update(hostname + pathname + "?" + params).digest("hex");
-  return { key, ttl };
+  return { key: prefix + key, ttl };
 }
 
-function validPage(body, compressed) {
+function validPage(body, compressed, key) {
   const data = JSON.parse((compressed ? gunzipSync(body, { maxOutputLength: 4 * maxBody }) : body).toString());
   const obj = Array.isArray(data) ? data[1] : data;
   if (!obj || obj.error) return false;
+  if (key.startsWith("bond:")) {
+    if (key.startsWith("bond:history:") || key.startsWith("bond:months:")) {
+      const field = key.startsWith("bond:history:") ? "history" : "coupons";
+      const cursor = obj[field+".cursor"];
+      const values = ["INDEX","TOTAL","PAGESIZE"].map(k=>cursor.data[0][cursor.columns.indexOf(k)]);
+      const [start,total,size] = values;
+      if (!values.every(Number.isSafeInteger) || start<0 || total<0 || size<=0 ||
+          obj[field].data.length !== Math.max(0,Math.min(size,total-start))) return false;
+      if (field==="coupons" && !["secid","coupondate"].every(k=>obj[field].columns.includes(k))) return false;
+    }
+    const blocks = {months:["coupons","coupons.cursor"],history:["history","history.cursor"],issuer:["securities"],quotes:["securities","marketdata"],
+      payments:["coupons","coupons.cursor","amortizations","amortizations.cursor"]}[key.split(":")[1]];
+    return blocks.every(name => {
+      const block = obj[name];
+      if (name==="history" && !["SECID","BOARDID","TRADEDATE","NUMTRADES"].every(k=>block?.columns?.includes(k))) return false;
+      return block && !block.error && Array.isArray(block.columns) && block.columns.length &&
+        Array.isArray(block.data) && (block.data.length || (!name.endsWith(".cursor") && name !== "marketdata")) &&
+        block.data.every(row => Array.isArray(row) && row.length === block.columns.length);
+    });
+  }
   const fields = ["open", "high", "low", "close"];
   if (obj.chart) {
     const result = obj.chart.result?.[0], q = result?.indicators?.quote?.[0];
@@ -81,7 +121,7 @@ export async function openCandleCache(file = defaultFile) {
       },
       putPage({key, ttl}, body, compressed) {
         try {
-          if (body.length <= maxBody && validPage(body, compressed)) store(key, ttl, body, compressed);
+          if (body.length <= maxBody && validPage(body, compressed, key)) store(key, ttl, body, compressed);
         } catch { /* Invalid responses and cache errors never interrupt a chart. */ }
       },
       async archive(req, res, url, relative) {

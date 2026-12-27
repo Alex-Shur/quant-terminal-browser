@@ -10,6 +10,7 @@ import { webSearch, queryLimit, ranges, regions, languages, safeModes } from "./
 import { webFetch, extractTables, urlLimit, pageLimit } from "./web-fetch.js";
 import { createWebClient } from "./web-client.js";
 import { registry, check, array, str, integer, number, randomId } from "./registry.js";
+import { bondTools } from "./bonds.js";
 import { helpTools } from "./help.js";
 
 const symbol = {
@@ -64,6 +65,7 @@ export function terminalTools(app, api, approve, report, client = createWebClien
   const tools = registry(app, approve, report, onGrant);
   const { add } = tools;
   helpTools(add);
+  bondTools(add);
   // Both candle tools share the same per-terminal schema for discovery and validation.
   const candleLimit = integer(1, defaultCandleLimit);
   tools.setCandleLimit = (value) => {

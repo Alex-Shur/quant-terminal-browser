@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS ohlcv_pages (
 CREATE INDEX IF NOT EXISTS ohlcv_expiry ON ohlcv_pages(expires);
 -- Extend still-valid one-day history from the original write time, excluding live pages.
 UPDATE ohlcv_pages SET expires = stored + 7 * 86400000
-WHERE expires - stored = 86400000 AND expires > (julianday('now') - 2440587.5) * 86400000;
+WHERE cache_key NOT LIKE 'bond:%' AND expires - stored = 86400000 AND expires > (julianday('now') - 2440587.5) * 86400000;
 CREATE TRIGGER IF NOT EXISTS ohlcv_expire AFTER INSERT ON ohlcv_pages
 BEGIN
   DELETE FROM ohlcv_pages WHERE expires <= NEW.stored;

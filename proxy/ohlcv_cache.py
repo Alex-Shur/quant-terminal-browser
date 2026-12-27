@@ -29,7 +29,31 @@ def cache_key(target, live=True):
     if len(params) != len(pairs):
         return None
     ttl = 5000 if live else 0
-    if target.hostname == "iss.moex.com" and target.path.endswith("/candles.json"):
+    prefix = ""
+    if target.hostname == "iss.moex.com" and re.fullmatch(
+            r"/iss/history/engines/stock/markets/bonds/(?:securities|boards/[A-Za-z0-9_-]+/securities/[A-Za-z0-9_-]+)\.json", target.path):
+        if params.keys() - {"iss.meta", "iss.only", "history.columns", "start", "limit", "date", "from", "till"}:
+            return None
+        end = params.get("date" if target.path.endswith("bonds/securities.json") else "till", "")
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", end) or end >= datetime.now(MSK).date().isoformat():
+            return None
+        prefix, ttl = "bond:history:", HISTORY_TTL_MS
+    elif target.hostname == "iss.moex.com" and target.path == "/iss/securities.json" and params.get("market") == "bonds":
+        if params.keys() - {"iss.meta", "engine", "market", "is_trading", "q", "start", "limit", "securities.columns"}:
+            return None
+        prefix, ttl = "bond:issuer:", 86400000
+    elif target.hostname == "iss.moex.com" and re.fullmatch(
+            r"/iss/statistics/engines/stock/markets/bonds/bondization/[A-Za-z0-9_-]+\.json", target.path):
+        if params.keys() - {"iss.meta", "start", "limit", "iss.only", "from", "coupons.columns"}:
+            return None
+        prefix = "bond:months:" if params.get("iss.only") == "coupons,coupons.cursor" else "bond:payments:"
+        ttl = 86400000
+    elif target.hostname == "iss.moex.com" and re.fullmatch(
+            r"/iss/engines/stock/markets/bonds(?:/(?:boards|boardgroups)/[A-Za-z0-9_-]+)?/securities(?:/[A-Za-z0-9_-]+)?\.json", target.path):
+        if params.keys() - {"iss.meta", "iss.only", "securities.columns", "marketdata.columns", "start", "limit", "iss.dp"}:
+            return None
+        prefix = "bond:quotes:"
+    elif target.hostname == "iss.moex.com" and target.path.endswith("/candles.json"):
         if (params.keys() - {"from", "till", "interval", "start", "iss.meta", "iss.json",
                              "iss.only", "candles.columns"} or not params.get("interval")):
             return None
@@ -43,10 +67,10 @@ def cache_key(target, live=True):
     if not ttl:
         return None
     key = target.hostname + target.path + "?" + urlencode(sorted(pairs))
-    return sha256(key.encode()).hexdigest(), ttl
+    return prefix + sha256(key.encode()).hexdigest(), ttl
 
 
-def valid_page(body, compressed):
+def valid_page(body, compressed, key=""):
     if compressed:
         with gzip.GzipFile(fileobj=io.BytesIO(body)) as stream:
             body = stream.read(4 * MAX_BODY + 1)
@@ -56,6 +80,29 @@ def valid_page(body, compressed):
     obj = data[1] if isinstance(data, list) else data
     if not isinstance(obj, dict) or obj.get("error"):
         return False
+    if key.startswith("bond:"):
+        if key.startswith(("bond:history:", "bond:months:")):
+            field = "history" if key.startswith("bond:history:") else "coupons"
+            cursor = obj[field + ".cursor"]
+            values = [cursor["data"][0][cursor["columns"].index(k)] for k in ("INDEX", "TOTAL", "PAGESIZE")]
+            start, total, size = values
+            if (not all(type(v) is int for v in values) or start < 0 or total < 0 or size <= 0 or
+                    len(obj[field]["data"]) != max(0, min(size, total - start))):
+                return False
+            if field == "coupons" and not {"secid", "coupondate"}.issubset(obj[field]["columns"]):
+                return False
+        blocks = {"months": ["coupons", "coupons.cursor"], "history": ["history", "history.cursor"], "issuer": ["securities"], "quotes": ["securities", "marketdata"],
+                  "payments": ["coupons", "coupons.cursor", "amortizations", "amortizations.cursor"]}[key.split(":")[1]]
+        for name in blocks:
+            block = obj[name]
+            cols, rows = block["columns"], block["data"]
+            if name == "history" and not {"SECID", "BOARDID", "TRADEDATE", "NUMTRADES"}.issubset(cols):
+                return False
+            if (block.get("error") or not isinstance(cols, list) or not cols or not isinstance(rows, list) or
+                    (not rows and (name.endswith(".cursor") or name == "marketdata")) or
+                    not all(isinstance(row, list) and len(row) == len(cols) for row in rows)):
+                return False
+        return True
     if "chart" in obj:
         chart = obj["chart"]
         if chart.get("error"):
@@ -96,7 +143,7 @@ class CandleCache:
 
     def put(self, key, body, compressed):
         try:
-            if len(body) > MAX_BODY or not valid_page(body, compressed):
+            if len(body) > MAX_BODY or not valid_page(body, compressed, key[0]):
                 return
             self.store(key, body, compressed)
         except (sqlite3.Error, OSError, EOFError, zlib.error, ValueError, IndexError, KeyError, TypeError, AttributeError, RecursionError):

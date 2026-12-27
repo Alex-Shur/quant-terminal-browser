@@ -27,7 +27,7 @@ const mime = {
   ".webmanifest": "application/manifest+json",
 };
 const routes = {
-  "iss.moex.com": /^\/iss\/(?:sitenews|(?:securities|engines|index)(?:\/[A-Za-z0-9._-]+)*)\.json$/,
+  "iss.moex.com": /^\/iss\/(?:history\/engines\/stock\/markets\/bonds\/(?:securities|boards\/[A-Za-z0-9_-]+\/securities\/[A-Za-z0-9_-]+)|statistics\/engines\/stock\/markets\/bonds\/bondization\/[A-Za-z0-9_-]+|sitenews|(?:securities|engines|index)(?:\/[A-Za-z0-9._-]+)*)\.json$/,
   "www.moex.com": /^\/export\/news\.aspx$/,
   "www.finam.ru": /^\/analysis\/conews\/rsspoint\/$/,
   "www.finmarket.ru": /^\/rss\/mainnews\.asp$/,

@@ -6,6 +6,7 @@ import { t } from "./i18n.js";
 import { testerPanel } from "./panels/tester.js";
 import { watchlistPanel } from "./panels/watchlist.js";
 import { screenerPanel } from "./panels/screener.js";
+import { bondsPanel } from "./panels/bonds.js";
 import { alertsPanel } from "./panels/alerts.js";
 export function initPanels(app, restored) {
   const initial = restored?.panels;
@@ -33,6 +34,7 @@ export function initPanels(app, restored) {
   const narrow = matchMedia("(max-width:900px)");
   function applySide(open = false) {
     const visible = narrow.matches ? open : !app.settings.sideHidden;
+    if (!visible) $("#side").classList.remove("bonds-wide");
     $("#side").classList.toggle("hidden", !visible);
     $("#sideToggle").setAttribute("aria-expanded", visible);
   }
@@ -49,7 +51,8 @@ export function initPanels(app, restored) {
   applySide();
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && $("#modal").classList.contains("hidden")) {
-      if (narrow.matches && !$("#side").classList.contains("hidden")) applySide();
+      if ($("#side").classList.contains("bonds-wide")) bonds.expand(false);
+      else if (narrow.matches && !$("#side").classList.contains("hidden")) applySide();
       else if (bottomEl.classList.contains("maximized")) maximize(false);
     }
   });
@@ -88,6 +91,7 @@ export function initPanels(app, restored) {
     side,
     paperSymbols,
   );
+  const bonds = bondsPanel(app, side);
   const { renderAlerts, openAlertDialog } = alertsPanel(app, side, showSide);
   const tester = testerPanel(app, bottom, initial?.tester);
   let ai;
@@ -118,6 +122,7 @@ export function initPanels(app, restored) {
   };
 
   function showSide(t) {
+    if (sideTab === "bonds" && t !== "bonds") bonds.leave();
     sideTab = t;
     document
       .querySelectorAll("#sideTabs button")
@@ -140,6 +145,7 @@ export function initPanels(app, restored) {
   const renderSide = () =>
     ({
       watchlist: renderWatchlist,
+      bonds: bonds.mount,
       ai: renderAI,
       alerts: renderAlerts,
       calendar: renderCalendar,

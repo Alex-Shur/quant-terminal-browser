@@ -1763,6 +1763,7 @@ try {
   await blocked.close();
   assert.deepEqual(unexpected, []);
   assert.deepEqual(errors, []);
+  await (await import("./test-bonds-ui.js")).checkBonds(browser,url);
   await (await import("./test-terminal-backup.js")).checkTerminalBackup(browser, url);
   console.log(
     "Passed: static subpath, IndexedDB, offline reload, settings export/import, blocked ISS recovery, MOEX Passport and access markers, proxy routing, CSV, custom scripts, assets, Russian localization, HowTo, symbol browser, instrument tabs, workspace persistence, reload, templates, strategy report, drafts, alerts, live chart scaling, chart actions, replay, responsive toolbar",

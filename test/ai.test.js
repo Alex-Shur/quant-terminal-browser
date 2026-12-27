@@ -1662,8 +1662,8 @@ test("each built-in example selects the least mode exposing its tools", () => {
 test("the prompt collection persists only edits and keeps disabled entries available to the editor", () => {
   const groups = readCollection();
   assert.deepEqual(collectionEdits(groups), []);
-  assert.equal(groups.length, 8);
-  assert.equal(groups.flatMap(g => g.items).length, 45);
+  assert.equal(groups.length, 9);
+  assert.equal(groups.flatMap(g => g.items).length, 55);
   const python = groups.find(g => g.id === "python");
   assert.equal(new Set(python.items.map(item => item.id)).size, 10);
   for (const item of python.items) {
@@ -1685,7 +1685,7 @@ test("the prompt collection persists only edits and keeps disabled entries avail
   assert.equal(restored[0].items.at(-1).original, null);
   assert.equal(restored.at(-1).title, "Empty");
   const visible = visibleGroups(edits);
-  assert.equal(visible.length, 7);
+  assert.equal(visible.length, 8);
   assert.equal(visible[0].items[0].text, "Changed\nMore");
   assert.equal(visible[0].items[0].mode, "agent");
   assert.equal(visible[0].items.at(-1).text, "My prompt");
@@ -2791,4 +2791,173 @@ test("call increases are per turn, preserve pending batches and stop at 512", as
     assert.equal(requests.at(-1).messages.filter(m=>m.role==="tool").length,expectedCalls);
     assert.deepEqual(counts.at(-1),[expectedCalls, approve ? (limits.at(-1) ?? steps) : steps]);
   }
+});
+
+test("bonds is independent of chart privileges and requires approval for personal data", async () => {
+  // Reads that require consent must be denied before any browser storage access.
+  const tools = terminalTools({}, {}, async () => false);
+  const call = (name,args={}) => tools.execute(name,args,{mode:"bonds"});
+  assert.equal(tools.list("bonds").length,21);
+  await assert.rejects(call("get_bond_accounts"), /denied/);
+  await assert.rejects(call("get_portfolio_performance", {account:""}), /denied/);
+  await assert.rejects(call("get_portfolio_performance", {account:" "}), /Invalid/);
+  await assert.rejects(call("search_funds", {limit:101}), /Invalid/);
+  await assert.rejects(tools.execute("search_funds",{},{mode:"chat"}),/unavailable/);
+  for (const name of ["add_bond_position", "update_bond_position", "remove_bond_position"])
+    await assert.rejects(call(name), /unavailable/);
+  await assert.rejects(call("list_bond_proposals"), /denied/);
+  await assert.rejects(call("save_bond_proposal",{name:"A",positions:[{secid:"A",quantity:1}]}), /denied/);
+  for (const name of ["run_python","run_javascript","get_chart_context","set_timeframe"]) {
+    await assert.rejects(call(name),/unavailable/);
+  }
+  await assert.rejects(tools.execute("get_bond_portfolio",{},{mode:"developer"}),/unavailable/);
+  await assert.rejects(call("get_bond_issuers"),/denied/);
+  tools.setEnabled("search_bonds",false);
+  await assert.rejects(call("search_bonds"),/disabled/);
+});
+
+test("open price P&L covers bonds and funds per account and currency without including accrued interest", async () => {
+  const {portfolioPerformance} = await import("../public/js/ai/bonds.js");
+  const positions=[
+    {secid:"X",account:"A",quantity:2,averagePricePct:95},
+    {secid:"X",account:"B",quantity:1,averagePricePct:105},
+    {secid:"LQDT",account:"A",quantity:1000,averageUnitPrice:2.1051,asset:"fund"},
+    {secid:"Y",quantity:2,averagePricePct:100},
+    {secid:"Z",account:"A",quantity:10,averagePricePct:92},
+  ];
+  const market=[
+    {secid:"X",currency:"RUB",face:500,pricePct:100,dirty:520,accrued:20},
+    {secid:"LQDT",currency:"RUB",unitPrice:2.1676,priceSource:"PREVPRICE"},
+    {secid:"Y",currency:"CNY",face:100,pricePct:90},
+  ];
+  const calc = opts => portfolioPerformance({positions},market,opts);
+  const all=calc({limit:1});
+  assert.equal(all.positions.length,1);
+  assert.equal(all.excluded,1);
+  assert.equal(all.total,5);
+  assert.equal(all.positions[0].pnl,50);
+  assert.deepEqual(all.totals.map(t=>[t.currency,t.pnl]),[["RUB",87.5],["CNY",-20]]);
+  assert.deepEqual(all.accounts.map(a=>[a.account,a.totals[0].pnl]),[["A",112.5],["B",-25],["",-20]]);
+  assert.equal(calc({account:"",secid:"Y"}).totals[0].pnlPct,-10);
+  assert.equal(calc({account:"A",secid:"moex:lqdt"}).totals[0].pnl,62.5);
+  assert.equal(calc({offset:4}).positions[0].pnl,null);
+  assert.equal(calc({account:"B",secid:"LQDT"}).total,0);
+  assert.equal(all.totals[0].pnlPct,Math.round(87.5/3580.1*1e6)/1e4);
+});
+
+test("bond portfolio separates currencies, missing prices and issuer weights; yield requires principal", async () => {
+  const {portfolio,maturityYield} = await import("../public/js/ai/bonds.js");
+  const positions = ["A","B","C","D"].map(secid=>({secid,quantity:2,inn:"1234567890"}));
+  const market = positions.slice(0,3).map(({secid})=>({secid,currency:secid==="C"?"CNY":"RUB",dirty:100}));
+  const result = portfolio({positions,issuers:[]},market);
+  assert.deepEqual(result.totals,{RUB:400,CNY:200});
+  assert.deepEqual(result.unpriced,["D"]);
+  assert.deepEqual(result.allocation.map(a=>a.percentOfPricedCurrency),[100,100]);
+  const bond = {face:1000,accrued:0,settlement:"2025-01-01",maturity:"2026-01-01",currency:"RUB",settlementCurrency:"RUB"};
+  const payment = {date:bond.maturity,currency:"RUB",amount:100,type:"coupons"};
+  assert.throws(()=>maturityYield(bond,[payment],100),/principal/);
+  const principal = {...payment,amount:1000,type:"amortizations"};
+  assert.ok(Math.abs(maturityYield(bond,[payment,principal],100).effectiveAnnualPct-10)<1e-8);
+  assert.throws(()=>maturityYield(bond,[{...payment,amount:null},principal],100),/Unknown/);
+});
+
+test("bond metrics weight each available series separately and preserve currencies",async()=>{
+  const {portfolio,issuerWeights}=await import("../public/js/ai/bonds.js");
+  const positions=["A","B","C","D"].map((secid,i)=>({secid,board:"TQCB",quantity:i===1?3:1,inn:i===1?"2":"1"}));
+  const state={positions,issuers:[]};
+  const market=positions.slice(0,3).map((p,i)=>({...p,currency:i===2?"CNY":"RUB",settlementCurrency:i===2?"CNY":"RUB",
+    dirty:100,yieldPct:[10,20,3][i],durationDays:[200,null,25][i],accrued:[2,4,0][i]}));
+  const r=portfolio(state,market);
+  assert.equal(r.issuerCount,2);
+  assert.equal(r.metrics[0].yieldPct,17.5);
+  assert.equal(r.metrics[0].durationDays,200);
+  assert.equal(r.metrics[0].durationCount,1);
+  assert.equal(r.metrics[0].accrued,14);
+  assert.equal(r.metrics[1].yieldPct,3);
+  assert.deepEqual(r.unpriced,["D"]);
+  assert.deepEqual(issuerWeights(state,market).get("1"),[{currency:"RUB",percent:25},{currency:"CNY",percent:100}]);
+});
+test("liquidity skips closed dates, matches boards, rejects partial history and tests trades each day",async()=>{
+  const {checkLiquidity}=await import("../public/js/bond-analysis.js");
+  const list=["A","B","C"].map(secid=>({secid,board:"TQCB"}));
+  const fetchPage=async(_,params)=>{
+    const d=params.date;
+    const items=d>"2026-12-25"?[]:[["A","TQCB",d,31],["A","OTHER",d,0],["B","TQCB",d,d==="2026-12-24"?29:999]];
+    if(d==="2026-12-25")items.push(["C","TQCB",d,300]);
+    return {history:{columns:["SECID","BOARDID","TRADEDATE","NUMTRADES"],data:items.slice(params.start,params.start+2)},
+      "history.cursor":{columns:["INDEX","TOTAL","PAGESIZE"],data:[[params.start,items.length,2]]}};
+  };
+  const r=await checkLiquidity(list,{minTrades:30,tradeDays:2},fetchPage,undefined,undefined,"2026-12-28");
+  assert.deepEqual(r.dates,["2026-12-25","2026-12-24"]);
+  assert.deepEqual(r.results,[{...list[0],minDailyTrades:31}]);
+});
+test("coupons deduplicate across pages, exclude past dates and preserve missing schedules",async()=>{
+  const {couponMonths,filterBonds}=await import("../public/js/bond-analysis.js");
+  const list=[{secid:"A",type:"corp",rating:"AA",risk:"1",inn:"1234567890",couponPct:8,maturity:"2030-01-01"},{secid:"B"}];
+  assert.deepEqual(filterBonds(list,{issuer:"1234567890",risk:"1",rating:"AA",type:"corp",minCoupon:8,to:"2030-01-01"}),[list[0]]);
+  const r=await couponMonths(list,async(path,{start})=>{
+    if(path.endsWith("B"))throw Error("missing");
+    return {coupons:{columns:["secid","coupondate"],data:(start?["2028-02-01","2028-06-01"]:["2026-03-01","2027-02-01"]).map(date=>["A",date])},
+      "coupons.cursor":{columns:["INDEX","TOTAL","PAGESIZE"],data:[[start,4,2]]}};
+  },undefined,undefined,"2026-12-27");
+  assert.deepEqual(r.result.get("A"),[2,6]);
+  assert.deepEqual(r.errors,["B"]);
+});
+
+test("issuer labels follow Bonds abbreviations while full and short names remain searchable", async () => {
+  const {shortIssuerName,filterBonds} = await import("../public/js/bond-analysis.js");
+  const issuer = 'ПУБЛИЧНОЕ Акционерное  общество «Коммерческий банк Восток»';
+  assert.equal(shortIssuerName(issuer), "Пуб АО КБ Восток");
+  assert.equal(shortIssuerName("Министерство финансов области"), "МинФин области");
+  assert.equal(shortIssuerName('Микрофинансовая компания "Тест"'), "МФК Тест");
+  assert.equal(shortIssuerName("Администрация Финансово-промышленной корпорации"), "Адм ФПК");
+  assert.equal(shortIssuerName("Непубличное АО"), "Непубличное АО");
+  const rows = [{issuer}, {}];
+  for (const value of ["пуб ао кб восток", "Коммерческий банк"]) {
+    assert.deepEqual(filterBonds(rows, {query:value}), [{issuer}]);
+    assert.deepEqual(filterBonds(rows, {issuer:value}), [{issuer}]);
+  }
+});
+
+test("bond calendar groups by date and currency, counts all accounts and keeps unknown payments separate",async()=>{
+  const {paymentCalendar,paymentSchedules}=await import("../public/js/bond-analysis.js");
+  const positions=[
+    {secid:"A",board:"B",quantity:2,account:"One"},
+    {secid:"A",board:"B",quantity:3,account:"Two"},
+    {secid:"B",board:"D",quantity:10},
+    {secid:"LQDT",asset:"fund",quantity:7},
+  ];
+  const schedules=new Map();
+  const calls=[];
+  const data={
+    A:[
+      {date:"2026-07-01",type:"coupons",currency:"RUB",amount:123},
+      {date:"2026-07-02",type:"coupons",currency:"RUB",amount:5.25},
+      {date:"2026-07-02",type:"amortizations",currency:"RUB",amount:100},
+      {date:"2026-07-15",type:"coupons",currency:"RUB",amount:null},
+      {date:"2027-07-01",type:"amortizations",currency:"RUB",amount:900},
+    ],
+    B:[{date:"2026-07-02",type:"coupons",currency:"CNY",amount:4}]
+  };
+  const load=async id=>{
+    calls.push(id);
+    if(id==="B" && calls.length===2) throw Error("offline");
+    return data[id];
+  };
+  const signal=new AbortController().signal;
+  assert.equal((await paymentSchedules(positions,schedules,load,signal))[0].secid,"B");
+  assert.deepEqual(await paymentSchedules(positions,schedules,load,signal),[]);
+  assert.deepEqual(calls,["A","B","B"]);
+  const calc=opts=>paymentCalendar(positions,schedules,{today:"2026-07-02",...opts});
+  const monthly=calc({year:"2026"});
+  assert.deepEqual(monthly.years,["2026","2027"]);
+  assert.deepEqual(monthly.rows.map(r=>[r.period,r.currency,r.coupons,r.principal,r.unknownCoupons]),[
+    ["2026-07","CNY",40,0,0],["2026-07","RUB",26.25,500,2]
+  ]);
+  assert.equal(monthly.rows[1].details.length,6);
+  assert.equal(calc({monthly:false}).rows.length,4);
+  assert.equal(calc({}).totals.find(t=>t.currency==="RUB").principal,5000);
+  const plan=calc({settlements:new Map([["A/B","2026-07-02"]])});
+  assert.equal(plan.rows[1].coupons,0);
+  assert.equal(plan.rows[1].principal,0);
 });

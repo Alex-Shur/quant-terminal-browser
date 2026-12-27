@@ -31,8 +31,8 @@ import { createWebClient, webDefaults, tr } from "./web-client.js";
 import { webFields, readWebSettings } from "./web-settings.js";
 import { loopbackHost, modelProviders as providers, providerProtocol } from "./model-url.js";
 import { attachModelPicker } from "./model-picker.js";
-import { isDrawingTool, modes, modelContext, registerWebMCP } from "./registry.js";
-import { automaticInstructions, defaultRolePrompt, rolePromptLimit, rolePrompts } from "./prompts.js";
+import { isDrawingTool, modes, needsMode, modelContext, registerWebMCP } from "./registry.js";
+import { automaticInstructions, roleDefault, rolePromptLimit, rolePrompts } from "./prompts.js";
 import {
   request,
   runAgent,
@@ -673,7 +673,7 @@ function attachPromptEditor(q, labels, saved, preview) {
       ? tr("Default on save", "При сохранении вернётся исходный текст")
       : custom[role.value] ? tr("Custom", "Изменён") : tr("Default", "По умолчанию");
     q("PromptLength").textContent = editor.value.length + " / " + rolePromptLimit;
-    reset.disabled = editor.value === defaultRolePrompt;
+    reset.disabled = editor.value === roleDefault(role.value);
     all.disabled = !count && reset.disabled;
     for (const [i, option] of Array.from(role.options).entries())
       option.text = labels[i] + (custom[option.value] ? " •" : "");
@@ -683,7 +683,7 @@ function attachPromptEditor(q, labels, saved, preview) {
   }
   section.addEventListener("toggle", refreshRules);
   function display() {
-    editor.value = drafts[role.value] ?? defaultRolePrompt;
+    editor.value = drafts[role.value] ?? roleDefault(role.value);
     editor.scrollTop = 0;
     refreshRules();
     status();
@@ -1139,12 +1139,14 @@ export function assistantPanel(app, api, restored) {
       tr("Analyst", "Аналитик"),
       tr("Agent", "Агент"),
       tr("Developer", "Разработчик"),
+      tr("Bonds", "Облигации"),
     );
     hints.splice(0, hints.length,
       tr("Messages and HowTo", "Сообщения и справка HowTo"),
       tr("Read and calculate", "Чтение и расчёты"),
       tr("Chart changes with approval", "Изменения с подтверждением"),
       tr("Code drafts, manual save", "Черновики кода, ручное сохранение"),
+      tr("MOEX bonds and local portfolio", "Облигации MOEX и локальный портфель"),
     );
     modes.forEach((value, i) => {
       if (!mode.options[i]) mode.add(new Option("", value));
@@ -1614,8 +1616,8 @@ export function assistantPanel(app, api, restored) {
     );
     if (!local.length && !webOnly.length) {
       catalog.append(element("p", tr(
-        "Switch to Analyst, Agent or Developer to choose tools.",
-        "Для выбора функций перейдите в режим «Аналитик», «Агент» или «Разработчик».",
+        "Switch to Analyst, Agent, Developer or Bonds to choose tools.",
+        "Для выбора функций перейдите в режим «Аналитик», «Агент», «Разработчик» или «Облигации».",
       )));
       return;
     }
@@ -2286,13 +2288,13 @@ export function assistantPanel(app, api, restored) {
           button.replaceChildren(element("span", button.textContent), element("small", labels[index], "ai-chip-role"));
         }
         button.onclick = () => {
-          if (builtin && mode.selectedIndex < index) {
+          if (builtin && needsMode(mode.value, required)) {
             mode.value = required;
             mode.onchange();
           }
           setStatus(q("State"), () => {
             if (!builtin)
-              return mode.selectedIndex < index ? tr("Suggested mode · ", "Подходящий режим · ") + labels[index] : "";
+              return needsMode(mode.value, required) ? tr("Suggested mode · ", "Подходящий режим · ") + labels[index] : "";
             const missing = original.tools.filter(name => !tools.isEnabled(name));
             if (missing.length)
               return tr("Enable in Tools · ", "Включите в «Функции» · ") + missing.join(", ");

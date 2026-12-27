@@ -127,6 +127,45 @@ class ProxyTest(unittest.TestCase):
             self.assertIsNone(proxy.candles.cache_key(target, False))
         self.assertIsNone(proxy.candles.cache_key(proxy.urlsplit(url + "&token=x")))
 
+    def test_bond_cache(self):
+        def key(path, live=True):
+            return proxy.candles.cache_key(proxy.urlsplit("https://iss.moex.com/iss/" + path), live)
+        issuer = key("securities.json?market=bonds&start=0")
+        self.assertEqual(issuer[1], 86400000)
+        self.assertNotEqual(issuer, key("securities.json?market=bonds&start=100"))
+        self.assertIsNone(key("securities.json?market=bonds&token=x"))
+        quotes = "engines/stock/markets/bonds/securities.json"
+        self.assertEqual(key(quotes)[1], 5000)
+        self.assertIsNone(key(quotes, False))
+        self.assertEqual(key("statistics/engines/stock/markets/bonds/bondization/TEST.json")[1], 86400000)
+        with tempfile.TemporaryDirectory() as folder:
+            cache = proxy.candles.CandleCache(folder + "/prices.sqlite3")
+            cache.put(issuer, b'{"securities":{"error":"invalid"}}', False)
+            self.assertIsNone(cache.get(issuer))
+            data = gzip.compress(b'{"securities":{"columns":["secid"],"data":[["TEST"]]}}')
+            cache.put(issuer, data, True)
+            cache = proxy.candles.CandleCache(cache.path)
+            self.assertEqual(cache.get(issuer)[0], data)
+            with patch("proxy.ohlcv_cache.time.time_ns", return_value=time.time_ns() + 86401 * 10**9):
+                self.assertIsNone(cache.get(issuer))
+
+    def test_bond_liquidity_history(self):
+        path = "https://iss.moex.com/iss/history/engines/stock/markets/bonds/"
+        def key(suffix):
+            return proxy.candles.cache_key(proxy.urlsplit(path + suffix))
+        self.assertIsNone(key("securities.json"))
+        self.assertIsNone(key("securities.json?date=2099-12-01"))
+        self.assertIsNone(key("securities.json?date=2020-12-01&token=x"))
+        history = key("securities.json?date=2020-12-01")
+        self.assertEqual(history[1], 7*86400000)
+        self.assertEqual(key("boards/TQOB/securities/TEST.json?from=2020-11-20&till=2020-12-01")[1], history[1])
+        self.assertNotEqual(history,key("securities.json?date=2020-12-01&start=100"))
+        record = {"history":{"columns":["SECID","BOARDID","TRADEDATE","NUMTRADES"],"data":[["A","TQOB","2020-12-01",5]]},
+                  "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[0,1,100]]}}
+        self.assertTrue(proxy.candles.valid_page(json.dumps(record).encode(),False,history[0]))
+        record["history"]["data"] = []
+        self.assertFalse(proxy.candles.valid_page(json.dumps(record).encode(),False,history[0]))
+
     def test_static(self):
         page = self.request("").read()
         self.assertIn(b'qt-local-model', page)

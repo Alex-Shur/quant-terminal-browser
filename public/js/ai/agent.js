@@ -10,7 +10,7 @@ import { readModelStream, timedGeneration, generationError } from "./stream.js";
 import { responsesBody, readResponses } from "./responses.js";
 import { allowedReasoning, chatGPTCapacity } from "./chatgpt-model.js";
 import { tr } from "./web-client.js";
-import { automaticInstructions, defaultRolePrompt, rolePrompts } from "./prompts.js";
+import { automaticInstructions, roleDefault, rolePrompts } from "./prompts.js";
 import { check, randomId } from "./registry.js";
 
 import { localBase, modelBase, loopbackHost, providerProtocol } from "./model-url.js";
@@ -353,8 +353,8 @@ export async function runAgent({
   const available = new Set(specs.map((t) => t.function.name));
   const canCapture = available.has("capture_chart");
   const fence = "data_" + randomId();
-  const role = rolePrompts(config.rolePrompts)[mode] || defaultRolePrompt;
-  const system = role + (role === defaultRolePrompt ? " " : "\n\n") + automaticInstructions(available, config, fence);
+  const role = rolePrompts(config.rolePrompts)[mode] || roleDefault(mode);
+  const system = role + (role === roleDefault(mode) ? " " : "\n\n") + automaticInstructions(available, config, fence);
   // Keep the latest prompt and trim only complete earlier turns.
   const warnIndicators = indicatorWarnings(notice);
   let prompt = history.at(-1);

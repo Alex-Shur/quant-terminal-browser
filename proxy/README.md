@@ -71,6 +71,8 @@ The default site is `https://alex-shur.github.io`. For another Pages site set `Q
 
 Python and SQLite-enabled Node.js share `data/ohlcv.sqlite3` and `ohlcv-cache.sql`. Historical data can be reused for seven days. Current MOEX and Yahoo responses may be reused for five seconds. Unverified TLS responses are excluded from SQLite. The browser cache remains available if SQLite fails. Clearing history cache in settings also clears the connected shared cache.
 
+Both proxies cache public ISS bond quotes for up to five seconds and issuer pages, coupons and principal schedules for up to 24 hours. Editable issuer records, favorites and holdings stay in the browser’s IndexedDB and are included in terminal backups. MOEX Passport connects directly to ISS. Completed trading days of bond history are cached for up to seven days. Coupon months use ISS schedules cached for up to 24 hours.
+
 | Symptom | What to check |
 | --- | --- |
 | Page does not load | Run `status` for the correct port. Read the log with `tail -n 40 data/proxy-4175.log` or PowerShell’s `Get-Content .\data\proxy-4175.log -Tail 40`. |

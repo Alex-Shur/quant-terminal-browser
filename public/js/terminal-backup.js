@@ -1,3 +1,4 @@
+import { readBonds, replaceBonds } from "../browser/bond-store.js";
 import { api, download, esc } from "./api.js";
 import { parseTf } from "../lib/series.js";
 import { localURL, proxy, proxyKey, sources, validateProxy } from "../browser/sources.js";
@@ -119,7 +120,7 @@ export function parseBackup(text) {
     Object.values(state.templates || {}).every(item => array(item?.indicators, object)) &&
     object(state.strategies) && Object.values(state.strategies).every(validStrategy), "Workspace");
   check(validAccount(state.paper) && validAccount(state.replayPaper), "Paper");
-  check(object(panels) && ["watchlist","ai","alerts","calendar","news"].includes(panels.sideTab) &&
+  check(object(panels) && ["watchlist","bonds","ai","alerts","calendar","news"].includes(panels.sideTab) &&
     ["tester","screener","heatmap","seasonals","financials","paper","editor"].includes(panels.bottomTab) &&
     Number.isFinite(panels.sideWidth) && Number.isFinite(panels.bottomHeight) &&
     validStrategy(panels.tester?.strategy) && array(panels.views, views => array(views, validView)) &&
@@ -137,6 +138,34 @@ export function parseBackup(text) {
   check(array(alerts, a => object(a) && /^[\w-]+$/.test(a.id) && string(a.tf) &&
     (string(a.symbol) || string(a.watchlist)) && (!a.conditions || array(a.conditions, object)) &&
     Number.isFinite(a.fired)) && array(alertLog, object), "Alerts");
+  if (Object.hasOwn(data,"bonds")) {
+    const b = data.bonds;
+    const validBond = p => object(p) && string(p.secid) && /^[A-Z0-9_-]{1,32}$/.test(p.secid) && string(p.board);
+    const token = value => string(value) && /^[a-f0-9]{32}$/.test(value);
+    const validProposal = plan => object(plan) && token(plan.id) && token(plan.revision) &&
+      string(plan.name) && plan.name.trim() && plan.name.length <= 120 && string(plan.note) && plan.note.length <= 2000 &&
+      Number.isSafeInteger(plan.updated) && array(plan.positions, p => validBond(p) &&
+        Number.isSafeInteger(p.quantity) && p.quantity > 0 && p.quantity <= 1e9) && plan.positions.length <= 100 &&
+      new Set(plan.positions.map(p => p.secid)).size === plan.positions.length;
+    const validPreset = p => object(p) && string(p.name) && p.name.trim() && p.name.length <= 80 &&
+      object(p.filters) && Object.values(p.filters).every(string);
+    check(object(b) && array(b.favorites, validBond) &&
+      (b.accounts === undefined || (array(b.accounts, a => string(a) && a && a.length <= 100 && a.trim() === a) &&
+        new Set(b.accounts).size === b.accounts.length)) &&
+      (b.filterPresets === undefined || (array(b.filterPresets, validPreset) &&
+        new Set(b.filterPresets.map(p => p.name.trim().toLowerCase())).size === b.filterPresets.length)) &&
+      (b.proposals === undefined || (array(b.proposals, validProposal) &&
+        new Set(b.proposals.map(p => p.id)).size === b.proposals.length &&
+        new Set(b.proposals.map(p => p.name.trim().toLowerCase())).size === b.proposals.length)) &&
+      array(b.positions, p => validBond(p) && Number.isSafeInteger(p.quantity) && p.quantity > 0 &&
+        (p.account === undefined || (string(p.account) && p.account.length <= 100 && p.account === p.account.trim())) &&
+        (p.asset === "fund" ? (p.board === "TQBR" || (p.board === "TQTF" && p.secid === "FXMM")) && Number.isFinite(p.averageUnitPrice) && p.averageUnitPrice > 0 :
+          p.asset === undefined && Number.isFinite(p.averagePricePct) && p.averagePricePct > 0)) &&
+      new Set(b.positions.map(p => JSON.stringify([p.secid, p.account ?? ""]))).size === b.positions.length &&
+      array(b.issuers, e => object(e) && ((string(e.inn) && /^([0-9]{10}|[0-9]{12})$/.test(e.inn)) ||
+          (!e.inn && Number.isSafeInteger(e.issuerId)))) &&
+      (b.directory === undefined || (object(b.directory) && Object.values(b.directory).every(object))), "Bonds");
+  }
   data.alerts = portableAlerts(alerts);
   data.ai = portableAI(data.ai);
   data.sources = portableSources(data.sources);
@@ -151,6 +180,7 @@ export async function snapshot(app) {
   return {
     format, version, created: new Date().toISOString(), state, panels: app.panels.snapshot(),
     ai: portableAI(JSON.parse(localStorage.getItem(aiSettingsKey))),
+    bonds: await readBonds(),
     sources: portableSources(proxy), chats, custom, imports,
     alerts: portableAlerts(api.alerts.list()), alertLog: api.alerts.history(),
   };
@@ -191,6 +221,10 @@ async function replace(app, next, prior) {
     undo.push(() => api.store.replaceLibrary(prior));
     await replaceChats(next.chats, next.panels);
     undo.push(() => replaceChats(prior.chats));
+    if (next.bonds) {
+      await replaceBonds(next.bonds);
+      undo.push(() => replaceBonds(prior.bonds));
+    }
     undo.push(() => writeLocal(old));
     writeLocal(changes);
     location.reload();
@@ -230,6 +264,10 @@ function summary(data) {
     [tr("Alerts / events", "Оповещения / события"), data.alerts.length + " / " + data.alertLog.length],
     [tr("AI settings", "Настройки AI"), data.ai?.model || tr("Defaults", "По умолчанию")],
   ];
+  if (data.bonds?.accounts?.length) counts.push([tr("Bond accounts", "Счета облигаций"), data.bonds.accounts.length]);
+  if (data.bonds?.filterPresets?.length) counts.push([tr("Bond filter presets", "Пресеты фильтра облигаций"), data.bonds.filterPresets.length]);
+  if (data.bonds) counts.push([tr("Bond holdings / proposals / favorites / assessments", "Облигации / предложения / избранное / оценки"),
+    [data.bonds.positions, data.bonds.proposals ?? [], data.bonds.favorites, data.bonds.issuers].map(list => list.length).join(" / ")]);
   if (data.ai?.base) counts.push(["API", data.ai.base]);
   if (data.sources.preview || data.sources.address)
     counts.push([tr("Market data proxy", "Прокси данных"), data.sources.address || tr("Local", "Локальный")]);

@@ -1,4 +1,12 @@
-export const modes = ["chat", "analyst", "agent", "developer"];
+export const modes = ["chat", "analyst", "agent", "developer", "bonds"];
+// Bonds is a separate capability set, outside the chart privilege hierarchy.
+function allowed(required, mode) {
+  if (mode === "bonds") return required === "bonds" || required === "chat";
+  return required !== "bonds" && modes.indexOf(required) <= modes.indexOf(mode);
+}
+export function needsMode(mode, required) {
+  return !allowed(required, mode);
+}
 // randomUUID() is unavailable on some local HTTP origins.
 export function randomId() {
   return Array.from(crypto.getRandomValues(new Uint32Array(4)), (x) =>
@@ -45,7 +53,7 @@ function validate(s, v, path = "arguments") {
   } else {
     check(typeof v === s.type, err);
     if (s.type === "string")
-      check(v.trim() && v.length <= s.maxLength && (!s.pattern || new RegExp(s.pattern).test(v)), err);
+      check((v.trim() || (v === "" && s.minLength === 0)) && v.length <= s.maxLength && (!s.pattern || new RegExp(s.pattern).test(v)), err);
   }
   if (s.enum) check(s.enum.includes(v), err);
 }
@@ -66,7 +74,7 @@ export function registry(app, approve, report = () => {}, onGrant = () => {}) {
   const sessionFor = name => sessions.get(isDrawingTool(name) ? "drawings" : name);
   function add(name, description, properties, required, run, options = {}) {
     const { write = false, privateData = false, developer = false } = options;
-    const mode = developer ? "developer" : write ? "agent" : options.help ? "chat" : "analyst";
+    const mode = options.bonds ? "bonds" : developer ? "developer" : write ? "agent" : options.help ? "chat" : "analyst";
     tools.set(name, {
       name,
       permission: options.aliasOf ?? name,
@@ -92,19 +100,20 @@ export function registry(app, approve, report = () => {}, onGrant = () => {}) {
   }
   const list = (mode, { includeDisabled = false } = {}) =>
     [...tools.values()].filter(
-      (t) => modes.indexOf(t.mode) <= modes.indexOf(mode) && (includeDisabled || isEnabled(t.name)),
+      (t) => allowed(t.mode, mode) && (includeDisabled || isEnabled(t.name)),
     );
   async function execute(name, input, { mode, signal, origin = "AI" } = {}) {
     signal?.throwIfAborted();
     const tool = tools.get(name);
-    check(tool && modes.indexOf(tool.mode) <= modes.indexOf(mode), "Tool unavailable in this mode: " + name);
+    check(tool && allowed(tool.mode, mode), "Tool unavailable in this mode: " + name);
     check(isEnabled(name), "Tool disabled: " + name);
     const json = JSON.stringify(input);
     check(json && json.length <= 48000, "Invalid or oversized arguments");
     const args = JSON.parse(json);
     validate(tool.inputSchema, args);
-    const pane = tool.mode === "chat" ? null : app.active;
-    check(pane || tool.mode === "chat", "No active chart");
+    const standalone = tool.mode === "chat" || tool.mode === "bonds";
+    const pane = standalone ? null : app.active;
+    check(pane || standalone, "No active chart");
     const { cfg, loadToken } = pane ?? {};
     const chart = cfg ? cfg.symbol + " · " + cfg.tf : "";
     const event = { origin, name, chart, args };
@@ -115,7 +124,7 @@ export function registry(app, approve, report = () => {}, onGrant = () => {}) {
         signal?.throwIfAborted();
         check(isEnabled(name), "Tool disabled: " + name);
         check(
-          app.active === pane &&
+          standalone || app.active === pane &&
             pane.cfg === cfg &&
             pane.loadToken === loadToken &&
             chart === cfg.symbol + " · " + cfg.tf,
@@ -126,13 +135,13 @@ export function registry(app, approve, report = () => {}, onGrant = () => {}) {
       const grants = sessionFor(name);
       if ((tool.approval || tool.approveWhen?.(args)) && !grants?.has(origin)) {
         // Approval can outlive a change to the tester draft or a saved strategy.
-        const preview = tool.preview?.(args);
+        const preview = tool.preview ? await tool.preview(args) : undefined;
         const snapshot = JSON.stringify(preview);
         const accepted = await requestApproval(preview);
         const remember = grants && accepted === "session";
         check(accepted === true || remember, "Permission denied. Do not retry.");
         if (tool.preview)
-          check(snapshot === JSON.stringify(tool.preview(args)), "Strategy changed. Ask the user again.");
+          check(snapshot === JSON.stringify(await tool.preview(args)), tool.mode === "bonds" ? "Bond data changed. Ask the user again." : "Strategy changed. Ask the user again.");
         if (remember) {
           grants.add(origin);
           onGrant();

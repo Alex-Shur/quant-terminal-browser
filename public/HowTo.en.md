@@ -996,6 +996,85 @@ The watchlist has its own refresh cycle. The browser edition requests updates ro
 
 Check the feed, last candle time and delay on the chart itself. **Updated** refers only to the active chart. If the list is large, try opening a single exchange group. **All lists** requests data even for collapsed groups.
 
+## MOEX bonds
+
+Open **Bonds** between **Watchlist** and **AI** on the right. Use the expand button beside search for a full-width table. Click it again or press Esc to restore the panel.
+
+1. In **Search**, click **Load issuers** to link issues by tax ID (INN). ISS sends the directory in pages. If cancelled or interrupted, the previous directory stays intact.
+2. Search by name, SECID or ISIN. Issuer names and tax IDs become searchable after loading the directory. Filter by face currency, type, yield, price as a percentage of par, duration in days, coupon rate, maturity dates, daily trade count, manual rating and risk. Click a heading to sort. The **…** menu above the table controls columns and exports filtered rows across all pages to CSV.
+3. Click a star to add to **Favorites**. Right-click a row or use its menu and choose **Open on MOEX** to open the issue page by SECID in a new tab. The menu also lets you open a chart, add a position, edit an issuer or annotate a favorite. Click the issue name to see details and payments.
+4. In **Issuers**, click a name to edit it. Issues share an INN or, if absent, a MOEX issuer ID. You can set a name, rating, risk, agency, date, source, sector, weight limit and notes. Use **+** to add an issuer by INN. **Update issuers** keeps manual edits.
+5. In **Portfolio → Purchased**, click **+**, select a bond and enter units and average clean price in percent of par. Choose an **Account** from the dropdown or select **Unassigned**. When editing a position, its current account is selected. Use **⚙** above the table to create an account. Use **+** to add the same issue to another account. Each account holds one position per issue with its own quantity and average price. Select an account above the table to recalculate the summary and issuer weights for that account. Select **All accounts** for combined figures. Use the row menu to edit or remove it. **By issuer** groups weights by currency and highlights breached limits. Values include accrued interest. Unpriced holdings are excluded from totals and weights. Click the clock to refresh quotes.
+
+### Portfolio payment calendar
+
+Open **Bonds → Portfolio → Payment calendar**. **Purchased** opens the selected account or all accounts. **Proposals** opens the selected plan. Switch accounts and proposals inside the calendar. All bonds in the chosen portfolio are included regardless of table filters. Fund units are excluded.
+
+- Select **Monthly** or **Daily** and optionally a year. Click a date or month to see the issue, payment date, quantity, account, payment type and amount.
+- **Coupons** shows interest payments. **Principal** includes partial and final redemption. **Total** combines both cash flows. Principal repayments are a return of capital. Totals are separate for each currency.
+- Purchased holdings include dates from today in Moscow. Proposals include upcoming payments after the MOEX settlement date. If settlement is unavailable the calendar starts today and displays a warning.
+- The estimate uses the published MOEX schedule and unchanged quantities before taxes, without modelling sales or early redemption. **?** marks unknown amounts. Choose **Retry** if some schedules failed to load. Successful schedules are reused while the window stays open.
+
+### Bond yield calculator
+
+Click the calculator in **Yield %** or choose **Calculate yield to maturity** from the row menu in Search, Favorites, Purchased or Proposals. In the issue details, select **Payments and yield**.
+
+The calculator starts with the clean price from the table and requests the payment schedule from MOEX. Refresh the table first for a fresh quote. Enter a price as a percentage of par, such as `98.5`. The result updates without another request. **Quote** restores the starting price. **Avg. cost** uses the recorded purchase price with the current settlement date and accrued interest. Editing the price here leaves the portfolio unchanged.
+
+The result is the effective annual yield to maturity based on dated cash flows (XIRR, ACT/365). Initial cost includes accrued interest. The calculation uses known future coupons and principal payments, excluding taxes, fees and early redemption. Expand **Future payments per bond** to review them. Unknown amounts or an incomplete principal schedule prevent calculation. The separate MOEX yield remains tied to the exchange quote.
+
+### Money market funds
+
+In **Bonds → Portfolio → Purchased**, click **+** and enter `MOEX:LQDT` or `LQDT`. Choose **Exchange-traded funds** to browse RUB-denominated exchange-traded funds on TQBR. This list also includes other fund categories. Select an account, enter the number of **units** and the average **RUB price per unit**. Convert lots to units before entering the quantity.
+
+The position value is the unit count multiplied by the last trade price (LAST), falling back to the previous price (PREVPRICE). The details show the price source. If neither price is available, the holding is unpriced. Use Refresh to request new quotes.
+
+Fund values contribute to portfolio totals and weights. **By issuer** displays each fund separately. Yield to maturity, duration, accrued interest and issuer count cover bonds only. No fixed return or daily price growth is assumed. Proposals and the screener still cover bonds only.
+
+### Account directory
+
+In **Bonds → Portfolio → Purchased**, click **⚙** next to the account selector. Enter a name and click **Create**. You can create accounts before recording purchases. Existing holdings supply the initial account names. Removing the last holding leaves the account in the list.
+
+- Use the arrows to reorder accounts. The pencil renames an account and updates all its positions.
+- Each row shows the position count and total value including accrued interest by currency. Unpriced holdings are counted separately.
+- To delete an account with holdings, click the trash icon, select another account or **Unassigned**, then click **Transfer and delete**. If the destination already holds any of the same issues, the entire transfer is cancelled. Choose another destination or edit the conflicting positions first.
+- IndexedDB stores the accounts, their order and holdings. A full terminal backup includes all three.
+
+### Bond tables
+
+All **Bonds** tables use DataTables. Search, Favorites, Issuers, Purchased, Proposals and the grouped issuer breakdown each save their own table settings. All proposals share one layout. The default is continuous scrolling. Select **… → Pages · 50 rows** to paginate or **… → Virtual scrolling** to switch back. The footer shows the row range and total matching rows.
+
+- Open **☰** in a column header to sort, add or remove a sort key, or search that column. For example, combine **Contains** in Issuer with **Greater or equal** in Yield. Use **Clear Search** for a single column or **… → Clear column searches** for all columns. These searches are separate from filter presets.
+- Click a header to sort. Hold **Shift** while clicking additional headers for multi-column sorting.
+- Drag headers to reorder columns. The first column (issue or issuer) stays pinned. Open **Column visibility ▾** (the columns icon in narrow panels). Check marks indicate visible columns. Click a name to toggle it immediately or **Show all** to restore all columns. **Restore defaults** restores the original order and selection of columns. Search shows 14 columns by default. Other tables show all available columns. To see the minimum daily trade count, enable a multi-session liquidity check and select **Min trades/day** in the column list. Press Esc or click outside to close. Use **…** to reset column order. The display mode, visibility, column order and sorting are saved in IndexedDB.
+- **Export Excel** and **Export CSV** save the visible columns of all filtered rows in sort order. Coupon months are included only for issues already loaded.
+
+### Bond filter presets
+
+Under **Search → Filters**, set your criteria, enter a name and click **Save as new**. Presets include all criteria in the dialog, including liquidity checks. Search text, sorting and columns remain separate.
+
+Select a preset, review its values and click **Apply**. To change criteria or rename a preset, edit it and click **Update**. To keep the original, enter another name and click **Save as new**. **Delete** asks for confirmation and leaves the current field values intact. Presets are stored in IndexedDB and included in full backups.
+
+### Purchased bonds and proposals
+
+Record actual holdings manually under **Purchased** after buying through your broker. With permission the AI can read actual holdings. Its tools cannot edit them. The terminal does not submit broker orders.
+
+Under **Portfolio → Proposals**, select **New proposal**, enter a name and description, then use **+** to add an issue and planned units. Edit units or remove a row from its menu. Pick an alternative from the list. Use the pencil to rename or edit notes, the copy icon to duplicate a proposal and the trash icon to delete one. Estimated cost includes accrued interest at current quotes. Proposals do not affect actual issuer weights.
+
+In **Bonds** mode, try “Build and save two alternatives for RUB 100,000 each. Use only OFZ for the first and include corporate bonds in the second.” To edit, specify the name, e.g. “In the OFZ proposal, halve the units of the longest maturity and save to the same proposal.” Approve each write. Each proposal supports up to 100 distinct issues. Full backups include all proposals.
+
+The AI **Bonds** mode shares these holdings, favorites and editable directory. Records are stored in IndexedDB for the terminal address. Screener filters, sorting, search text and column selection are stored separately in the same database. Use full backup and restore to move them. Clearing site data deletes them. Clearing the proxy cache leaves them intact.
+
+### Liquidity and coupon months
+
+Open **Search** filters. Enter the minimum daily trades and session count. Zero uses today's session. For 1–60 sessions the terminal uses the latest published bond market trading dates before today in Moscow. For example, 30 and 5 require at least 30 trades on the selected board on each of five days. A missing day disqualifies the issue. **Min trades/day** shows the lowest daily count. Retry if history fails to load. Narrowing the screen first can speed up the initial check.
+
+In Search, Favorites or Portfolio positions, use **Load coupon months** for the visible table rows in virtual mode or the current page (up to 50 rows) or **Load** in one issue's cell. Enable the column under **… → Columns** if hidden. Numbers 01–12 show unique months across all published coupons from today onward. Dates can shift across years. Open the issue for exact dates. CSV includes months already loaded. Progress shows the stage, data volume or processed records. Click × to cancel.
+
+### Portfolio summary
+
+Market values including accrued interest weight the average ISS yield in percent and duration in days for each currency. Accrued interest per bond is multiplied by units and summed. Missing values are excluded separately per metric. For example, (3/4) indicates three holdings with available data out of four. Issuer count uses unique tax IDs or MOEX issuer IDs. **Issuers** shows each issuer's share of priced holdings by currency and highlights breached limits.
+
 ## Alerts and notifications
 
 ### Creating a price crossing alert
@@ -1811,7 +1890,7 @@ Expand **Messages summarized** to review the notes. They can include symbols, ti
 
 ### Modes and examples
 
-The chat initially shows 42 examples in eight groups. Each new chat opens the first enabled group with visible prompts. Click another group heading to see its buttons.
+The chat initially shows 49 examples in nine groups. Each new chat opens the first enabled group with visible prompts. Click another group heading to see its buttons.
 
 Click a short title to insert the full prompt. You can edit it before sending. Each built-in button shows the minimum mode. If the current mode lacks the required tools, Trading Buddy switches to that mode. Otherwise your current mode stays active. Disabled tools remain off and their names appear above the input. Enable Python in settings before using the Python examples. You still send the message and approve actions yourself. To see the examples again, click **New**. This clears your current conversation.
 
@@ -1844,6 +1923,25 @@ Sample arguments for `draw_horizontal_line` at a specified price
 | Analyst | Read data and perform calculations | Estimate the dominant cycle and phase. Include the time of the last candle |
 | Agent | Also edit charts and strategies | Add EMA 20 at 1h with a one-bar shift |
 | Developer | Also read source and draft code | Draft an EMA crossover indicator, validate it and open the draft |
+| Bonds | MOEX screening, payments, issuers and portfolio proposals | Compare five OFZ bonds with duration up to 730 days |
+
+### Bonds in AI
+
+Select **Bonds** in the AI mode selector or open the **Bonds** examples in a new chat. This role has its own prompt, HowTo and 15 dedicated tools. It has no chart, strategy or code execution access. WebMCP can use this mode independently.
+
+- `search_bonds` accepts `query`, `issuer` (name or INN), `type`, `currency`, `rating`, `risk`, ranges `minYield/maxYield`, `minPrice/maxPrice`, `minDays/maxDays` (duration), `minCoupon/maxCoupon` and `from/to` (maturity as YYYY-MM-DD). Use `minTrades: 30` and `tradeDays: 5` to check each of five sessions. `includeCouponMonths` loads months for the returned page. Use `sortBy`, `ascending`, `offset` and `limit` to order and page results. Load the local issuer directory and approve access for local filters. `includeIssuer` includes issuer fields in results.
+- `get_bond_info` returns the issue, issuer and tax ID (INN). Check the quote time and price source. The previous close may be used when the last trade is missing.
+- `get_bond_cashflow` lists coupons and principal payments after settlement. `calculate_bond_yield` estimates effective annual yield to maturity on ACT/365 without taxes, fees or early redemption. Unknown future amounts prevent calculation. Update and restart the proxy if you use it for payment data.
+- `get_bond_issuers`, `get_bond_issuer` and `update_bond_issuer` handle manual assessments by INN. Optional fields include rating, risk, agency, date, source and notes.
+- `get_bond_favorites`, `add_bond_favorite` and `remove_bond_favorite` manage favorites.
+- `list_bond_proposals` lists alternatives. `get_bond_proposal` reads a proposal and its valuation by `id`. To create one, call `save_bond_proposal` with a unique `name`, optional `note` and `positions` containing `secid`, `quantity` and optional `comment`. For edits, read the current proposal first and include its `id`, current `revision`, complete replacement positions and notes. Only the user can delete proposals.
+- `get_bond_accounts` lists accounts in directory order, including empty accounts, position counts, values including accrued interest by currency and unpriced tickers. A blank name means Unassigned.
+- `search_funds` searches RUB exchange-traded funds on TQBR by `query` (ticker such as `MOEX:LQDT`, name or ISIN). Results include unit price, source, snapshot time and trade count. PREVPRICE denotes a previous price. The default page contains 25 funds.
+- `get_portfolio_performance` calculates unrealized price gains and losses on open holdings. Filter by `account` and/or `secid`. Use `account: ""` for unassigned holdings. The default page contains 50 positions. Account and currency totals cover all matches. Both this tool and `search_funds` accept a zero-based `offset` and a `limit` of 1–100.
+- For fund units, `pnl` equals the current price minus average cost, multiplied by quantity. For bonds, multiply the clean price difference in percentage points by current face value and quantity, then divide by 100. Aggregate `pnlPct` uses aggregate cost on the same nominal basis. Accrued interest, coupons, principal repayments, fees, taxes and exchange rate movements are excluded. Rows with missing inputs state a reason and are excluded from totals.
+- `get_bond_portfolio` and `get_bond_allocation` show values including accrued interest and issuer weights by currency. Unpriced holdings are listed separately and excluded from weights. Set `account` to an exact account name or an empty string for unassigned holdings. Omit it for all accounts.
+
+Personal reads and changes require approval. The caller receives the result. Holdings, favorites and issuer assessments are stored in this browser for this terminal address and included in full backups.
 
 ### Developing strategies with Trading Buddy
 
@@ -1873,19 +1971,19 @@ Open **AI → Buddy settings → Prompt collection** to customize the buttons at
 2. Click a prompt row with a pencil. The first line labels the button, and clicking it inserts the full text. Select a suggested mode for the hint. Edited prompts and user-created prompts keep the current mode.
 3. Uncheck a prompt or **Show group** to hide buttons. Re-enabling a group preserves individual prompt selections.
 4. Click **+ Group** to create a section. **+ Prompt** adds an entry to the selected group, including a built-in group. Empty groups appear only in settings. Deleting your own prompt or a group with its contents requires confirmation in the editor.
-5. **Reset prompt** restores the original text and suggested mode and enables the button. **Reset group** restores one built-in group. **Reset built-ins** restores all eight default groups and 42 prompts. Resets keep your groups and added prompts.
+5. **Reset prompt** restores the original text and suggested mode and enables the button. **Reset group** restores one built-in group. **Reset built-ins** restores all nine default groups and 49 prompts. Resets keep your groups and added prompts.
 6. Click **Save and return**. Changes are stored in this browser for the current terminal address. Custom text stays as written when you switch languages. Unchanged defaults follow the interface language. Editing the collection preserves your conversation. To see the buttons again after sending a message, start a new chat.
 
 ### Role prompts
 
-Open **AI → Buddy settings → Role prompts**. All four roles share a default prompt. It gives Bormotunchik a friendly tone with occasional gentle humor and asks him to distinguish facts from hypotheses, explain disagreements and flag risks. A custom prompt replaces this default for the selected role.
+Open **AI → Buddy settings → Role prompts**. The four original roles share a default prompt. Bonds adds specialized instructions. It gives Bormotunchik a friendly tone with occasional gentle humor and asks him to distinguish facts from hypotheses, explain disagreements and flag risks. A custom prompt replaces this default for the selected role.
 
 1. Choose a role. This leaves the current chat mode unchanged.
 2. Edit **System prompt**. You can keep the original and append your own instructions. For Analyst, try “Start with a short conclusion. Then compare indicator signals in a table by timeframe and flag conflicts.”
 3. Edit other roles if needed. A dot next to a role marks a custom prompt.
 4. Click **Save and return**. Trading Buddy uses the current role’s prompt from your next message onward. Your chat history stays intact.
 
-**Reset role** restores the selected role’s default. **Reset all roles** restores all four defaults. Click **Save and return** to apply the reset. Saving an empty field also restores the default for that role.
+**Reset role** restores the selected role’s default. **Reset all roles** restores all five defaults. Click **Save and return** to apply the reset. Saving an empty field also restores the default for that role.
 
 Prompts stay in this browser and can contain up to 16,000 characters per role. The model receives the text, so keep passwords and keys out of it. Expand **Instructions added automatically** to see how the terminal describes available tools and data handling. These instructions update with each request. Editing a prompt leaves tool permissions and approval requirements unchanged.
 

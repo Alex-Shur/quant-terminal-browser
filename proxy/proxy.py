@@ -33,7 +33,7 @@ MIB = 1024 * 1024
 MIME = {".js": "text/javascript", ".md": "text/markdown; charset=utf-8",
         ".wasm": "application/wasm", ".webmanifest": "application/manifest+json"}
 MARKETS = {
-    "iss.moex.com": r"/iss/(sitenews|(securities|engines|index)(/[A-Za-z0-9._-]+)*)\.json",
+    "iss.moex.com": r"/iss/(history/engines/stock/markets/bonds/(?:securities|boards/[A-Za-z0-9_-]+/securities/[A-Za-z0-9_-]+)|statistics/engines/stock/markets/bonds/bondization/[A-Za-z0-9_-]+|sitenews|(securities|engines|index)(/[A-Za-z0-9._-]+)*)\.json",
     "www.moex.com": r"/export/news\.aspx",
     "www.finam.ru": r"/analysis/conews/rsspoint/",
     "www.finmarket.ru": r"/rss/mainnews\.asp",

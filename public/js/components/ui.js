@@ -6,8 +6,13 @@ export const css = (name) => getComputedStyle(document.documentElement).getPrope
 export const icon = (name) => `<svg aria-hidden="true"><use href="./icons/lucide.svg#${name}"/></svg>`;
 
 let closePopup;
-export function popup(anchor, html, className = "") {
+export function popup(anchor, html, className = "", { toggle = false } = {}) {
+  if (toggle && anchor.getAttribute("aria-expanded") === "true") {
+    closePopup?.();
+    return null;
+  }
   closePopup?.();
+  if (toggle) anchor.setAttribute("aria-expanded", "true");
   const box = document.createElement("div");
   box.className = "popup " + className;
   box.innerHTML = html;
@@ -17,6 +22,7 @@ export function popup(anchor, html, className = "") {
   box.style.top = Math.max(6, Math.min(innerHeight - box.offsetHeight - 6, a.bottom + 5)) + "px";
   const ctrl = new AbortController();
   const close = () => {
+    if (toggle) anchor.setAttribute("aria-expanded", "false");
     box.remove();
     ctrl.abort();
     if (closePopup === close) closePopup = null;
@@ -26,7 +32,7 @@ export function popup(anchor, html, className = "") {
   document.addEventListener(
     "pointerdown",
     (e) => {
-      if (!box.contains(e.target)) close();
+      if (!box.contains(e.target) && !(toggle && anchor.contains(e.target))) close();
     },
     opts,
   );

@@ -43,6 +43,8 @@
   min-width: 0;
 }
 .grid {
+  /* Keep the chart library's resize handles below overlapping panels. */
+  isolation: isolate;
   flex: 1;
   display: grid;
   gap: 2px;

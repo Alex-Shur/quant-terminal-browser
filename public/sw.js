@@ -1,7 +1,7 @@
 // Only same-project application assets. Never intercept external market data or proxies.
 const scope = self.registration.scope;
 const prefix = "qt-shell:" + scope + ":";
-const version = prefix + "133";
+const version = prefix + "175";
 const assets = [
   "LICENSE",
   "LICENSE.ru.md",
@@ -13,9 +13,11 @@ const assets = [
   "js/components/strategy-editor.js",
   "js/components/strategy-layer.js",
   "js/ai/js-strategies.js",
+  "js/ai/bonds.js",
   "HowTo.md",
   "HowTo.en.md",
   "browser/alerts.js",
+  "browser/bond-store.js",
   "browser/custom.js",
   "browser/history.js",
   "browser/imports.js",
@@ -29,6 +31,7 @@ const assets = [
   "browser/store.js",
   "browser/terminal.js",
   "css/app.css",
+  "css/bonds.css",
   "css/ai.css",
   "css/components.css",
   "css/howto.css",
@@ -114,6 +117,13 @@ const assets = [
   "js/panels/screener.js",
   "js/panels/tester.js",
   "js/panels/watchlist.js",
+  "js/panels/bonds.js",
+  "js/panels/bond-payments.js",
+  "js/bond-grid.js",
+  "vendor/bond-grid/grid.js",
+  "vendor/bond-grid/columnControl.css",
+  "vendor/bond-grid/zip.js",
+  "js/bond-analysis.js",
   "js/quantui.js",
   "js/research.js",
   "js/resize.js",

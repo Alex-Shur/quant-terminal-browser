@@ -204,6 +204,55 @@ Use 300 candles per timeframe. Analyze every visible chart indicator on each int
       ],
     },
     {
+      id: "bonds",
+      title: tr("Bonds", "Облигации"),
+      glyph: "star",
+      items: [
+        example("screen", ["search_bonds"],
+          "Compare five RUB bonds.\nFilter for duration of 180–730 days and at least 30 trades on each of the last 5 completed trading days. Show SECID, price, yield, duration, minimum daily trades and coupon months.",
+          "Сравни пять рублёвых облигаций.\nДюрация от 180 до 730 дней, не менее 30 сделок в каждый из 5 последних завершённых торговых дней. Покажи SECID, цену, доходность, дюрацию, минимум сделок за день и месяцы купонов.", "bonds"),
+        example("short-portfolio", ["search_bonds", "calculate_bond_yield", "save_bond_proposal"],
+          `Bond portfolio for 1–2 years · yield up to 15%.
+Build a sample RUB portfolio of five bonds from different issuers maturing in 1–2 years. Cap annual yield to maturity at 15% per issue. Check trading activity over the last five completed sessions and verify yields using published payments.
+Show SECID, issuer, maturity, price, yield and proposed weight. Calculate the weighted average yield and flag risks and missing data. Use an illustrative budget of 100,000 RUB. Show planned whole units and remaining cash including accrued interest in costs. Save the result as a new named proposal.`,
+          `Портфель на 1–2 года · доходность до 15%.
+Подбери пять рублёвых облигаций разных эмитентов с погашением через 1–2 года и доходностью к погашению до 15% годовых по каждому выпуску. Проверь ликвидность за пять завершённых торговых дней и сверь доходность по опубликованным выплатам.
+Покажи SECID, эмитента, дату погашения, цену, доходность и предлагаемую долю. Рассчитай средневзвешенную доходность, отметь риски и пробелы в данных. Возьми условный бюджет 100 000 ₽. Покажи количество бумаг и остаток денег с учётом НКД. Сохрани результат как новое предложение с понятным названием.`, "bonds"),
+        example("long-portfolio", ["search_bonds", "get_bond_cashflow", "calculate_bond_yield", "save_bond_proposal"],
+          `Bond portfolio for up to 5 years · yield up to 20%.
+Build a sample RUB bond ladder with maturities spread over the next five years. Aim for one maturity each year, diversify across issuers and cap annual yield to maturity at 20% per issue. Check published cash flows and yields.
+Show SECID, issuer, weight, maturity, yield and duration. Calculate weighted average yield and duration. Identify gaps in the ladder and reinvestment risks. Use an illustrative budget of 100,000 RUB. Show planned whole units and remaining cash including accrued interest in costs. Save the result as a new named proposal.`,
+          `Портфель до 5 лет · доходность до 20%.
+Составь рублёвый портфель с погашениями в течение ближайших пяти лет. Постарайся подобрать по одному выпуску на каждый год, распределив вложения между разными эмитентами. Доходность к погашению каждого выпуска — до 20% годовых. Проверь графики выплат и расчётную доходность.
+Покажи SECID, эмитента, долю, дату погашения, доходность и дюрацию. Рассчитай средневзвешенную доходность и дюрацию. Отметь годы без погашений и риски реинвестирования. Возьми условный бюджет 100 000 ₽. Покажи количество бумаг и остаток денег с учётом НКД. Сохрани результат как новое предложение с понятным названием.`, "bonds"),
+        example("ofz-income", ["search_bonds", "get_bond_cashflow", "save_bond_proposal"],
+          `5-year OFZ portfolio · monthly or quarterly coupons.
+Combine OFZ issues so the portfolio receives coupons every month for five years. If this is infeasible, propose a quarterly schedule. Screen by coupon months, then verify actual published dates for each issue through maturity. Exclude principal repayments from coupon income.
+Show SECIDs, proposed weights and a year-by-month payment calendar. Distinguish periods without coupons from missing data. Use an illustrative budget of 100,000 RUB. Show planned whole units and remaining cash including accrued interest in costs. Save the result as a new named proposal.`,
+          `ОФЗ на 5 лет · купоны каждый месяц или квартал.
+Подбери сочетание выпусков ОФЗ, чтобы портфель получал купоны каждый месяц в течение пяти лет. Если это невозможно, предложи вариант с выплатами каждый квартал. Отбери выпуски по месяцам купонов, затем проверь опубликованные даты выплат по каждому выпуску до погашения. Не учитывай возврат номинала как купонный доход.
+Покажи SECID, предлагаемые доли и календарь выплат по годам и месяцам. Отдельно отметь периоды без купонов и периоды, для которых нет данных. Возьми условный бюджет 100 000 ₽. Покажи количество бумаг и остаток денег с учётом НКД. Сохрани результат как новое предложение с понятным названием.`, "bonds"),
+        example("flows", ["get_bond_info", "get_bond_cashflow", "calculate_bond_yield"],
+          "Review OFZ 26238.\nShow the next three payments for SU26238RMFS4 and compare the estimated yield to maturity with ISS.",
+          "Разбери ОФЗ 26238.\nПокажи три ближайшие выплаты по SU26238RMFS4 и сравни расчётную доходность к погашению с данными ISS.", "bonds"),
+        example("bond-accounts", ["get_bond_accounts"],
+          "Compare my accounts.\nList the number of positions and market value including accrued interest by currency for each account. Flag empty accounts and unpriced holdings.",
+          "Сравни мои счета.\nПокажи количество позиций и стоимость с НКД по валютам на каждом счёте. Отметь пустые счета и позиции без оценки.", "bonds"),
+        example("fund-quotes", ["search_funds"],
+          "Compare money market fund quotes.\nFind LQDT, FMMM, AKMM, TMON and BCSD. Show unit price, source, timestamp and trade count. Flag previous prices.",
+          "Сравни котировки фондов денежного рынка.\nНайди LQDT, FMMM, AKMM, TMON и BCSD. Покажи цену пая, источник, время снимка и число сделок. Выдели предыдущие цены.", "bonds"),
+        example("bond-pnl", ["get_portfolio_performance"],
+          "Which positions gained or lost value?\nShow unrealized price P&L in money and percent for each account and currency. List excluded positions and explain which payments are omitted.",
+          "Какие позиции выросли или упали в цене?\nПокажи нереализованную прибыль или убыток в деньгах и процентах по счетам и валютам. Перечисли исключённые позиции и поясни, какие выплаты не учтены.", "bonds"),
+        example("allocation", ["get_bond_allocation"],
+          "Check issuer concentration.\nGroup holdings by currency and flag weights above 10%. List missing valuations.",
+          "Проверь концентрацию по эмитентам.\nОтдельно по каждой валюте выдели доли выше 10%. Укажи позиции без оценки.", "bonds"),
+        example("watch", ["get_bond_favorites","get_bond_issuers"],
+          "Review favorite bonds.\nMatch issuers by INN. Show my ratings and risks and flag missing entries. Do not edit records.",
+          "Проверь избранные облигации.\nСопоставь эмитентов по ИНН. Покажи мои оценки риска и рейтинги, отметь пропуски. Ничего не изменяй.", "bonds"),
+      ],
+    },
+    {
       id: "python",
       title: tr("Python · Data analysis", "Python · Анализ данных"),
       glyph: "sliders-horizontal",

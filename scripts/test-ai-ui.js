@@ -268,10 +268,10 @@ export async function checkAssistant(page) {
   const groups = examples.locator("details");
   assert.deepEqual(await groups.locator("summary b").allTextContents(), [
     "Быстрый старт", "Анализ рынка", "Ehlers DSP", "Торговые сценарии",
-    "Работа с графиком", "Исследования и разработка", "Разработка стратегий", "Python · Анализ данных",
+    "Работа с графиком", "Исследования и разработка", "Разработка стратегий", "Облигации", "Python · Анализ данных",
   ]);
   assert.deepEqual(await groups.evaluateAll(nodes => nodes.map(g => g.querySelectorAll(".ai-chip").length)),
-    [5, 5, 5, 4, 3, 4, 9, 10]);
+    [5, 5, 5, 4, 3, 4, 9, 4, 10]);
   assert.ok(await groups.first().evaluate(g => g.open));
   const openExamples = async (index) => {
     const group = groups.nth(index);
@@ -294,11 +294,13 @@ export async function checkAssistant(page) {
       return mode.value;
     }));
   });
+  await (await openExamples(7)).first().click();
+  assert.equal(await page.inputValue("#aiMode"), "bonds");
   const analysts = count => Array(count).fill("analyst");
   assert.deepEqual(selected, [
     [...analysts(4), "chat"], analysts(5), analysts(5), analysts(4), Array(3).fill("agent"),
     ["analyst", "analyst", "developer", "analyst"],
-    ["agent", "agent", "analyst", "agent", "analyst", "analyst", "agent", "developer", "developer"], analysts(10),
+    ["agent", "agent", "analyst", "agent", "analyst", "analyst", "agent", "developer", "developer"], Array(4).fill("bonds"), analysts(10),
   ]);
   await (await openExamples(2)).nth(2).click();
   assert.match(await input.inputValue(), /Ehlers Stochastic и Adaptive Stochastic\.\nИспользуй настройки/);
@@ -401,14 +403,14 @@ export async function checkAssistant(page) {
   assert.ok(await page.locator("#aiCollectionText:invalid").isVisible());
   await page.fill("#aiCollectionText", "Моя идея\nПодробности");
   await page.click("#aiSave");
-  assert.equal(await groups.count(), 8);
+  assert.equal(await groups.count(), 9);
   assert.equal(await groups.last().locator("summary b").textContent(), "Мои идеи");
   assert.equal(await groups.first().locator("button").count(), 5);
   assert.equal(await examples.locator("button b").count(), 0);
   await groups.first().locator("button").first().click();
   assert.equal(await input.inputValue(), "<b>Свой текст</b>\nБез автозапуска");
   assert.match(await page.textContent("#aiState"), /Разработчик/);
-  await (await openExamples(7)).first().click();
+  await (await openExamples(8)).first().click();
   assert.equal(await input.inputValue(), "Моя идея\nПодробности");
   assert.equal(posts.length, 0);
   await page.click("#aiSetup");
@@ -427,8 +429,8 @@ export async function checkAssistant(page) {
   await page.click("#aiCollectionItemAction");
   await confirmChange();
   await page.click("#aiSave");
-  assert.equal(await examples.locator(".ai-chip").count(), 45);
-  const pythonExamples = await openExamples(7);
+  assert.equal(await examples.locator(".ai-chip").count(), 52);
+  const pythonExamples = await openExamples(8);
   await pythonExamples.filter({hasText: "NumPy FFT"}).click();
   const spectrum = await input.inputValue();
   assert.match(spectrum, /NumPy FFT.*\n.*run_python.*np\.fft\.rfft/);

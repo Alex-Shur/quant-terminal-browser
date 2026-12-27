@@ -19,6 +19,14 @@ export async function checkTerminalBackup(browser, url) {
   const source = await fresh();
   await source.evaluate(async () => {
     const { api } = await import("./js/api.js");
+    const {syncDirectory,change,saveProposal}=await import("./js/ai/bonds.js");
+    const {updateBonds}=await import("./browser/bond-store.js");
+    await updateBonds(state=>state.accounts.push("VTB", "Finam"));
+    await change("positions","add",{secid:"LQDT",asset:"fund",averageUnitPrice:2.1051,quantity:1000,account:"VTB"},{secid:"LQDT",board:"TQBR",name:"LQDT ETF"});
+    await updateBonds(state=>state.filterPresets.push({name:"Liquid",filters:{minTrades:"30",tradeDays:"5"}}));
+    await saveProposal({name:"Plan A",positions:[{secid:"TEST",board:"TQCB",quantity:7}]});
+    await syncDirectory([["TEST",{issuer:"Issuer",inn:"1234567890",issuerId:123}]]);
+    await change("issuers","save",{inn:"1234567890",name:"Manual",rating:"AAA"});
     localStorage.setItem("qt-ai-local-v1", JSON.stringify({
       model: "fixture-model", key: "secret-key", jsNetwork: true, rolePrompts: { chat: "Test role" },
       profiles: { local: { key: "profile-secret", model: "fixture-model" } },
@@ -60,6 +68,8 @@ export async function checkTerminalBackup(browser, url) {
   const archive = await getFile(source, "#downloadTerminal");
   const text = JSON.stringify(archive);
   assert.doesNotMatch(text, /secret-key|profile-secret|hook-secret|private-draft/);
+  assert.equal(archive.bonds.proposals[0].name,"Plan A");
+  assert.equal(archive.bonds.directory.TEST.inn,"1234567890");
   assert.equal(archive.chats.saved.length, 2);
   assert.equal(archive.chats.saved.filter(c => c.favorite).length, 1);
   assert.equal(archive.chats.temporary.length, 1);
@@ -113,6 +123,17 @@ export async function checkTerminalBackup(browser, url) {
   await Promise.all([target.waitForNavigation(), target.click("#replaceTerminal")]);
   await target.waitForFunction(() => window.app?.active?.bars.length === 60);
   await target.waitForSelector("#aiSessions");
+  assert.equal(await target.evaluate(async () => {
+    const {issuerList,readBonds}=await import("./js/ai/bonds.js");
+    const state = await readBonds();
+    if (state.accounts.join(",") !== "VTB,Finam") throw Error("Account directory restore");
+    if (state.filterPresets[0].filters.tradeDays !== "5") throw Error("Filter preset restore");
+    if (state.proposals[0].positions[0].quantity !== 7 || state.positions.length !== 1) throw Error("Proposal restore");
+    const fund = state.positions[0];
+    if (fund.asset !== "fund" || fund.averageUnitPrice !== 2.1051 || fund.account !== "VTB") throw Error("Fund restore");
+    const row=issuerList(state)[0];
+    return row.name+" "+row.rating;
+  }),"Manual AAA");
   assert.match(await target.textContent(".ai-js-output"), /51/);
   assert.equal(await target.inputValue("#edCode"), "/* work in progress */");
   assert.deepEqual(await target.evaluate(async () => {
