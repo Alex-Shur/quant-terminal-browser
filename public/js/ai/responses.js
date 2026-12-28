@@ -41,7 +41,7 @@ export function responsesBody({ model, messages, tools, reasoning_effort }) {
   return body;
 }
 
-export async function readResponses(body, receive = () => {}) {
+export async function readResponses(body, receive = () => {}, activity) {
   if (!body) throw generationError(tr("Empty ChatGPT response", "Пустой ответ ChatGPT"), false);
   let lastEvent = "";
   for await (const raw of events(body, { allowJSON: true })) {
@@ -55,6 +55,7 @@ export async function readResponses(body, receive = () => {}) {
     if (!event || typeof event !== "object") break;
     if (typeof event.type === "string" && /^response\.[a-z._]{1,80}$/.test(event.type))
       lastEvent = event.type;
+    if (event.type?.endsWith(".delta") && event.delta) activity?.();
     if (event.type === "response.output_text.delta") receive(event.delta);
     if (event.error || ["response.failed", "response.incomplete", "error"].includes(event.type)) {
       const error = event.response?.error || event.error || event;
@@ -72,7 +73,11 @@ export async function readResponses(body, receive = () => {}) {
     if (status !== "completed" || !Array.isArray(output)) break;
     const message = { role: "assistant", content: "", tool_calls: [], responseItems: [] };
     for (const item of output) {
-      if (item.type === "reasoning" && !item.encrypted_content) continue;
+      if (item.type === "reasoning") {
+        const summary = item.summary?.filter(part => part.type === "summary_text").map(part => part.text).join("\n");
+        if (summary) message.reasoning = [message.reasoning, summary].filter(Boolean).join("\n");
+        if (!item.encrypted_content) continue;
+      }
       if (item.type === "function_call") {
         if (
           (item.namespace && item.namespace !== toolNamespace) ||

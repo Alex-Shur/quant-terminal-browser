@@ -31,7 +31,7 @@ export function portableAI(source) {
   const result = pick(source, [...profileKeys, ...Object.keys(guardSettings()), ...Object.keys(webDefaults),
     ...Object.keys(miniDefaults), "provider", "steps", "candleLimit", "autoCompact", "compactPercent",
     "summaryTokens", "keepMessages", "pythonEnabled", "pythonTimeout", "pythonExtra", "jsDomains",
-    "saveHistory", "rolePrompts", "collection", "disabledTools", "defaultsVersion"]);
+    "saveHistory", "showThinking", "toolRouter", "rolePrompts", "collection", "disabledTools", "defaultsVersion"]);
   const validate = (profile, provider) => {
     check(Object.hasOwn(providers, provider) && (!profile.model || string(profile.model)), "AI");
     if (profile.base) modelBase(profile.base, provider);
@@ -95,7 +95,7 @@ function validView(view) {
 }
 function validChat(chat) {
   const validEntry = e => object(e) && (e.role
-    ? ["user","reply","notice","summary","error"].includes(e.role) && string(e.text)
+    ? ["user","reply","notice","summary","error","thinking"].includes(e.role) && string(e.text)
     : string(e.name) && string(e.origin) && object(e.args) && Object.hasOwn(e, "output") &&
       (!e.output?.image || /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/]+=*$/.test(e.output.image)));
   const c = chat?.conversation;

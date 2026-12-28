@@ -1,3 +1,4 @@
+import { thinkingView, thinkingCard } from "./thinking.js";
 import { grant } from "../../browser/pages.js";
 /**
  * Copyright 2026 Google LLC
@@ -14,6 +15,7 @@ import {
 } from "./chatgpt-model.js";
 import { guardFields, guardSettings } from "./guard.js";
 import { attachCollection, visibleGroups } from "./prompt-collection.js";
+import { artifacts } from "./artifacts.js";
 import { renderMarkdown, watchMarkdownWidth, helpLink } from "./markdown.js";
 import { openHowTo } from "../components/howto.js";
 import { copyBar, copyButton, tableText, translateCopies } from "./copy.js";
@@ -82,9 +84,10 @@ function decorateMarkdown(node) {
     table.before(copyBar("Table", () => tableText(table)));
 }
 
-function chatMessage(text, cls = "", markdown = true, node = element("div", undefined, "ai-msg " + cls)) {
+function chatMessage(text, cls = "", markdown = true, node = element("div", undefined, "ai-msg " + cls), reply = false) {
   if (markdown) renderMarkdown(node, text, decorateMarkdown);
   else node.textContent = text;
+  if (reply) artifacts(node);
   // Use the original message, without controls or the model's chart snapshot.
   node.prepend(copyButton("Message", () => text));
   return node;
@@ -146,6 +149,10 @@ function attachFieldHelp(form, webHints, tr) {
       "Maximum generated tokens per model response, including reasoning if counted by the server. Default 32,768.",
       "Лимит токенов на один ответ модели, включая рассуждения, если сервер их учитывает. По умолчанию 32 768.",
     ),
+    toolRouter: tr(
+      "Hybrid selects tools locally for each message. The model can load more groups with load_tools. All tools sends the full enabled set for the role.",
+      "Гибридный режим подбирает функции локально для каждого сообщения. Модель может запросить группы через load_tools. В режиме «Все функции» сразу передаётся весь разрешённый набор роли.",
+    ),
     steps: tr(
       `Tool calls per message (1–${maxSteps}, default ${defaultSteps}). Each call counts separately. If more calls are needed, you can double the limit for this message or stop tool calls.`,
       `Вызовы за одно сообщение (1–${maxSteps}, по умолчанию ${defaultSteps}). Каждый вызов считается отдельно. При нехватке вызовов можно удвоить лимит для этого сообщения или остановить вызовы.`,
@@ -158,6 +165,8 @@ function attachFieldHelp(form, webHints, tr) {
       "Save new chats in this browser after each reply. Existing chats keep their storage mode.",
       "Сохранять новые чаты в браузере после каждого ответа. Режим уже открытых диалогов не меняется.",
     ),
+    showThinking: tr("Show separate reasoning returned by the model. Saved chats retain these blocks.",
+      "Показывать отдельные рассуждения, которые вернула модель. В сохранённых чатах эти блоки остаются."),
     autoCompact: tr(
       "Summarize old turns with the current model. No tool calls are available while summarizing.",
       "Старые сообщения сжимает выбранная модель. Во время сжатия ей недоступны инструменты.",
@@ -630,8 +639,11 @@ function attachCommands(prompt, setPrompt, menu, state, levels, currentLevel) {
     if (!menu.hidden && ["ArrowUp", "ArrowDown", "Escape", "Enter", "Tab"].includes(e.key)) {
       e.preventDefault();
       e.stopPropagation();
-      if (e.key === "Escape") close();
-      else if (e.key === "Enter" || e.key === "Tab") choose(menu.children[selected], e.key === "Tab");
+      if (e.key === "Escape") {
+        const start = prompt.value.length - prompt.value.trimStart().length;
+        prompt.setRangeText("", start, prompt.value.length, "end");
+        prompt.dispatchEvent(new Event("input", { bubbles: true }));
+      } else if (e.key === "Enter" || e.key === "Tab") choose(menu.children[selected], e.key === "Tab");
       else highlight(selected + (e.key === "ArrowUp" ? -1 : 1));
     } else if (e.key === "Enter") {
       e.preventDefault();
@@ -743,7 +755,7 @@ function attachSettingsGroups(scroller, controls, web, contextLabel) {
       selected(controls.loopGuard) +
       " · " +
       tr("Streaming ", "Поток ") +
-      (mini ? tr("off", "выкл.") : selected(controls.streaming).toLowerCase());
+      selected(mini ? controls.miniStreamSeconds : controls.streaming).toLowerCase();
     groups.web.textContent =
       "DuckDuckGo · " + tr("Cache ", "Кеш ") + selected(controls.webCache).toLowerCase();
     const online = controls.jsNetwork.value === "true";
@@ -902,10 +914,17 @@ function buildPanel(root, tr) {
       '<input class="in" name="candleLimit" type="number" min="1" max="' +
       maxCandleLimit +
       '" required></label></div>',
+    "<label>" + tr("Tool router", "Подбор функций") +
+      '<select class="in" name="toolRouter"><option value="hybrid">' +
+      tr("Hybrid", "Гибридный") + '</option><option value="all">' +
+      tr("All tools", "Все функции") + "</option></select></label>",
     '<p id="aiChatContextNote" hidden></p>',
     '<small id="aiTemperature">' + tr("Temperature set by server", "Температуру задаёт сервер") + "</small>",
     "</div></details>",
     settingsGroup("compact", "shrink", tr("Chat history and context compression", "История чатов и сжатие контекста")),
+    "<label>" + tr("Show model reasoning", "Показывать рассуждения модели") +
+      '<select class="in" name="showThinking"><option value="true">' + tr("On", "Вкл.") +
+      '</option><option value="false">' + tr("Off", "Выкл.") + "</option></select></label>",
     "<label>" + tr("Automatically save history", "Автоматически сохранять историю") +
       '<select class="in" name="saveHistory"><option value="true">' + tr("On", "Вкл.") +
       '</option><option value="false">' + tr("Off", "Выкл.") + "</option></select></label>",
@@ -1000,10 +1019,10 @@ function buildPanel(root, tr) {
       '<small id="aiPlan" hidden>' + tr("Using ChatGPT plan", "План ChatGPT") +
       ' · <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">' +
       tr("Manage usage", "Управление лимитами") + '</a></small>' +
-      '<div class="ai-memory"><div class="ai-counts"><small id="aiUsage"></small><small id="aiCallCount" hidden></small></div><progress id="aiMeter" max="100" value="0" aria-label="' +
+      '<div class="ai-memory"><div class="ai-counts"><small id="aiUsage"></small><small id="aiGpuStats" hidden></small><small id="aiCallCount" hidden></small></div><progress id="aiMeter" max="100" value="0" aria-label="' +
       tr("Context usage", "Заполнение контекста") +
       '"></progress></div><div class="ai-status">' +
-      '<span id="aiActivity" aria-hidden="true" hidden><i></i><i></i><i></i></span>' +
+      '<span id="aiActivity" aria-hidden="true" hidden></span>' +
       '<div id="aiState" role="status"></div></div>',
     '<textarea class="in" id="aiPrompt" rows="3" maxlength="16000" aria-controls="aiCommands" aria-autocomplete="list" required placeholder="' +
       tr("Ask about the chart or type /", "Спросите о графике или введите /") +
@@ -1157,6 +1176,7 @@ export function assistantPanel(app, api, restored) {
   }
   translateModes();
   mode.value = "analyst";
+  let lastRoute;
   let disabledTools = [];
   let savedPrompts = {};
   let collection = [];
@@ -1182,9 +1202,11 @@ export function assistantPanel(app, api, restored) {
     model: localModel,
     supportsImages: defaultSupportsImages,
     maxTokens: defaultMaxTokens,
+    toolRouter: "hybrid",
     steps: defaultSteps,
     candleLimit: defaultCandleLimit,
     ...compactDefaults,
+    showThinking: true,
     ...guardSettings(),
     ...webDefaults,
     jsNetwork: false,
@@ -1238,6 +1260,7 @@ export function assistantPanel(app, api, restored) {
   } catch {
     /* session only */
   }
+  if (config.toolRouter !== "all") config.toolRouter = "hybrid";
   config.pythonEnabled = config.pythonEnabled === true;
   if (!Number.isInteger(config.pythonTimeout) || config.pythonTimeout < 5 || config.pythonTimeout > 180)
     config.pythonTimeout = 60;
@@ -1377,13 +1400,18 @@ export function assistantPanel(app, api, restored) {
     }
   };
   const setPrompt = attachPromptSizing(prompt);
+  const gpuLevels = () => browserModels[config.miniModel].efforts ?? ["on", "off"];
   const commands = attachCommands(
     prompt,
     setPrompt,
     q("Commands"),
     q("State"),
-    () => reasoningOptions(config),
-    () => config.protocol === "minicpm" ? null : config.reasoning,
+    () => config.protocol === "minicpm"
+      ? gpuLevels().map(value => ({ value, text: value }))
+      : reasoningOptions(config),
+    () => config.protocol === "minicpm"
+      ? config.miniEffort || (config.miniThinking ? "on" : "off")
+      : config.reasoning,
   );
   function saveSettings() {
     try {
@@ -1599,7 +1627,11 @@ export function assistantPanel(app, api, restored) {
   }
   function updateToolCount() {
     const count = modelTools(tools, mode.value, config).length;
-    q("Tools").textContent = tr("Tools ", "Функции ") + count;
+    const names = config.toolRouter === "hybrid" && lastRoute;
+    q("Tools").textContent = tr("Tools ", "Функции ") + (names ? names.length + "/" : "") + count;
+    q("Tools").title = names
+      ? tr("Hybrid · last request", "Гибридный · последний запрос") + "\n" + names.join(", ")
+      : config.toolRouter === "all" ? tr("All tools", "Все функции") : tr("Hybrid", "Гибридный");
   }
 
   function renderCatalog() {
@@ -1660,6 +1692,7 @@ export function assistantPanel(app, api, restored) {
           }
           saveSettings();
           showAccess();
+          lastRoute = null;
           updateToolCount();
           if (external.includes(tool)) publishWebTools();
         };
@@ -1678,19 +1711,23 @@ export function assistantPanel(app, api, restored) {
   function showActivity() {
     const activity = q("Activity");
     activity.hidden = !busy;
-    // Continuous compositor animation competes with WebGPU on some Chrome drivers.
-    const onDevice = busy && config.protocol === "minicpm";
-    if (onDevice && !elapsedTimer) {
+    if (busy && !elapsedTimer) {
+      // Continuous compositor animations compete with WebGPU on some Chrome drivers.
+      const frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
       const start = performance.now();
+      let frame = 0;
       const tick = () => {
-        activity.dataset.elapsed = Math.floor((performance.now() - start) / 1000) + tr(" s", " с");
+        const icon = reduced.matches ? "" : frames[frame++ % frames.length] + " ";
+        const text = icon + Math.floor((performance.now() - start) / 1000) + tr(" s", " с");
+        if (activity.textContent !== text) activity.textContent = text;
       };
       tick();
-      elapsedTimer = setInterval(tick, 1000);
-    } else if (!onDevice && elapsedTimer) {
+      elapsedTimer = setInterval(tick, config.protocol === "minicpm" ? 500 : 100);
+    } else if (!busy && elapsedTimer) {
       clearInterval(elapsedTimer);
       elapsedTimer = null;
-      delete activity.dataset.elapsed;
+      activity.textContent = "";
     }
   }
 
@@ -1701,6 +1738,7 @@ export function assistantPanel(app, api, restored) {
     updateToolCount();
     q("Hint").textContent = hints[mode.selectedIndex];
     const unloaded = config.protocol === "minicpm" && !mini.ready();
+    if (config.protocol !== "minicpm" || unloaded) q("GpuStats").hidden = true;
     q("Intro").textContent = unloaded
       ? tr("Load the model in settings · ", "Загрузите модель в настройках · ") + browserModels[config.model].label
       : config.model
@@ -1762,14 +1800,18 @@ export function assistantPanel(app, api, restored) {
     prependHistory();
     stream.scrollTop = top + stream.scrollHeight - height;
   };
-  function displayMessage({ role, text, count }) {
-    if (role === "summary") {
+  function displayMessage({ role, text, count, ms }) {
+    if (role === "thinking") {
+      const card = thinkingCard(tr, text, ms);
+      card.hidden = !config.showThinking;
+      append(card);
+    } else if (role === "summary") {
       const card = element("details", undefined, "ai-call ai-summary");
       card.append(element("summary", tr("Messages summarized · ", "Сжато сообщений · ") + count), chatMessage(text));
       append(card);
     } else {
       const cls = { user: "ai-user", notice: "ai-notice", error: "down" }[role];
-      append(chatMessage(text, cls, role === "user" || role === "reply"));
+      append(chatMessage(text, cls, role === "user" || role === "reply", undefined, role === "reply"));
     }
   }
   function appendMessage(role, text, count) {
@@ -2030,6 +2072,7 @@ export function assistantPanel(app, api, restored) {
     client.clear();
     transcript = chatTranscript(session?.entries);
     q("SaveChat").disabled = !transcript.entries.length;
+    lastRoute = null;
     conversation = restoreConversation(session);
     if (session && modes.includes(session.mode)) mode.value = session.mode;
     q("CallCount").hidden = true;
@@ -2057,6 +2100,7 @@ export function assistantPanel(app, api, restored) {
   };
   q("Tools").onclick = () => show(screen === "tools" ? "chat" : "tools");
   mode.onchange = () => {
+    lastRoute = null;
     if (!welcome.hidden) q("State").textContent = "";
     update();
   };
@@ -2086,6 +2130,7 @@ export function assistantPanel(app, api, restored) {
       model: data.model?.trim() || "",
       steps: +controls.steps.value,
       candleLimit: +controls.candleLimit.value,
+      showThinking: controls.showThinking.value === "true",
       autoCompact: controls.autoCompact.value === "true",
       compactPercent: +controls.compactPercent.value,
       summaryTokens: +controls.summaryTokens.value,
@@ -2192,7 +2237,9 @@ export function assistantPanel(app, api, restored) {
       }
       if (!mini.selected()) profiles[next.provider] = profileOf(next);
       else miniProfiles = mini.profiles();
+      lastRoute = null;
       config = next;
+      for (const card of stream.querySelectorAll(".ai-thinking")) card.hidden = !config.showThinking;
       sessions.render();
       collection = nextCollection;
       renderExamples();
@@ -2437,15 +2484,23 @@ export function assistantPanel(app, api, restored) {
       return directWeb("web_search", { query }, text);
     }
     if (name === "/reasoning") {
-      if (config.protocol === "minicpm") {
-        state.textContent = config.miniThinking
-          ? tr("Thinking is on. Change it in model settings.", "Рассуждения включены. Изменить можно в настройках модели.")
-          : tr("Thinking is off. Change it in model settings.", "Рассуждения выключены. Изменить можно в настройках модели.");
+      if (!level) return commands.openLevels();
+      const gpu = config.protocol === "minicpm";
+      const entry = browserModels[config.miniModel];
+      const choice = gpu && entry.efforts && level === "on" ? entry.effort
+        : gpu && entry.efforts && level === "off" ? "none" : level;
+      if (extra || !(gpu ? gpuLevels().includes(choice) : level === "server" || allowedReasoning(config).includes(level))) {
+        state.textContent = tr("Choose a level with /reasoning", "Выберите уровень через /reasoning");
         return;
       }
-      if (!level) return commands.openLevels();
-      if (extra || !(level === "server" || allowedReasoning(config).includes(level))) {
-        state.textContent = tr("Choose a level with /reasoning", "Выберите уровень через /reasoning");
+      if (gpu) {
+        config = activeModel({ ...config, miniEffort: choice, miniThinking: choice === "on" });
+        const profile = browserProfile(config.miniModel, config);
+        miniProfiles[config.miniModel] = profile;
+        mini.setReasoning(profile);
+        saveSettings();
+        setPrompt("");
+        state.textContent = tr("Reasoning · ", "Рассуждения · ") + choice;
         return;
       }
       config.reasoning = level;
@@ -2494,6 +2549,13 @@ export function assistantPanel(app, api, restored) {
     busy = new AbortController();
     update();
     let partial, paint;
+    const trace = config.showThinking ? thinkingView(tr, card => {
+      if (partial) stream.insertBefore(card, partial);
+      else append(card);
+    }, (card, text, ms) => {
+      transcript.entries.push({ role: "thinking", text, ms });
+      append(card, false);
+    }) : null;
     function preview(chunk) {
       if (chunk === null) {
         clearTimeout(paint);
@@ -2540,10 +2602,12 @@ export function assistantPanel(app, api, restored) {
         send: config.protocol === "minicpm" ? mini.send : request,
         history: turn,
         recoveredResults: recovery?.results,
+        onRoute(names) { lastRoute = names; updateToolCount(); },
         summary: conversation.summary,
         tools,
         signal: busy.signal,
         preview,
+        trace,
         notice: (message) => appendMessage("notice", message),
         confirmMoreCalls,
         callProgress: (used, limit) => {
@@ -2573,7 +2637,7 @@ export function assistantPanel(app, api, restored) {
         const stick = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 48;
         transcript.message("reply", reply);
         partial.classList.remove("ai-streaming");
-        append(chatMessage(reply, "", true, partial), stick);
+        append(chatMessage(reply, "", true, partial, true), stick);
         partial = null;
       } else appendMessage("reply", reply);
       updateMeter();

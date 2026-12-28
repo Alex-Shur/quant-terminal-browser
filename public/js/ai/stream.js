@@ -49,7 +49,7 @@ export async function* events(body, { allowJSON = false } = {}) {
   }
 }
 
-export async function readModelStream(body, anthropic, receive = () => {}) {
+export async function readModelStream(body, anthropic, receive = () => {}, activity) {
   const message = { role: "assistant", content: "" };
   const blocks = [],
     openBlocks = new Set(),
@@ -79,6 +79,10 @@ export async function readModelStream(body, anthropic, receive = () => {}) {
           "rate_limit_error",
         ].includes(item.error.type),
       );
+    const fragment = anthropic ? item.delta : item.choices?.[0]?.delta;
+    if (fragment && (fragment.content || fragment.reasoning_content || fragment.reasoning ||
+        fragment.reasoning_details?.length || fragment.tool_calls?.length || fragment.text ||
+        fragment.thinking || fragment.partial_json)) activity?.();
     if (anthropic) {
       const { type, index, delta } = item;
       if (type === "message_start") {
@@ -166,9 +170,17 @@ export async function timedGeneration(signal, seconds, run) {
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal.addEventListener("abort", abort, { once: true });
-  const timer = setTimeout(abort, seconds * 1000);
+  // Only reschedule when the deadline is reached, not on every token.
+  const limit = seconds * 1000;
+  let last = performance.now();
+  function checkIdle() {
+    const remaining = limit - (performance.now() - last);
+    if (remaining > 0) timer = setTimeout(checkIdle, remaining);
+    else abort();
+  }
+  let timer = setTimeout(checkIdle, limit);
   try {
-    const reply = await run(controller.signal);
+    const reply = await run(controller.signal, () => { last = performance.now(); });
     controller.signal.throwIfAborted();
     return reply;
   } catch (e) {

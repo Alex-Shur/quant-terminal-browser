@@ -1603,7 +1603,9 @@ Choose **AI → ⚙ → Model and provider → Provider → Browser WebGPU**. Us
 
 **Browser WebGPU** and **Local LLM** keep separate settings. Trading Buddy checks the adapter automatically when you select Browser WebGPU. You need a hardware adapter with both `WebGPU: true` and `FP16: true`. A dash for FP16 means the adapter is unavailable. Before loading the weights, the page and the model worker repeat the check. If either check fails, Trading Buddy explains why and skips the download.
 
-The **Thinking** setting is saved per model along with the source, context and output limit. It defaults to on for Gemma 4 E4B, Nanbeige and Neutrino 2 (medium) and off for MiniCPM5 and both Tarkh variants. Reasoning counts toward the output limit. If no tokens remain for the answer, turn Thinking off or increase the limit.
+The **Thinking** setting is saved per model along with the source, context and output limit. It defaults to on for Gemma 4 E2B, Gemma 4 E4B, Nanbeige and Neutrino 2 (medium) and off for MiniCPM5 and both Tarkh variants. Reasoning counts toward the output limit. If no tokens remain for the answer, turn Thinking off or increase the limit.
+
+For **Neutrino 2** on WebGPU, choose a level in model settings or type `/reasoning high`. Available levels are `none` (off), `minimal`, `low`, `medium` (default), `high`, `xhigh` and `max`. The model template treats `xhigh` and `max` equally. For other WebGPU models use `/reasoning on` and `/reasoning off`.
 
 Use **KV cache quantization** below the context setting to choose a format for both keys and values. **Auto** shows the recommended format in parentheses. You can also choose **FP16** (highest precision), **Q8_0** (save memory) or **Q4_0** (lowest memory use). Lower precision can affect answer quality. Model weights and the image projector format stay the same.
 
@@ -1616,6 +1618,7 @@ The companion saves your choice per model. If the format changes, click **Load a
 | MiniCPM5 Q4_K_M, MiniCPM5 IQ3_XS, Tarkh v2, Tarkh v2-L | Q8_0 | 952 MiB |
 | Neutrino 2 | Q8_0 | 1,194.25 MiB |
 | Nanbeige4.3 Q6_K | Q4_0 | 3,168 MiB |
+| Gemma 4 E2B | FP16 | 396 MiB |
 | Gemma 4 E4B | FP16 | 1,064 MiB |
 
 Models are listed by rating (★), highest first. The preliminary 1–5 rating reflects tool use, speed, Russian language quality and file size. Tests varied by model. The note below the list describes the selected model.
@@ -1623,7 +1626,7 @@ Models are listed by rating (★), highest first. The preliminary 1–5 rating r
 1. Choose any model. The default **Hugging Face** source automatically downloads the selected model when you click **Load and save**. Later loads use the site cache. If the browser clears the cache, the model downloads again. To keep a separate copy on disk, click **Download model from Hugging Face**. To open it, choose **Model source → Local file → File on this device**.
 2. Select an 8k, 16k, 32k, 64k or 128k context. The default is 64k. With a context of 32k or more, reasoning and the answer share a default output budget of 16,384 tokens with Thinking on or 8,192 with it off. A 16k window defaults to 8,192 tokens and an 8k window to 2,048. A manual limit of up to 32,768 is saved per model. Clear **Max output** and leave the field to restore automatic limits.
 3. Click **Load and save**. Allow time for GPU initialization after download. Use the bottom button to cancel loading. Switching models starts a new chat.
-4. In **Analyst** mode, try “Call get_chart_context and tell me the current symbol and timeframe.” Roles, tool permissions and history compression work as usual. Replies are text only, with streaming disabled. Inference runs in this tab. Market feeds and web tools still use the network.
+4. In **Analyst** mode, try “Call get_chart_context and tell me the current symbol and timeframe.” Roles, tool permissions and history compression work as usual. **WebGPU streaming** in model settings updates the chat every 3 seconds by default. Choose 1 or 5 seconds or turn streaming off. The last batch appears as soon as generation ends. Each model retains its own interval. Above the context bar, `pp` and `tg` show prompt processing and generation in tokens per second. The `cache` percentage shows how much of the input came from the KV cache. Counters update with each streaming batch of reasoning or reply text and show final values when the call ends. To compare speeds, repeat the same prompt in new chats with identical context size and Thinking settings. Inference runs in this tab. Market feeds and web tools still use the network.
 
 **[Neutrino 2](https://huggingface.co/shurenberg23/Neutrino-2-GGUF/tree/main)** defaults to text only. For chart screenshots, set **Model source → Hugging Face**, turn on **Images** and choose a **Vision projector**. Click **Load and save** to download the model (5.23 GB) and one projector, Q8_0 (346 MB, default) or BF16 (642 MB). Switching projectors reuses the cached model if it is still available.
 
@@ -1631,7 +1634,7 @@ If you previously selected local files, that choice is preserved. For **Local fi
 
 **[Tarkh v2 / v2-L](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/tree/main)** support both sources. For local loading, select the original `MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh` or `MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh` file. No conversion is needed.
 
-**Gemma 4 E4B** has **Images** enabled by default. This downloads `mmproj-F16.gguf` (0.99 GB) alongside the model (4.98 GB). For local loading, download both files using the links below the model selector and select them in the two file fields. For text only, turn **Images** off before loading. To test it in **Analyst** mode, ask Trading Buddy to call `capture_chart` and describe the last few candles in the chart screenshot.
+**Gemma 4 E2B** (3.11 GB) and **E4B** (4.98 GB) have **Images** enabled by default. Each uses its own `mmproj-F16.gguf` (0.99 GB). Choose the projector from the same repository as the model. For local loading, download both files using the links below the model selector and select them in the two file fields. For text only, turn **Images** off before loading. To test it in **Analyst** mode, ask Trading Buddy to call `capture_chart` and describe the last few candles in the chart screenshot.
 
 **Unload** releases memory. After unloading, use **Delete cached model** to remove the downloaded copy. Your original file is untouched. After a page reload, click **Load and save** again. The browser reuses the cached download for the same site and profile until it is evicted. Select a local file again after each reload.
 
@@ -1741,7 +1744,7 @@ The file includes the entire selected chat, including messages from before conte
 
 ### Loop protection
 
-Open **AI → ⚙ → Loop protection**. Protection and **Streaming** are on by default. Text appears as the server generates it. The terminal checks answer text and separately supplied reasoning for repetitions. Reasoning stays out of the chat. Tools run only after the response is assembled. If your server does not support SSE, turn off streaming. The terminal then checks the completed response.
+Open **AI → ⚙ → Loop protection**. Protection and **Streaming** are on by default. Text appears as the server generates it. The terminal checks answer text and separately supplied reasoning for repetitions. Tools run only after the response is assembled. If your server does not support SSE, turn off streaming. The terminal then checks the completed response.
 
 On the first detection the terminal shows the reason, interrupts the repetition and asks the model to change approach. A second detection stops the turn. **Stop** interrupts streaming and cancels pending retries. Completed actions remain in effect. Counters apply to one user message in the built-in chat.
 
@@ -1753,7 +1756,7 @@ On the first detection the terminal shows the reason, interrupts the repetition 
 | Min. characters | 50 | Minimum fragment length. Also checks for a full match with the previous answer of at least this length. |
 | A/B cycles | 3 | Blocks the final B in A B A B A B. |
 | Model retries | 2 | Up to two additional generation attempts per turn for temporary failures, empty responses or broken streams. Zero disables retries. |
-| Timeout (s) | 600 | Maximum time per generation attempt, including the full response stream. |
+| Timeout (s) | 600 | The timeout defaults to 600 seconds. During streaming each batch of data, including reasoning and tool calls, restarts the countdown. Without streaming it covers the entire attempt. Set it between 1 and 21,600 seconds (6 hours) in Loop protection. |
 
 Retries reuse completed tool results. Denied permission and output token limits do not trigger automatic retries. **Calls** under **Context and output** still limits the whole turn. Timeout and retries remain active with protection off.
 
@@ -1873,6 +1876,18 @@ Leave **Trusted domains** blank to approve every request. You can list up to fiv
 
 Try `/js return (await fetch("https://example.com/")).text();` or use `await response.json()` for JSON. Each run allows up to three public HTTPS GET requests through Web Fetch, with a 2 MiB limit per response. Requests omit cookies and terminal keys, skip caching and never retry automatically. HTTP errors reject the request. On GitHub Pages configure a trusted **Web Fetch** proxy that blocks private addresses and redirects. With networking enabled, manual `/js` commands get 30 seconds. Time spent approving URLs counts toward the limit.
 
+### Artifacts in chat
+
+Choose **Artifacts** in a new chat or ask “Build an interactive HTML chart of visible candles with a volume toggle.” Use Analyst to read the chart. Chat also works when you provide the data.
+
+Assistant replies with fenced `html`, `artifact` or `svg` blocks display cards. Select **Code** to review the source before clicking **Preview**. Inline JavaScript, CSS, SVG and Canvas run in an isolated frame without terminal APIs or external libraries. Never enter secrets.
+
+The preview takes 52% of the window height. Use **Expand** for a larger card or **Full screen** to fill the display. Press Esc to exit. Switching between code and preview preserves state. Use **Restart at current size** for charts that only measure the available space on startup. This resets inputs. The copy icon in the header copies the source even during preview. **Stop** resets it. Reopening a saved reply never runs code automatically. Download saves the original HTML or SVG. Files opened separately run outside the preview sandbox.
+
+### Model reasoning
+
+Open **Chat history and context compression → Show model reasoning** in settings. This option is on by default. When the model returns separate reasoning or a summary, click **Thinking** above the answer or tool call. For streams, the timer measures the interval from the first reasoning fragment to the first reply fragment or the end of generation. Hiding these blocks does not change model reasoning settings. Saved chats retain these blocks. Markdown exports omit them. Turning the option off hides existing blocks and stops saving new ones.
+
 ### Context compression
 
 Auto compact is enabled by default under **AI → ⚙ → Chat history and context compression**. At **80%** usage, the terminal asks the selected model to summarize older messages in a separate request. It can start earlier to reserve room for the reply. The terminal checks before sending a prompt and after the agent finishes its response. Tool calls within the current request stay intact.
@@ -1988,6 +2003,13 @@ Open **AI → Buddy settings → Role prompts**. The four original roles share a
 Prompts stay in this browser and can contain up to 16,000 characters per role. The model receives the text, so keep passwords and keys out of it. Expand **Instructions added automatically** to see how the terminal describes available tools and data handling. These instructions update with each request. Editing a prompt leaves tool permissions and approval requirements unchanged.
 
 ### Choosing AI tools
+
+Choose a mode under **AI → ⚙ → Context and output → Tool router**.
+
+- **Hybrid** is the default. For each message the terminal selects core tools and relevant groups locally. For example, “Draw support levels” in Agent mode loads drawing tools immediately. The model can request additional groups with `load_tools` and use them on the next step. This costs one tool call. Selection starts fresh with each message.
+- **All tools** sends every enabled tool for the role from the first step. Use this mode if your model struggles with `load_tools`.
+
+After a Hybrid request the counter shows selected tools out of the total available for the role. Hover to see their names. The count excludes `load_tools`. Both modes respect permissions and confirmations. Routing does not affect WebMCP.
 
 Open **AI → Tools**. Select a name to inspect its description and parameters. Use the switch on the right to turn a tool off or back on. Changes take effect immediately and persist in this browser.
 

@@ -1,3 +1,4 @@
+import { generate } from "./generation.js";
 import { loadWllama } from "../../gemma/wllama.js";
 import { probeGPU } from "../../gemma/models.js";
 import { browserKVCache, browserModels, browserWeights, miniRequest, miniGPUProblem } from "./minicpm-model.js";
@@ -38,7 +39,10 @@ async function execute(job, controller) {
       );
       postMessage({ id, result: backend });
     } else {
-      const result = await runtime.createChatCompletion({ ...miniRequest(body, model, vision, job.thinking), abortSignal: signal });
+      const result = await generate(
+        runtime, miniRequest(body, model, vision, job.thinking, job.effort),
+        job.interval, data => postMessage({ id, event: "delta", data }), signal, job.timeout,
+      );
       postMessage({ id, result });
     }
   } catch (error) {

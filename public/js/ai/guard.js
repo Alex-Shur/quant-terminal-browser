@@ -77,11 +77,11 @@ const definitions = (tr) => ({
   ],
   modelTimeout: [
     600,
-    [1, 3600],
+    [1, 21600],
     tr("Timeout (s)", "Тайм-аут (с)"),
     tr(
-      "Maximum seconds per generation attempt, including streaming.",
-      "Лимит времени на одну попытку генерации, включая получение всего потока.",
+      "Seconds without new model data. Without streaming this limits the entire attempt. Maximum 21600 seconds (6 hours).",
+      "Сколько секунд ждать новых данных от модели. Без потока лимит действует на всю попытку. Максимум 21600 секунд (6 часов).",
     ),
   ],
 });

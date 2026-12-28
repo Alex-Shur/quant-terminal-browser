@@ -1,3 +1,4 @@
+import { generationStats } from "./generation.js";
 import { probeGPU, savedGGUF, wModule } from "../../gemma/models.js";
 import {
   browserKVCache, browserModels, browserOutputLimit, browserProfile, browserProfiles,
@@ -32,6 +33,10 @@ export const miniHints = (tr) => ({
     "★ — предварительная оценка для терминала по шкале до 5. Учитываются работа с инструментами, скорость, русский язык и размер модели. Набор тестов различался."),
   miniSource: tr("Download once per site or select a local model.", "Скачайте модель в кеш сайта или выберите локальный файл."),
   aiMiniFile: tr("Read directly in this tab. Choose again after a reload.", "Читается в этой вкладке. После обновления страницы выберите файл снова."),
+  miniStreamSeconds: tr("Update reasoning and text in batches. Off waits for the full response.",
+    "Обновлять рассуждения и текст порциями. При отключении дождитесь полного ответа."),
+  miniEffort: tr("Neutrino 2 reasoning level. None disables thinking. The default is medium.",
+    "Уровень рассуждений Neutrino 2. none отключает рассуждения. По умолчанию medium."),
   miniThinking: tr("Reasoning uses part of the output limit. Turn it off for faster answers. Saved per model.",
     "Рассуждения расходуют часть лимита вывода. Отключите для более быстрых ответов. Выбор сохраняется для каждой модели."),
   miniVision: tr("Loads mmproj for chart screenshots and Python plots. Turn off to load only the text model.",
@@ -73,6 +78,13 @@ export function miniFields(tr) {
     </select></label>
     <p id="aiMiniProjectorInfo" hidden><a id="aiMiniProjectorDownload" target="_blank" rel="noopener noreferrer">${tr("Download mmproj-F16.gguf", "Скачать mmproj-F16.gguf")}</a> · <span id="aiMiniProjectorSize"></span>
       <a id="aiMiniAlternate" target="_blank" rel="noopener noreferrer" hidden></a></p>
+    <label>${tr("WebGPU streaming", "Потоковый ответ WebGPU")}<select class="in" name="miniStreamSeconds">
+      <option value="1">${tr("Every second", "Каждую секунду")}</option>
+      <option value="3">${tr("Every 3 seconds", "Каждые 3 секунды")}</option>
+      <option value="5">${tr("Every 5 seconds", "Каждые 5 секунд")}</option>
+      <option value="0">${tr("Off", "Выкл.")}</option>
+    </select></label>
+    <label>${tr("Reasoning level", "Уровень рассуждений")}<select class="in" name="miniEffort"></select></label>
     <label>${tr("Thinking", "Рассуждения (Thinking)")}<select class="in" name="miniThinking">
       <option value="true">${tr("On", "Вкл.")}</option>
       <option value="false">${tr("Off", "Выкл.")}</option>
@@ -261,7 +273,7 @@ export function attachMini(q, controls, saved) {
       ? tr("Text, images and tools", "Текст, изображения и инструменты")
       : tr("Text and tools", "Текст и инструменты")) + " · " +
       (controls.miniThinking.value === "true"
-        ? (entry.effort ? entry.effort + " · " : "") + tr("Thinking counts toward the output limit", "Рассуждения входят в лимит вывода")
+        ? (entry.efforts ? controls.miniEffort.value + " · " : "") + tr("Thinking counts toward the output limit", "Рассуждения входят в лимит вывода")
         : tr("Thinking off", "Thinking выключен"));
     if (!on) gpu = probing = null;
     else if (!q("Config").hidden) {
@@ -289,7 +301,19 @@ export function attachMini(q, controls, saved) {
     cacheInfo();
   }
 
+  function showStats(stats) {
+    const row = q("GpuStats");
+    const number = value => value.toLocaleString(document.documentElement.lang || undefined, { maximumFractionDigits: 1 });
+    const speed = value => value > 0 ? number(value) + " t/s" : "—";
+    row.hidden = false;
+    row.textContent = "pp " + speed(stats.pp) + " · tg " + speed(stats.tg) +
+      " · cache " + (stats.cache == null ? "—" : number(stats.cache) + "%");
+    row.title = tr("pp — prompt processing, tg — generation, cache — reused input tokens",
+      "pp — обработка запроса, tg — генерация, cache — повторно использованные токены") +
+      (stats.total ? " · " + stats.cached + " / " + stats.total : "");
+  }
   function unload(error = new Error(needLoad())) {
+    q("GpuStats").hidden = true;
     if (worker) {
       worker.onmessage = worker.onerror = null;
       worker.terminate();
@@ -299,7 +323,7 @@ export function attachMini(q, controls, saved) {
     pending = null;
   }
 
-  function call(message, signal) {
+  function call(message, signal, onDelta) {
     signal.throwIfAborted();
     if (!worker || pending) throw Error(needLoad());
     const id = ++sequence;
@@ -308,7 +332,7 @@ export function attachMini(q, controls, saved) {
       pending?.reject(signal.reason);
     };
     return new Promise((resolve, reject) => {
-      pending = { id, resolve, reject };
+      pending = { id, resolve, reject, onDelta };
       signal.addEventListener("abort", abort, { once: true });
       worker.postMessage({ ...message, id });
     }).finally(() => {
@@ -319,7 +343,14 @@ export function attachMini(q, controls, saved) {
 
   function receive({ data }) {
     if (!pending || pending.id !== data.id) return;
-    if (data.event === "progress") {
+    if (data.event === "delta") {
+      try {
+        pending.onDelta(data.data);
+      } catch (error) {
+        worker.postMessage({ type: "abort", id: data.id });
+        pending.reject(error);
+      }
+    } else if (data.event === "progress") {
       const { loaded, total } = data.data;
       if (loaded === total) statusText("Loading weights into GPU memory…", "Подготовка модели в видеопамяти…");
       else {
@@ -411,11 +442,16 @@ export function attachMini(q, controls, saved) {
       output.dispatchEvent(new Event("change", { bubbles: true }));
     }
   };
+  controls.miniEffort.oninput = () => {
+    controls.miniThinking.value = String(controls.miniEffort.value !== "none");
+    updateOutput();
+  };
   controls.miniContextK.oninput = controls.miniThinking.oninput = updateOutput;
   function remember() {
     drafts[model] = browserProfile(model, {
+      miniStreamSeconds: controls.miniStreamSeconds.value,
       miniKVCache: controls.miniKVCache.value,
-      miniVision: vision(), miniProjector: controls.miniProjector.value, miniThinking: controls.miniThinking.value,
+      miniVision: vision(), miniProjector: controls.miniProjector.value, miniThinking: controls.miniThinking.value, miniEffort: controls.miniEffort.value,
       miniSource: controls.miniSource.value, miniContextK: controls.miniContextK.value, miniOutputOverride: override.value,
     });
   }
@@ -423,10 +459,16 @@ export function attachMini(q, controls, saved) {
     const context = controls.miniContextK;
     context.options[context.options.length - 1].text = String(weights().maxContextK ?? 128);
     context.value = profile.miniContextK;
+    controls.miniStreamSeconds.value = profile.miniStreamSeconds;
     controls.miniKVCache.value = profile.miniKVCache;
     controls.miniSource.value = profile.miniSource;
     controls.miniVision.value = profile.miniVision;
     controls.miniProjector.value = profile.miniProjector;
+    const levels = weights().efforts;
+    controls.miniThinking.closest(".ai-field").hidden = !!levels;
+    controls.miniEffort.closest(".ai-field").hidden = !levels;
+    controls.miniEffort.replaceChildren(...(levels || []).map(level => new Option(level, level)));
+    controls.miniEffort.value = profile.miniEffort;
     controls.miniThinking.value = profile.miniThinking;
     override.value = profile.miniOutputOverride;
     updateOutput();
@@ -439,11 +481,19 @@ export function attachMini(q, controls, saved) {
     applyProfile(drafts[model] ?? browserProfile(model));
     refresh();
   };
-  for (const input of [controls.miniSource, controls.miniContextK, controls.miniKVCache, controls.miniVision, controls.miniProjector, controls.miniThinking, file, projector])
+  for (const input of [controls.miniSource, controls.miniContextK, controls.miniKVCache, controls.miniVision, controls.miniProjector, controls.miniThinking, controls.miniEffort, file, projector])
     input.addEventListener("change", refresh);
   window.addEventListener("pagehide", () => { loading?.abort(); unload(); });
   applyProfile(saved[model] ?? browserProfile(model));
   return {
+    setReasoning(profile) {
+      drafts[profile.miniModel] = profile;
+      if (model !== profile.miniModel) return;
+      controls.miniEffort.value = profile.miniEffort;
+      controls.miniThinking.value = profile.miniThinking;
+      updateOutput();
+      refresh();
+    },
     profiles() { remember(); return { ...drafts }; },
     refresh, load, unload, selected, vision,
     ready: () => !!loaded,
@@ -459,6 +509,19 @@ export function attachMini(q, controls, saved) {
           "В хранилище браузера не хватает места. Освободите место в кеше сайта или выберите «Локальный файл».");
       statusText(error.message);
     },
-    send: (config, body, signal) => call({ type: "complete", body, thinking: config.miniThinking }, signal),
+    async send(config, body, signal, preview, activity) {
+      showStats({});
+      const result = await call({
+        type: "complete", body, thinking: config.miniThinking, effort: config.miniEffort,
+        interval: config.miniStreamSeconds, timeout: config.modelTimeout,
+      }, signal, part => {
+        activity?.();
+        if (part.stats) showStats(part.stats);
+        if (part.thinking) preview?.(part.thinking, true, part.thinkingMs);
+        if (part.content) preview?.(part.content, false, part.thinkingMs);
+      });
+      showStats(generationStats(result.timings));
+      return result;
+    },
   };
 }

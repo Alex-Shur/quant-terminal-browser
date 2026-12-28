@@ -9,6 +9,8 @@ const tarkhRepo = "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobil
   "1dfb1378a539a4fe04ba398031af69d99e8419a2/";
 const neutrinoRepo = "https://huggingface.co/shurenberg23/Neutrino-2-GGUF/resolve/" +
   "e46a18d06103b83a066ded3bcf13d3b03342f135/";
+const e2b = gguf.E2B.name + "-Q4_K_M";
+const [e2bWeights, e2bProjector] = ggufFiles("E2B", true);
 const gemma = gguf.E4B.name + "-Q4_K_M";
 const [gemmaWeights, projector] = ggufFiles("E4B", true);
 const xylolabs = "https://huggingface.co/Xylolabs/MiniCPM5-15B-A2.5B-GGUF/resolve/" +
@@ -53,6 +55,7 @@ export const browserModels = {
   },
   [neutrino]: {
     url: neutrinoRepo + neutrino + ".gguf",
+    efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
     label: "Neutrino 2", thinking: true, effort: "medium", size: 5230669216, rating: 4,
     category: ["Multimodal", "Мультимодальная"],
     description: ["Five correct test quotes with medium reasoning. Enable Images to use Q8 or BF16.",
@@ -64,18 +67,30 @@ export const browserModels = {
     kvCache: "q8_0",
     defaultVision: false,
   },
+  [e2b]: {
+    label: "Gemma 4 E2B",
+    thinking: true,
+    ...e2bWeights,
+    projector: e2bProjector,
+    rating: 3.8,
+    category: ["Compact multimodal", "Компактная мультимодальная"],
+    description: [
+      "Smaller than E4B. Enable images to analyse screenshots with the E2B vision projector.",
+      "Компактнее E4B. Для анализа снимков экрана включите изображения и используйте модуль Vision для E2B.",
+    ],
+  },
   [nanbeige]: {
     label: "Nanbeige4.3 Q6_K", thinking: true, rating: 3.5, kvCache: "q4_0",
     category: ["Compact", "Компактная"],
-    description: ["Smallest download. Retrieved the test quote five times out of five. Russian phrasing can be awkward.",
-      "Самый маленький файл. Получила котировку во всех пяти тестах. Иногда ошибается в русских формулировках."],
+    description: ["Retrieved the test quote five times out of five. Russian phrasing can be awkward.",
+      "Получила котировку во всех пяти тестах. Иногда ошибается в русских формулировках."],
     url: "https://huggingface.co/Nanbeige/Nanbeige4.3-3B-GGUF/resolve/" +
       "fe50591c889c2beeb957f0bc39a9bec23783846f/" + nanbeige + ".gguf",
     size: 3722832480,
   },
 };
 export const miniWeights = browserModels[miniId];
-export const miniDefaults = { miniModel: miniId, miniSource: "hf", miniContextK: 64, miniKVCache: "auto", miniMaxTokens: 8192, miniOutputOverride: null, miniVision: true, miniProjector: "Q8_0", miniThinking: null };
+export const miniDefaults = { miniModel: miniId, miniSource: "hf", miniContextK: 64, miniKVCache: "auto", miniMaxTokens: 8192, miniOutputOverride: null, miniVision: true, miniProjector: "Q8_0", miniThinking: null, miniStreamSeconds: 3, miniEffort: "" };
 
 // Bytes per 32 values, including the scale for each quantized block.
 const kvBlockBytes = { f16: 64, q8_0: 34, q4_0: 18 };
@@ -91,6 +106,7 @@ export function kvCacheMiB(id, contextK, choice) {
   // The fixed terms include the sliding window and the padded microbatch.
   let fp16;
   if (id === neutrino) fp16 = 32 * contextK + 200;
+  else if (id === e2b) fp16 = 6 * contextK + 12;
   else if (id === gemma) fp16 = 16 * contextK + 40;
   else if (id === nanbeige) fp16 = 176 * contextK;
   else fp16 = 28 * contextK; // MiniCPM5 and Tarkh
@@ -105,6 +121,7 @@ const baseVramMiB = {
   [tarkh]: 4720,
   [tarkh + "-L"]: 6350,
   [gemma]: 3300,
+  [e2b]: 1710,
   [nanbeige]: 3910,
 };
 
@@ -143,9 +160,15 @@ export function browserProfile(id, data) {
   const entry = browserModels[miniModel];
   const maxK = entry.maxContextK ?? 128;
   const thinking = data?.miniThinking;
+  const interval = data?.miniStreamSeconds;
+  const miniStreamSeconds = ["0", "1", "3", "5"].includes(String(interval)) ? Number(interval) : miniDefaults.miniStreamSeconds;
   const miniContextK = [8, 16, 32, 64, maxK].includes(+data?.miniContextK)
     ? +data.miniContextK : miniDefaults.miniContextK;
-  const miniThinking = thinking == null ? !!entry.thinking : String(thinking) === "true";
+  const enabled = thinking == null ? !!entry.thinking : String(thinking) === "true";
+  const miniEffort = entry.efforts
+    ? (entry.efforts.includes(data?.miniEffort) ? data.miniEffort : enabled ? entry.effort : "none")
+    : "";
+  const miniThinking = entry.efforts ? miniEffort !== "none" : enabled;
   // Older profiles only stored the effective limit. Migrate the former defaults to auto.
   const legacy = +data?.miniMaxTokens;
   const previousDefault = miniContextK === 8 ? 2048 : miniDefaults.miniMaxTokens;
@@ -154,7 +177,8 @@ export function browserProfile(id, data) {
   return {
     miniModel, miniContextK,
     miniKVCache: cacheChoice(data?.miniKVCache),
-    miniThinking, miniOutputOverride,
+    miniStreamSeconds,
+    miniThinking, miniEffort, miniOutputOverride,
     miniVision: !!entry.projector && String(data?.miniVision ?? entry.defaultVision ?? miniDefaults.miniVision) === "true",
     miniProjector: entry.alternateProjector && data?.miniProjector === "BF16" ? "BF16" : miniDefaults.miniProjector,
     miniSource: data?.miniSource === "file" ? "file" : miniDefaults.miniSource,
@@ -205,7 +229,7 @@ function contentPart(part) {
   return { type: "image", data: Uint8Array.from(bytes, c => c.charCodeAt(0)).buffer };
 }
 
-export function miniRequest({ messages, tools, max_tokens }, model = miniId, vision = false, thinking = !!browserModels[model].thinking) {
+export function miniRequest({ messages, tools, max_tokens }, model = miniId, vision = false, thinking = !!browserModels[model].thinking, effort = browserModels[model].effort) {
   const images = vision && !!browserModels[model].projector;
   return {
     messages: messages.map(({ role, content, tool_calls, tool_call_id }) => ({
@@ -220,10 +244,10 @@ export function miniRequest({ messages, tools, max_tokens }, model = miniId, vis
     max_tokens,
     stream: false,
     // Within a tool loop the next prompt repeats the tool schemas and the chart snapshot.
-    cache_prompt: !images,
+    cache_prompt: true,
     chat_template_kwargs: {
       enable_thinking: thinking,
-      ...(thinking && browserModels[model].effort && { reasoning_effort: browserModels[model].effort }),
+      ...(browserModels[model].efforts && { reasoning_effort: thinking ? effort : "none" }),
       ...(model === nanbeige && { tool_call_format: "xml" }),
     },
     ...sampling(model, thinking, !!tools?.length),
@@ -233,7 +257,7 @@ export function miniRequest({ messages, tools, max_tokens }, model = miniId, vis
 function sampling(model, thinking, tools) {
   if (model === neutrino) return {};
   if (model === nanbeige) return { temperature: tools ? 1 : 0.6, top_p: 0.95 };
-  if (model === gemma) return { temperature: 1, top_p: 0.95, top_k: 64 };
+  if (model === gemma || model === e2b) return { temperature: 1, top_p: 0.95, top_k: 64 };
   return thinking
     ? { temperature: 1, top_p: 0.95, min_p: 0, ...(model === iq3 && { repeat_penalty: 1.05 }) }
     : { temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0, presence_penalty: 1.5, repeat_penalty: 1 };

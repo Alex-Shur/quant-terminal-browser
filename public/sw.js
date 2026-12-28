@@ -1,7 +1,7 @@
 // Only same-project application assets. Never intercept external market data or proxies.
 const scope = self.registration.scope;
 const prefix = "qt-shell:" + scope + ":";
-const version = prefix + "175";
+const version = prefix + "183";
 const assets = [
   "LICENSE",
   "LICENSE.ru.md",
@@ -52,6 +52,7 @@ const assets = [
   "index.html",
   "js/api.js",
   "js/ai/agent.js",
+  "js/ai/tool-router.js",
   "js/ai/help.js",
   "js/ai/responses.js",
   "js/ai/chatgpt.js",
@@ -60,6 +61,7 @@ const assets = [
   "js/ai/minicpm.js",
   "js/ai/minicpm-model.js",
   "js/ai/minicpm-worker.js",
+  "js/ai/generation.js",
   "gemma/models.js",
   "gemma/wllama.js",
   "js/ai/model-url.js",
@@ -68,6 +70,7 @@ const assets = [
   "js/ai/markdown.js",
   "js/ai/market.js",
   "js/ai/stream.js",
+  "js/ai/thinking.js",
   "js/ai/compact.js",
   "js/ai/copy.js",
   "js/ai/chat-export.js",
@@ -78,6 +81,8 @@ const assets = [
   "js/ai/indicator-context.js",
   "js/ai/drafts.js",
   "js/ai/panel.js",
+  "js/ai/artifacts.js",
+  "js/ai/artifact-frame.html",
   "js/ai/prompts.js",
   "js/ai/registry.js",
   "js/ai/research.js",

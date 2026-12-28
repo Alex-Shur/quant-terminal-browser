@@ -154,8 +154,10 @@ function serveStatic(res, baseDir, rel) {
       "Content-Type": MIME[path.extname(file)] || "application/octet-stream",
       // Only the app's own script files run: text that slips into the page as HTML can't execute.
       ...(path.extname(file) === ".html" ? {
-        // Only the isolated worker host has its own script policy (see its CSP meta tag).
-        "Content-Security-Policy": file === path.join(PUBLIC, "js/ai/sandbox-frame.html")
+        // Dedicated sandbox policies apply only to these isolated frame documents.
+        "Content-Security-Policy": file === path.join(PUBLIC, "js/ai/artifact-frame.html")
+          ? "sandbox allow-scripts; frame-ancestors 'self'; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
+          : file === path.join(PUBLIC, "js/ai/sandbox-frame.html")
           ? "sandbox allow-scripts; frame-ancestors 'self'; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:"
           : CSP,
       } : {}),

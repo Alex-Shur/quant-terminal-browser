@@ -42,6 +42,7 @@ test("chat export keeps early messages, snapshots pending calls in order and emb
   const log = chatTranscript();
   const date = new Date("2026-01-02T03:04:05Z");
   log.message("user", "**First**");
+  log.message("thinking", "internal notes");
   for (let i = 0; i < 120; i++) log.message("reply", "Message " + i);
   const finish = log.tool({ name: "run_python", origin: "AI", args: { code: 'print("```")' } });
   log.tool({ name: "other", origin: "WebMCP", args: {} })({ error: "Denied" }, true);
@@ -52,7 +53,7 @@ test("chat export keeps early messages, snapshots pending calls in order and emb
   assert.ok(md.includes('````python\nprint("```")\n````'));
   assert.match(md, /output[\s\S]*!\[Chart\]\[qt-plot-1\][\s\S]*\*\*Error\*\*[\s\S]*Denied/);
   assert.ok(md.includes("[qt-plot-1]: data:image/png;base64,AAAA"));
-  assert.doesNotMatch(md, /In progress|Still writing/);
+  assert.doesNotMatch(md, /In progress|Still writing|internal notes/);
   const late = log.tool({ name: "late", origin: "WebMCP", args: {} });
   log.clear();
   late({ content: "stale" });
@@ -700,7 +701,7 @@ test("both model protocols retain complete single and multi-timeframe results be
     };
     await runAgent({
       config: { protocol, mode: "analyst", model: "test" },
-      history: [], tools, signal: new AbortController().signal, send,
+      history: [{ role: "user", content: "Compare candles on 1m and 1h" }], tools, signal: new AbortController().signal, send,
     });
     const messages = requests[1].messages;
     const replies = anthropic ? messages.at(-1).content : messages.slice(-2);
@@ -1351,7 +1352,7 @@ test("OpenAI and Anthropic do not advertise or dispatch disabled tools", async (
     };
     await runAgent({
       config: { protocol, mode: "analyst", model: "test" },
-      tools, history: [], signal: new AbortController().signal, send,
+      tools, history: [{ role: "user", content: "Search the web" }], signal: new AbortController().signal, send,
     });
     assert.equal(attempts, 0);
     assert.match(JSON.stringify(requests[1].messages), /Tool unavailable/);
@@ -1378,7 +1379,7 @@ test("Python graphs follow the model image setting and never enter tool text", a
       const requests = [];
       await runAgent({
         config: { protocol, mode: "analyst", model: "test", supportsImages },
-        tools, history: [], signal: new AbortController().signal,
+        tools, history: [{ role: "user", content: "Plot with Python" }], signal: new AbortController().signal,
         send: async (_, body) => {
           requests.push(body);
           const first = requests.length === 1;
@@ -1662,8 +1663,11 @@ test("each built-in example selects the least mode exposing its tools", () => {
 test("the prompt collection persists only edits and keeps disabled entries available to the editor", () => {
   const groups = readCollection();
   assert.deepEqual(collectionEdits(groups), []);
-  assert.equal(groups.length, 9);
-  assert.equal(groups.flatMap(g => g.items).length, 55);
+  assert.equal(groups.length, 10);
+  assert.equal(groups.flatMap(g => g.items).length, 65);
+  const artifacts = groups.find(g => g.id === "artifacts");
+  assert.equal(new Set(artifacts.items.map(item => item.id)).size, 10);
+  assert.equal(artifacts.items.filter(item => item.mode === "bonds").length, 2);
   const python = groups.find(g => g.id === "python");
   assert.equal(new Set(python.items.map(item => item.id)).size, 10);
   for (const item of python.items) {
@@ -1685,7 +1689,7 @@ test("the prompt collection persists only edits and keeps disabled entries avail
   assert.equal(restored[0].items.at(-1).original, null);
   assert.equal(restored.at(-1).title, "Empty");
   const visible = visibleGroups(edits);
-  assert.equal(visible.length, 8);
+  assert.equal(visible.length, 9);
   assert.equal(visible[0].items[0].text, "Changed\nMore");
   assert.equal(visible[0].items[0].mode, "agent");
   assert.equal(visible[0].items.at(-1).text, "My prompt");
@@ -2412,7 +2416,7 @@ test("WebGPU migrates old output defaults and preserves explicit limits across m
     const config = activeModel({ provider: "browser", miniModel: id, miniContextK });
     assert.equal(config.maxTokens, expected);
     assert.ok(config.maxTokens < miniContextK * 1024);
-    assert.equal(activeModel({ ...config, miniThinking: false }).maxTokens, Math.min(8192, expected));
+    assert.equal(activeModel({ ...config, miniEffort: "none" }).maxTokens, Math.min(8192, expected));
   }
   const short = browserProfile(id, { miniOutputOverride: 32768, miniContextK: 8 });
   assert.equal(short.miniMaxTokens, 2048);
@@ -2455,6 +2459,7 @@ test("WebGPU KV memory estimates account for the context and sliding windows", a
   assert.equal(kvCacheMiB(neo, 64, "q4_0"), 632.25);
   assert.equal(kvCacheMiB(neo, 8, "f16"), 456);
   assert.equal(kvCacheMiB(gemma, 64), 1064);
+  assert.equal(kvCacheMiB("gemma-4-E2B-it-Q4_K_M", 64), 396);
   assert.equal(kvCacheMiB(gemma, 32, "q8_0"), 293.25);
 });
 
@@ -2468,6 +2473,7 @@ test("WebGPU VRAM includes weights, working buffers, KV cache and optional visio
     "MiniCPM5-15B-A2.5B-Tarkh-v2": 5668,
     "MiniCPM5-15B-A2.5B-Tarkh-v2-L": 7289,
     [gemma]: 4365,
+    "gemma-4-E2B-it-Q4_K_M": 2105,
     [neo]: 7869,
     "Nanbeige4.3-3B-Q6_K": 7078,
   };
@@ -2491,12 +2497,13 @@ test("WebGPU VRAM includes weights, working buffers, KV cache and optional visio
 });
 
 test("WebGPU catalog keeps model-specific limits, sampling and tool templates", async () => {
-  const { activeModel, browserModels, browserProfiles, miniRequest } =
+  const { activeModel, browserModels, browserProfile, browserProfiles, miniRequest } =
     await import("../public/js/ai/minicpm-model.js");
   const sizes = {
     "MiniCPM5-15B-A2.5B-MIX-Q4_K_M": 9617339712, "MiniCPM5-15B-A2.5B-MIX-IQ3_XS": 6560175424,
     "Nanbeige4.3-3B-Q6_K": 3722832480,
     "gemma-4-E4B-it-Q4_K_M": 4977171584,
+    "gemma-4-E2B-it-Q4_K_M": 3106738272,
     "neutrino-2-packed": 5230669216,
     "MiniCPM5-15B-A2.5B-Tarkh-v2": 4342055296,
     "MiniCPM5-15B-A2.5B-Tarkh-v2-L": 6068018048,
@@ -2537,7 +2544,16 @@ test("WebGPU catalog keeps model-specific limits, sampling and tool templates", 
       assert.equal(config.supportsImages, false);
       assert.equal(activeModel({ provider: "browser", miniModel, miniVision: true }).supportsImages, true);
       assert.deepEqual(body.chat_template_kwargs, { enable_thinking: true, reasoning_effort: "medium" });
-      assert.deepEqual(toggled.chat_template_kwargs, { enable_thinking: false });
+      assert.deepEqual(toggled.chat_template_kwargs, { enable_thinking: false, reasoning_effort: "none" });
+      assert.equal(browserProfile(miniModel, { miniThinking: false }).miniEffort, "none");
+      assert.equal(browserProfile(miniModel, { miniThinking: true }).miniEffort, "medium");
+      assert.equal(browserProfile(miniModel, { miniEffort: "invalid" }).miniEffort, "medium");
+      for (const level of ["none", "minimal", "low", "medium", "high", "xhigh", "max"]) {
+        const profile = activeModel({ ...config, miniEffort: level });
+        assert.equal(profile.maxTokens, level === "none" ? 8192 : 16384);
+        const req = miniRequest({ messages: [] }, miniModel, true, profile.miniThinking, profile.miniEffort);
+        assert.deepEqual(req.chat_template_kwargs, { enable_thinking: level !== "none", reasoning_effort: level });
+      }
       assert.equal(body.temperature, undefined);
     }
     if (miniModel.startsWith("gemma"))
@@ -2560,16 +2576,17 @@ test("WebGPU catalog keeps model-specific limits, sampling and tool templates", 
   assert.equal(activeModel({ provider: "browser", miniModel: removed }).model, "MiniCPM5-15B-A2.5B-MIX-Q4_K_M");
 });
 
-test("Gemma 4 E4B uses mmproj and binary chart images only when vision is on", async () => {
+for (const variant of ["E2B", "E4B"]) test(`Gemma 4 ${variant} uses mmproj and binary chart images only when vision is on`, async () => {
   const { activeModel, browserWeights, miniRequest } = await import("../public/js/ai/minicpm-model.js");
-  const settings = { provider: "browser", miniModel: "gemma-4-E4B-it-Q4_K_M", mode: "analyst" };
+  const settings = { provider: "browser", miniModel: `gemma-4-${variant}-it-Q4_K_M`, mode: "analyst" };
   assert.equal(activeModel(settings).supportsImages, true);
   for (const miniVision of [true, false]) {
     const config = activeModel({ ...settings, miniVision: String(miniVision) });
     const files = browserWeights(config.model, config.miniVision);
     assert.equal(files.length, miniVision ? 2 : 1);
     if (miniVision) {
-      assert.equal(files[1].size, 990372672);
+      assert.equal(files[1].size, variant === "E2B" ? 985654080 : 990372672);
+      assert.ok(files[1].url.includes(`gemma-4-${variant}-it-GGUF/`));
       assert.ok(files[1].url.endsWith("/mmproj-F16.gguf"));
     }
     const { tools } = fixture();
@@ -2581,6 +2598,7 @@ test("Gemma 4 E4B uses mmproj and binary chart images only when vision is on", a
     await runAgent({ config, tools, history: [], signal: new AbortController().signal,
       send: async (_, body) => {
         const request = miniRequest(body, config.model, config.miniVision);
+        assert.equal(request.cache_prompt, true);
         assert.equal(request.max_tokens, 16384);
         assert.equal(request.tools.some(t => t.function.name === "capture_chart"), miniVision);
         if (++turns === 1 && miniVision)
@@ -2960,4 +2978,138 @@ test("bond calendar groups by date and currency, counts all accounts and keeps u
   const plan=calc({settlements:new Map([["A/B","2026-07-02"]])});
   assert.equal(plan.rows[1].coupons,0);
   assert.equal(plan.rows[1].principal,0);
+});
+
+test("hybrid routing loads only allowed groups on the next step, full mode keeps the catalog", async () => {
+  for (const protocol of ["openai", "anthropic"]) {
+    const { tools } = fixture();
+    tools.setEnabled("web_fetch", false);
+    const executed = [];
+    tools.execute = async name => { executed.push(name); return { ok: true }; };
+    const run = async (toolRouter, content, batches = []) => {
+      const requests = [];
+      await runAgent({
+        config: { protocol, mode: "analyst", model: "test", toolRouter },
+        tools, history: [{ role: "user", content }], signal: new AbortController().signal,
+        send: async (_, body) => {
+          const calls = batches[requests.length];
+          requests.push(body.tools.map(t => t.name ?? t.function.name));
+          if (protocol === "anthropic") return { content: calls
+            ? calls.map(([name, input], i) => ({ type: "tool_use", name, input, id: "c" + requests.length + i }))
+            : [{ type: "text", text: "ok" }] };
+          return { choices: [{ message: calls ? { tool_calls: calls.map(([name, input], i) =>
+            ({ id: "c" + requests.length + i, function: { name, arguments: JSON.stringify(input) } })) } : {content:"ok"} }] };
+        },
+      });
+      return requests;
+    };
+    const [initial, invalid, loaded] = await run(undefined, "Привет", [
+      [["load_tools", { groups: ["web", "drawings"] }]],
+      [["load_tools", { groups: ["web"] }], ["web_search", {}]],
+      [["web_search", {}]],
+    ]);
+    assert.ok(initial.includes("load_tools") && !initial.includes("web_search"));
+    assert.deepEqual(invalid, initial);
+    assert.ok(loaded.includes("web_search") && !loaded.includes("web_fetch"));
+    assert.deepEqual(executed, ["web_search"]);
+    const [local] = await run("hybrid", "Сравни свечи 5m и 1h");
+    assert.ok(local.includes("get_multi_timeframe") && !local.includes("web_search"));
+    const [all] = await run("all", "Привет");
+    assert.ok(all.includes("web_search") && !all.includes("load_tools") && all.length > initial.length);
+  }
+});
+
+test("WebGPU batches thoughts and text and assembles tool calls before execution", async () => {
+  const { generate } = await import("../public/js/ai/generation.js");
+  const { browserProfile, miniId } = await import("../public/js/ai/minicpm-model.js");
+  assert.equal(browserProfile(miniId).miniStreamSeconds, 3);
+  for (const n of [0, 1, 3, 5])
+    assert.equal(browserProfile(miniId, { miniStreamSeconds: String(n) }).miniStreamSeconds, n);
+  const batches = [];
+  const runtime = {
+    async createChatCompletion({ stream, onData }) {
+      if (!stream) return { direct: true };
+      const send = (delta, finish_reason) => onData({ choices: [{ delta, finish_reason }] });
+      send({ reasoning_content: "think" });
+      send({ content: "a" });
+      send({ content: "b" });
+      send({ tool_calls: [{ index: 0, id: "call", function: { name: "test", arguments: "{" } }] });
+      send({ tool_calls: [{ index: 0, function: { arguments: "}" } }] }, "tool_calls");
+      onData({ usage: { completion_tokens: 5 }, timings: { predicted_n: 5 } });
+    },
+  };
+  const signal = new AbortController().signal;
+  const reply = await generate(runtime, {}, 5, batch => batches.push(batch), signal);
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0].thinking, "think");
+  assert.equal(batches[0].content, "ab");
+  assert.equal(reply.choices[0].message.tool_calls[0].function.arguments, "{}");
+  assert.equal(reply.timings.predicted_n, 5);
+  assert.equal(reply.usage.completion_tokens, 5);
+  assert.deepEqual(await generate(runtime, {}, 0, null, signal), { direct: true });
+  await assert.rejects(generate({ createChatCompletion() {} }, {}, 1, null, signal), /Incomplete/);
+});
+
+test("Model timeout allows an active stream longer than the idle limit", async () => {
+  const { timedGeneration } = await import("../public/js/ai/stream.js");
+  const { guardSettings } = await import("../public/js/ai/guard.js");
+  assert.equal(guardSettings({ modelTimeout: 21600 }).modelTimeout, 21600);
+  const result = await timedGeneration(new AbortController().signal, 0.2, async (signal, activity) => {
+    for (let i = 0; i < 5; i++) {
+      await new Promise(resolve => setTimeout(resolve, 55));
+      signal.throwIfAborted();
+      activity();
+    }
+    return "done";
+  });
+  assert.equal(result, "done");
+});
+
+test("WebGPU flushes on the chosen cadence and delivers the final partial batch", async (t) => {
+  const { generate } = await import("../public/js/ai/generation.js");
+  let time = 0;
+  t.mock.method(performance, "now", () => time);
+  for (const interval of [1, 3, 5]) {
+    const batches = [];
+    const engine = {
+      async createChatCompletion({ onData }) {
+        for (let i = 1; i <= 11; i++) {
+          time += 500;
+          onData({ choices: [{ delta: { content: "x" }, finish_reason: i === 11 ? "stop" : null }] });
+        }
+      },
+    };
+    const result = await generate(engine, {}, interval, part => batches.push(part.content), new AbortController().signal);
+    assert.equal(batches.length, Math.ceil(5.5 / interval));
+    assert.equal(batches[0].length, interval * 2);
+    assert.equal(batches.join(""), result.choices[0].message.content);
+  }
+});
+
+test("WebGPU reports live timings with existing thought and text batches, then uses final timings", async (t) => {
+  const { generate, generationStats } = await import("../public/js/ai/generation.js");
+  let time = 0;
+  t.mock.method(performance, "now", () => time);
+  const batches = [];
+  const runtime = {
+    async createChatCompletion({ timings_per_token, onData }) {
+      assert.equal(timings_per_token, true);
+      for (const ms of [100, 3000, 6000, 6500]) {
+        time = ms;
+        onData({
+          choices: [{ delta: ms <= 3000 ? { reasoning_content: "a" } : { content: "b" },
+            finish_reason: ms === 6500 ? "stop" : null }],
+          timings: { prompt_n: 25, cache_n: 75, prompt_ms: 100, predicted_per_second: ms / 100 },
+        });
+      }
+    },
+  };
+  const result = await generate(runtime, {}, 3, batch => batches.push(batch), new AbortController().signal);
+  assert.equal(batches.length, 3);
+  assert.equal(batches[0].thinking, "aa");
+  assert.equal(batches[0].stats.pp, 250);
+  assert.equal(batches[0].stats.cache, 75);
+  assert.equal(batches[0].stats.tg, 30);
+  assert.equal(batches[1].stats.tg, 60);
+  assert.equal(generationStats(result.timings).tg, 65);
 });

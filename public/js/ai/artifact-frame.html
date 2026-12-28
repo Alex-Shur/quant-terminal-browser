@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; worker-src 'none'">
+<script>
+  "use strict";
+  if (parent !== window && window.origin === "null") {
+    window.addEventListener("message", function initialize({ source, origin, data }) {
+      if (source !== parent || origin !== new URL(location.href).origin ||
+          data?.type !== "dm-artifact" || typeof data.source !== "string") return;
+      window.removeEventListener("message", initialize);
+      // Parse as a fresh document only in this opaque, unprivileged frame.
+      // Keep native script ordering and DOMContentLoaded for self-contained apps.
+      const policy = document.querySelector("meta[http-equiv]").outerHTML;
+      document.open();
+      document.write('<!doctype html><meta charset="utf-8">' + policy +
+        '<style>body{font:14px system-ui;color:#172131;background:white}svg,canvas{max-width:100%}</style>' +
+        data.source);
+      document.close();
+
+      // Without a viewBox an auto-sized SVG defaults to 150px high, even
+      // when the plotted data extends well below it. Fit only clipped plots
+      // in the preview, leaving sized SVGs, icons and downloaded source alone.
+      function fitPlots() {
+        for (const svg of document.querySelectorAll("svg:not([viewBox]):not([height]):not([width])")) {
+          if (svg.ownerSVGElement || !svg.clientWidth || !svg.clientHeight ||
+              !svg.querySelector("text") || !svg.querySelector("path,rect,line,polyline,circle")) continue;
+          const box = svg.getBBox();
+          const right = box.x + box.width, bottom = box.y + box.height;
+          if (!box.width || !box.height || (right <= svg.clientWidth && bottom <= svg.clientHeight)) continue;
+          const x = Math.min(0, box.x - 8), y = Math.min(0, box.y - 8);
+          svg.setAttribute("viewBox", [x, y, right - x + 12, bottom - y + 12].join(" "));
+        }
+      }
+      requestAnimationFrame(fitPlots);
+      window.addEventListener("resize", fitPlots);
+    });
+  }
+</script>

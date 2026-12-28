@@ -36,6 +36,7 @@ export function chatTranscript(entries = []) {
     const parts = ["# Quant Terminal · " + tr("Trading Buddy", "Напарник"), date.toISOString()];
     const images = [];
     for (const entry of entries) {
+      if (entry.role === "thinking") continue;
       if (entry.role) {
         parts.push("## " + headings[entry.role], entry.text);
         continue;

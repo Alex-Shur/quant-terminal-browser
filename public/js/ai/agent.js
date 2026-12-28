@@ -1,3 +1,4 @@
+import { routeTools } from "./tool-router.js";
 import { onPages, enabled, bridgeURL, bridgeHeaders } from "../../browser/pages.js";
 /**
  * Copyright 2026 Google LLC
@@ -73,7 +74,7 @@ export function modelRoute(config, body) {
   return { url: local ? bridgeURL("ai", "./__llm/v1/") + path : base + "/" + path, local, origin };
 }
 
-export async function request(config, body, signal, receive) {
+export async function request(config, body, signal, receive, activity) {
   const { url, local, origin } = modelRoute(config, body);
   const oauth = config.provider === "chatgpt";
   if (oauth && body) body = responsesBody(body);
@@ -110,9 +111,9 @@ export async function request(config, body, signal, receive) {
   });
   // Some Responses streams arrive labelled application/json by the relay.
   // Keep the model list and non-2xx errors on the regular JSON path.
-  if (res.ok && oauth && body) return readResponses(res.body, receive);
+  if (res.ok && oauth && body) return readResponses(res.body, receive, activity);
   if (res.ok && body?.stream && res.headers.get("content-type")?.includes("text/event-stream"))
-    return readModelStream(res.body, config.protocol === "anthropic", receive);
+    return readModelStream(res.body, config.protocol === "anthropic", receive, activity);
   const result = await res.json().catch(() => null);
   if (oauth && res.status === 429)
     throw generationError(tr("ChatGPT usage limit reached. Check the plan and app limits under Manage usage.",
@@ -127,7 +128,7 @@ export async function request(config, body, signal, receive) {
 }
 
 // Keep the original assistant blocks for the next Messages request, including
-// signed thinking blocks. Only final text enters the transcript.
+// signed thinking blocks. Only final text enters the conversation history.
 function anthropicBody(body) {
   const messages = [];
   for (const item of body.messages.slice(1)) {
@@ -286,8 +287,8 @@ export async function summarize({ config, source, maxTokens, signal, send = requ
   };
   const anthropic = config.protocol === "anthropic";
   signal.throwIfAborted();
-  const result = await timedGeneration(signal, guardSettings(config).modelTimeout, (attempt) =>
-    send(config, anthropic ? anthropicBody(body) : body, attempt),
+  const result = await timedGeneration(signal, guardSettings(config).modelTimeout, (attempt, activity) =>
+    send(config, anthropic ? anthropicBody(body) : body, attempt, undefined, activity),
   );
   signal.throwIfAborted();
   const reason = anthropic ? result?.stop_reason : result?.choices?.[0]?.finish_reason;
@@ -324,10 +325,12 @@ export async function runAgent({
   signal,
   send = request,
   progress = () => {},
+  onRoute = () => {},
   recoveredResults = [],
   callProgress = () => {},
   confirmMoreCalls,
   preview = () => {},
+  trace,
   notice = () => {},
 }) {
   const {
@@ -349,12 +352,22 @@ export async function runAgent({
   check(reasoning === "server" || allowedReasoning(config).includes(reasoning), "Invalid reasoning level");
   const anthropic = protocol === "anthropic";
   check(model.trim(), "Choose a model");
-  const specs = modelTools(tools, mode, config).map(functionSpec);
-  const available = new Set(specs.map((t) => t.function.name));
+  const catalog = modelTools(tools, mode, config);
+  const available = new Set(catalog.map(t => t.name));
+  const router = routeTools(catalog, config.toolRouter, history.at(-1)?.content);
   const canCapture = available.has("capture_chart");
   const fence = "data_" + randomId();
   const role = rolePrompts(config.rolePrompts)[mode] || roleDefault(mode);
-  const system = role + (role === roleDefault(mode) ? " " : "\n\n") + automaticInstructions(available, config, fence);
+  let specs, exposed, system;
+  function refreshTools() {
+    specs = router.list().map(functionSpec);
+    exposed = new Set(specs.map(t => t.function.name));
+    exposed.delete("load_tools");
+    onRoute([...exposed]);
+    system = role + (role === roleDefault(mode) ? " " : "\n\n") + automaticInstructions(exposed, config, fence) +
+      (router.load ? " Before reporting a missing capability, check load_tools and request relevant groups. Only use tools after their schemas appear." : "");
+  }
+  refreshTools();
   // Keep the latest prompt and trim only complete earlier turns.
   const warnIndicators = indicatorWarnings(notice);
   let prompt = history.at(-1);
@@ -433,6 +446,7 @@ export async function runAgent({
     }
     return true;
   }
+  let warning = "";
   function warn(kind) {
     if (warned)
       throw new Error(
@@ -442,18 +456,13 @@ export async function runAgent({
     notice(
       reasons[kind] + tr(". Asking the model to change approach.", ". Прошу модель изменить подход."),
     );
-    messages[0] = {
-      role: "system",
-      content:
-        system +
-        " Loop detected (" +
-        kind +
-        "). Change approach now. Do not repeat previous actions, errors or text. Give a concise final answer from available results if possible.",
-    };
+    warning = " Loop detected (" + kind +
+      "). Change approach now. Do not repeat previous actions, errors or text. Give a concise final answer from available results if possible.";
   }
   for (;;) {
     signal.throwIfAborted();
     progress();
+    messages[0] = { role: "system", content: system + warning };
     const body = {
       model,
       messages: finalizing ? [{
@@ -474,16 +483,17 @@ export async function runAgent({
       msg,
       streamed = false;
     try {
-      const receive = (chunk, hidden = false) => {
+      const receive = (chunk, hidden = false, elapsed) => {
         streamed = true;
+        trace?.chunk(chunk, hidden, elapsed);
         if (hidden) thinking(chunk);
         else {
           text(chunk);
           preview(chunk);
         }
       };
-      response = await timedGeneration(signal, settings.modelTimeout, (attempt) =>
-        send(config, anthropic ? anthropicBody(body) : body, attempt, receive),
+      response = await timedGeneration(signal, settings.modelTimeout, (attempt, activity) =>
+        send(config, anthropic ? anthropicBody(body) : body, attempt, receive, activity),
       );
       signal.throwIfAborted();
       msg = anthropic ? fromAnthropic(response) : response?.choices?.[0]?.message;
@@ -513,6 +523,7 @@ export async function runAgent({
           throw new LoopError("previous");
       }
     } catch (error) {
+      trace?.discard();
       signal.throwIfAborted();
       preview(null);
       if (error instanceof LoopError) {
@@ -536,6 +547,7 @@ export async function runAgent({
       await retryDelay(500 * 2 ** (retries - 1), signal);
       continue;
     }
+    trace?.finish(msg);
     const usage = response?.usage;
     if (usage)
       progress(
@@ -600,8 +612,13 @@ export async function runAgent({
             name !== "capture_chart" || canCapture,
             "Chart images unavailable. Use candle data instead.",
           );
-          check(available.has(name), "Tool unavailable: " + name);
-          output = await tools.execute(name, JSON.parse(args), { signal, mode });
+          if (router.load && name === "load_tools") {
+            output = router.load(JSON.parse(args));
+          } else {
+            check(available.has(name), "Tool unavailable: " + name);
+            check(exposed.has(name), "Request the group via load_tools first: " + name);
+            output = await tools.execute(name, JSON.parse(args), { signal, mode });
+          }
           if ((name === "capture_chart" || name === "run_python") && output.image) {
             const { image: url, ...result } = output;
             const attached = (config.supportsImages ?? defaultSupportsImages) === true;
@@ -630,6 +647,8 @@ export async function runAgent({
         ...(image ? { image } : {}),
       });
     }
+    // Never authorize a speculative call in the same batch as load_tools.
+    if (router.load && calls.some(call => call.function.name === "load_tools")) refreshTools();
     // If approval is possible, let the model finish normally at the exact
     // limit. Ask only when it actually requests another batch.
     if (used === limit && (!confirmMoreCalls || limit === maxSteps)) finalize();

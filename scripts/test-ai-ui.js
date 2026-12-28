@@ -458,7 +458,7 @@ export async function checkAssistant(page) {
       .evaluateAll((options) => options.map((o) => o.value)),
     ["server", "low", "medium", "high", "xhigh", "max"],
   );
-  assert.equal(await page.locator("#aiConfig .ai-help").count(), 58);
+  assert.equal(await page.locator("#aiConfig .ai-help").count(), 62);
   const provider = page.locator("#ai-provider");
   assert.equal(await provider.inputValue(), "local");
   assert.equal(await provider.locator("option").count(), 11);
@@ -597,26 +597,27 @@ export async function checkAssistant(page) {
   const download = page.locator("#aiMiniDownload");
   const downloadHelp = page.locator('button[aria-describedby="aiMiniDownload-description"]');
   const downloadTip = page.locator("#aiMiniDownload-description");
+  const e2b = "gemma-4-E2B-it-Q4_K_M";
   const gemmaId = "gemma-4-E4B-it-Q4_K_M";
   const nanId = "Nanbeige4.3-3B-Q6_K", neutrino = "neutrino-2-packed";
   const tarkh = "MiniCPM5-15B-A2.5B-Tarkh-v2";
   const modelNames = ["MiniCPM5-15B-A2.5B-MIX-Q4_K_M", "MiniCPM5-15B-A2.5B-MIX-IQ3_XS",
-    tarkh, tarkh + "-L", gemmaId, neutrino, nanId];
+    tarkh, tarkh + "-L", gemmaId, neutrino, e2b, nanId];
   assert.equal(await modelSelect.inputValue(), modelNames[0]);
   const modelLabels = ["★ 5.0 MiniCPM5 Q4_K_M - 9,62 ГБ", "★ 4.5 MiniCPM5 IQ3_XS - 6,56 ГБ",
     "★ 4.4 Tarkh v2 - 4,34 ГБ", "★ 4.3 Tarkh v2-L - 6,07 ГБ",
-    "★ 4.2 Gemma 4 E4B - 4,98 ГБ", "★ 4.0 Neutrino 2 - 5,23 ГБ", "★ 3.5 Nanbeige4.3 Q6_K - 3,72 ГБ"];
+    "★ 4.2 Gemma 4 E4B - 4,98 ГБ", "★ 4.0 Neutrino 2 - 5,23 ГБ", "★ 3.8 Gemma 4 E2B - 3,11 ГБ", "★ 3.5 Nanbeige4.3 Q6_K - 3,72 ГБ"];
   assert.deepEqual(await modelSelect.locator("option").allTextContents(), modelLabels);
   const thinking = page.locator('[name="miniThinking"]');
   const outputLimit = page.locator('[name="miniMaxTokens"]');
   const descriptions = new Set();
   for (const [i, id] of modelNames.entries()) {
     await modelSelect.selectOption(id);
-    const format = id === gemmaId ? "FP16" : id === nanId ? "Q4_0" : "Q8_0";
+    const format = id === gemmaId || id === e2b ? "FP16" : id === nanId ? "Q4_0" : "Q8_0";
     assert.ok((await kvCache.locator("option:checked").textContent()).startsWith("Auto (" + format + ")"));
     assert.ok((await page.textContent("#aiMiniRating")).startsWith(modelLabels[i].slice(0, 5) + " / 5"));
     descriptions.add(await page.textContent("#aiMiniDescription"));
-    const thinks = [gemmaId, neutrino, nanId].includes(id);
+    const thinks = [gemmaId, neutrino, e2b, nanId].includes(id);
     assert.equal(await thinking.inputValue(), String(thinks));
     assert.equal(await outputLimit.inputValue(), thinks ? "16384" : "8192");
     const url = new URL(await download.getAttribute("href"));
@@ -653,6 +654,15 @@ export async function checkAssistant(page) {
   assert.match(await kvSize.textContent(), /64k ≈ 11\s?264 МиБ/);
   assert.equal(await vram.textContent(), "Требуется VRAM ≈ 14,8 ГиБ");
   await modelSelect.selectOption(neutrino);
+  const effort = page.locator('[name="miniEffort"]');
+  assert.ok(await thinking.isHidden());
+  assert.equal(await effort.inputValue(), "medium");
+  assert.equal(await effort.locator("option").count(), 7);
+  await effort.selectOption("none");
+  assert.equal(await outputLimit.inputValue(), "8192");
+  await effort.selectOption("high");
+  assert.equal(await outputLimit.inputValue(), "16384");
+  assert.match(await page.textContent("#aiMiniMode"), /high/);
   assert.equal(await kvCache.inputValue(), "auto");
   assert.match(await kvSize.textContent(), /64k ≈ 1\s?194,25 МиБ/);
   await kvCache.selectOption("q4_0");
@@ -931,7 +941,7 @@ export async function checkAssistant(page) {
   const newsToggle = page.locator('#aiCatalog [data-tool="get_news"]');
   const lineToggle = page.locator('#aiCatalog [data-tool="draw_trendline"]');
   await page.click("#aiTools");
-  const toolCount = async () => Number((await page.textContent("#aiTools")).match(/\d+/)[0]);
+  const toolCount = async () => Number((await page.textContent("#aiTools")).match(/\d+$/)[0]);
   const allTools = await toolCount();
   const pythonToggle = page.locator('#aiCatalog [data-tool="run_python"]');
   assert.ok(!(await pythonToggle.isChecked()));
@@ -1922,11 +1932,18 @@ export async function checkAssistant(page) {
   assert.ok(await page.isDisabled("#aiSessions"));
   await checkActivity(true);
   const animations = () => activity.evaluate((el) => el.getAnimations({ subtree: true }).length);
-  assert.equal(await animations(), 3);
+  assert.equal(await animations(), 0);
+  assert.match(await activity.textContent(), /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] \d+ [sс]$/);
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.waitForFunction(() => /^\d+ [sс]$/.test(document.querySelector("#aiActivity").textContent));
   await checkActivity(true);
   assert.equal(await animations(), 0);
   await page.emulateMedia({ reducedMotion: "no-preference" });
+  const thought = page.locator("#aiStream .ai-thinking").last();
+  assert.ok(await thought.isVisible());
+  assert.equal(await thought.evaluate(node => node.open), false);
+  await thought.locator("summary").click();
+  await thought.locator("div").filter({ hasText: "hidden reasoning" }).waitFor();
   assert.equal(await partial.textContent(), "Visible partial <img>");
   assert.equal(await partial.locator("strong").textContent(), "partial");
   assert.equal(await partial.locator("img").count(), 0);

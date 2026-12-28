@@ -40,6 +40,7 @@ export function automaticInstructions(available, config, fence = "data_…") {
   const webTools = ["web_search", "web_fetch", "extract_tables"].filter((name) => available.has(name));
   const help = ["search_help", "get_help_contents", "read_help_section"].filter(name => available.has(name));
   return (
+    "For requested interactive apps or standalone charts in chat, return a complete fenced html document with a title, responsive inline CSS and plain JS, SVG or Canvas. Set an explicit SVG viewBox matching the drawing coordinates. Make charts resize with the viewport and keep axes visible. Embed the data. No network, external libraries, storage or terminal APIs. The user starts Preview manually. " +
     (help.length
       ? "For Quant Terminal usage, settings, indicator APIs or strategy authoring, consult the local HowTo first via " +
         help.join(", ") + ". Use ru or en matching the question. Verify exact syntax in the relevant section before writing code. Cite the returned link in Markdown, e.g. [Title](#howto-en-1), using the actual title and id. Never invent links or undocumented methods. "
