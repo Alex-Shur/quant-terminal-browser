@@ -281,6 +281,7 @@ export function attachMini(q, controls, saved) {
       else showGPU();
     }
     for (const name of serverFields) {
+      if (!controls.namedItem(name)) continue;
       controls[name].closest(".ai-field").hidden = on;
       controls[name].disabled = on;
     }

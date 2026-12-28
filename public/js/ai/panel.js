@@ -742,7 +742,7 @@ function attachSettingsGroups(scroller, controls, web, contextLabel) {
     };
   }
   function updateGroups() {
-    const selected = (field) => field.selectedOptions[0]?.text || "";
+    const selected = (field) => field?.selectedOptions[0]?.text || "";
     const mini = controls.provider.value === "browser";
     groups.model.textContent = mini ? browserModels[controls.miniModel.value].label + " · WebGPU" : controls.model.value.trim() || tr("Choose a model", "Выберите модель");
     groups.output.textContent = mini ? controls.miniContextK.value + "k · " + controls.miniMaxTokens.value :
@@ -1283,8 +1283,16 @@ export function assistantPanel(app, api, restored) {
     config.protocol = providerProtocol(config.provider, config.protocol);
     if (!["local", "custom"].includes(config.provider)) config.base = providers[config.provider].base;
   }
-  for (const [key, value] of Object.entries(config))
-    if (key !== "chatgpt") controls.namedItem(key).value = value;
+  function applyFields(values) {
+    // Cached settings modules can expose options absent from this version of the form.
+    for (const [key, value] of Object.entries(values)) {
+      if (key === "chatgpt") continue;
+      const field = controls.namedItem(key);
+      if (field) field.value = value;
+      else console.warn("AI settings field unavailable:", key);
+    }
+  }
+  applyFields(config);
   showRoute();
   config.rolePrompts = savedPrompts;
   const mini = attachMini(q, controls, miniProfiles);
@@ -1304,7 +1312,8 @@ export function assistantPanel(app, api, restored) {
   }
   function switchProvider() {
     if (selectedProvider !== "browser") {
-      const old = Object.fromEntries([...profileFields, "key"].map(k => [k, controls[k].value]));
+      const old = Object.fromEntries([...profileFields, "key"]
+        .filter(k => controls.namedItem(k)).map(k => [k, controls[k].value]));
       if (selectedProvider === "chatgpt") old.chatgpt = chatModel.read();
       drafts.set(selectedProvider, old);
     }
@@ -1325,8 +1334,7 @@ export function assistantPanel(app, api, restored) {
     };
     if (!local && selectedProvider !== "custom") next.base = providers[selectedProvider].base;
     next.protocol = providerProtocol(selectedProvider, next.protocol);
-    for (const [k, v] of Object.entries(next))
-      if (k !== "chatgpt") controls[k].value = v;
+    applyFields(next);
     refreshProvider(next);
     resetTest();
   }
@@ -2109,7 +2117,8 @@ export function assistantPanel(app, api, restored) {
     const chatgpt = chatGPT.selected() ? chatModel.read() : null;
     // Keep browser-specific settings separate from all server profiles.
     for (const name of Object.keys(miniDefaults)) {
-      if (controls[name].disabled) data[name] = config[name] ?? "";
+      const field = controls.namedItem(name);
+      if (!field || field.disabled) data[name] = config[name] ?? "";
     }
     return activeModel({
       ...data,
