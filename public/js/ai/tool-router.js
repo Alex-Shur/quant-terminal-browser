@@ -1,5 +1,5 @@
 // Route only within the model's already filtered catalog. Never route on tool output.
-const base = new Set("get_help_contents search_help read_help_section get_chart_context get_active_chart get_candles capture_chart search_bonds get_bond_portfolio".split(" "));
+const base = new Set("get_help_contents search_help read_help_section get_chart_context get_indicator_values get_active_chart get_candles capture_chart search_bonds get_bond_portfolio".split(" "));
 const routes = [
   ["candles", /свеч|таймфрейм|мультитайм|(?:^|\s)тф(?=\s|$)|\d+\s*(?:[mhdw]\b|мин|час|дн)|candle|timeframe|multi.?tf|ohlcv|видим|visible/i,
     "get_visible_candles get_multi_timeframe"],
@@ -8,7 +8,7 @@ const routes = [
   ["web", /https?:|интернет|найди|поищи|поиск|загрузи страницу|сайт|ссылк|таблиц|новост|отч[её]т|фундамент|web|search|fetch|news|financial|url|table/i,
     "web_search web_fetch extract_tables get_news get_financials"],
   ["indicators", /индикатор|осциллятор|скользящ|indicator|oscillator|\b(?:rsi|ema|sma|macd|atr|vwap|adx|stoch|bollinger)\b/i,
-    "list_indicators get_indicator_info get_active_indicators get_indicator_values calculate_indicator add_indicator update_indicator set_indicator_settings remove_indicator"],
+    "list_indicators get_indicator_info get_active_indicators calculate_indicator add_indicator update_indicator set_indicator_settings remove_indicator"],
   ["indicator_code", /код|скрипт|создай.*индикатор|напиши.*индикатор|code|script|custom indicator|create.*indicator/i,
     "get_indicator_source validate_indicator create_indicator update_indicator_source"],
   ["chart_controls", /откр|переключ|измени|покажи|таймфрейм|вкладк|open|switch|timeframe|zoom|range/i,
@@ -35,7 +35,7 @@ const routes = [
     "list_bond_proposals get_bond_proposal save_bond_proposal"],
 ];
 
-export function routeTools(catalog, mode, text = "") {
+export function routeTools(catalog, mode, text = "", previous) {
   const groups = new Map(), selected = new Set(base);
   if (mode !== "all") {
     const names = new Set(catalog.map(t => t.name));
@@ -50,6 +50,11 @@ export function routeTools(catalog, mode, text = "") {
   }
   // Keep ungrouped tools and small catalogs usable without an extra round trip.
   const grouped = new Set([...groups.values()].flat());
+  // Only names survive between WebGPU turns. Always take schemas from the
+  // current role and settings. Bound the extra context when switching topics.
+  const prior = (previous ?? []).filter(name => grouped.has(name) && !base.has(name));
+  const extra = prior.filter(name => !selected.has(name)).slice(-12);
+  for (const name of extra) selected.add(name);
   const visible = () => catalog.filter(t => !grouped.has(t.name) || selected.has(t.name));
   if (visible().length + 1 >= catalog.length) return { list: () => catalog };
   const helper = {
@@ -61,8 +66,17 @@ export function routeTools(catalog, mode, text = "") {
         items: { type: "string", enum: [...groups.keys()] } } },
     },
   };
+  // Keep the resolver and already exposed schemas in place on load_tools.
+  const current = new Map(catalog.map(t => [t.name, t]));
+  const ordered = new Map(catalog.filter(t => !grouped.has(t.name) || base.has(t.name)).map(t => [t.name, t]));
+  ordered.set(helper.name, helper);
+  for (const name of prior) if (selected.has(name)) ordered.set(name, current.get(name));
   return {
-    list: () => [...visible(), helper],
+    list() {
+      if (!previous) return [...visible(), helper];
+      for (const tool of visible()) ordered.set(tool.name, tool);
+      return [...ordered.values()];
+    },
     load(args) {
       const keys = args?.groups;
       if (!Array.isArray(keys) || Object.keys(args).length !== 1 || !keys.length ||

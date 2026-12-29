@@ -1,3 +1,4 @@
+import { askText } from "./components/confirmation.js";
 import { strategyLayer } from "./components/strategy-layer.js";
 import { InstrumentTabs, restoreTabView } from "./components/instrument-tabs.js";
 import { legendColor, plotOptions, plotOpacity } from "./components/indicator-style.js";
@@ -1072,7 +1073,7 @@ export class ChartPane {
     return price == null || time == null ? null : { time, price };
   }
 
-  onClick(p) {
+  async onClick(p) {
     const tool = this.app.tool;
     if (tool === "anchor-pick") {
       const pick = this.app.pendingAnchor;
@@ -1124,7 +1125,9 @@ export class ChartPane {
       delete item.done;
       d.temp = null;
       if (item.type === "text") {
-        const text = prompt(t("Note text"), "");
+        const symbol = this.cfg.symbol;
+        const text = await askText(t("Note text"), "", "Add");
+        if (this.cfg.symbol !== symbol || this.drawings !== d) return;
         if (!text) {
           d.update();
           this.app.setTool("cursor");

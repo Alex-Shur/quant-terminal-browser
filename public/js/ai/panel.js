@@ -20,6 +20,7 @@ import { renderMarkdown, watchMarkdownWidth, helpLink } from "./markdown.js";
 import { openHowTo } from "../components/howto.js";
 import { copyBar, copyButton, tableText, translateCopies } from "./copy.js";
 import { chatTranscript } from "./chat-export.js";
+import { messageActions, originalCommand } from "./resend.js";
 import { attachSessions } from "./chat-sessions.js";
 import { download } from "../api.js";
 import { terminalTools, defaultCandleLimit, maxCandleLimit } from "./tools.js";
@@ -57,6 +58,7 @@ import {
   compactDefaults,
   newConversation,
   restoreConversation,
+  conversationBefore,
   resumeInterrupted,
   contextStats,
   compactCount,
@@ -905,7 +907,7 @@ function buildPanel(root, tr) {
       "</select></label>",
     "<label>" +
       tr("Max output", "Макс. вывод") +
-      '<input class="in" name="maxTokens" type="number" min="64" max="32768" required></label>',
+      '<input class="in" name="maxTokens" type="number" min="64" max="65536" required></label>',
     "<label>" +
       tr("Calls", "Вызовы") +
       '<input class="in" name="steps" type="number" min="1" max="' + maxSteps + '" required></label>',
@@ -1768,7 +1770,8 @@ export function assistantPanel(app, api, restored) {
     showActivity();
     stream.setAttribute("aria-busy", String(!!busy));
     prompt.disabled = !!busy;
-    for (const button of stream.querySelectorAll(".ai-read")) button.disabled = !!busy;
+    for (const button of stream.querySelectorAll(".ai-read, .ai-message-action")) button.disabled = !!busy;
+    for (const editor of stream.querySelectorAll(".ai-message-editor")) editor.inert = !!busy;
     refresh();
   }
   const earlier = q("Earlier");
@@ -1808,7 +1811,8 @@ export function assistantPanel(app, api, restored) {
     prependHistory();
     stream.scrollTop = top + stream.scrollHeight - height;
   };
-  function displayMessage({ role, text, count, ms }) {
+  function displayMessage(entry) {
+    const { role, text, count, ms } = entry;
     if (role === "thinking") {
       const card = thinkingCard(tr, text, ms);
       card.hidden = !config.showThinking;
@@ -1819,12 +1823,14 @@ export function assistantPanel(app, api, restored) {
       append(card);
     } else {
       const cls = { user: "ai-user", notice: "ai-notice", error: "down" }[role];
-      append(chatMessage(text, cls, role === "user" || role === "reply", undefined, role === "reply"));
+      const block = chatMessage(text, cls, role === "user" || role === "reply", undefined, role === "reply");
+      if (role === "user") messageActions(block, entry, resend, !!busy);
+      append(block);
     }
   }
   function appendMessage(role, text, count) {
     transcript.message(role, text, count);
-    displayMessage({ role, text, count });
+    displayMessage(transcript.entries.at(-1));
   }
   function searchLink(title, url) {
     const link = element("a", title + " ↗");
@@ -1896,7 +1902,8 @@ export function assistantPanel(app, api, restored) {
         }),
       );
   }
-  function webReport(name, args) {
+  function webReport(entry) {
+    const { name, args } = entry;
     const row = element("details", undefined, "ai-call ai-search");
     const search = name === "web_search";
     const tables = name === "extract_tables";
@@ -1909,6 +1916,7 @@ export function assistantPanel(app, api, restored) {
         (error ? "× " : "✓ ") + label + " · " +
         (search ? args.query : error ? args.url : new URL(out.url).hostname);
       if (error) summary.classList.add("down");
+      messageActions(row, entry, resend, !!busy);
       const actions = element("div", undefined, "ai-row ai-web-actions");
       if (error) {
         const message = out.message || out.error;
@@ -2001,12 +2009,13 @@ export function assistantPanel(app, api, restored) {
       if (row.isConnected) row.scrollIntoView({ block: "nearest" });
     };
   }
-  function sandboxReport(args, origin, language = "JavaScript") {
+  function sandboxReport(entry, language = "JavaScript") {
+    const { args, origin } = entry;
     const row = element("details", undefined, "ai-call ai-sandbox");
     const summary = element("summary", language + " · " + origin + " …");
     row.open = origin === "/python";
     const info = element("small");
-    info.textContent = sandboxInfo(args);
+    info.textContent = sandboxInfo(language === "Python" ? { ...args, timeout_ms: config.pythonTimeout * 1000 } : args);
     row.append(summary, info);
     appendOutput(row, language, args.code, "ai-js-code");
     append(row);
@@ -2014,6 +2023,7 @@ export function assistantPanel(app, api, restored) {
       const failed = error || out.isError;
       summary.textContent = (failed ? "× " : "✓ ") + language + " · " + origin;
       if (failed) summary.classList.add("down");
+      messageActions(row, entry, resend, !!busy);
       if (out.barCount !== undefined) info.textContent = sandboxInfo(args, out.barCount);
       appendOutput(
         row, failed ? "Error" : "Output",
@@ -2031,7 +2041,7 @@ export function assistantPanel(app, api, restored) {
   function report(event) {
     const owner = transcript;
     const finishTool = transcript.tool(event);
-    const display = displayReport(event);
+    const display = displayReport(owner.entries.at(-1));
     return (out, error) => {
       finishTool(out, error);
       display(out, error);
@@ -2041,11 +2051,12 @@ export function assistantPanel(app, api, restored) {
       }
     };
   }
-  function displayReport({ name, args, origin }) {
+  function displayReport(entry) {
+    const { name, args, origin } = entry;
     if (busy && origin === "AI") setStatus(q("State"), () => tr("Tool · ", "Инструмент · ") + name);
-    if (name === "run_javascript") return sandboxReport(args, origin);
-    if (name === "run_python") return sandboxReport({ ...args, timeout_ms: config.pythonTimeout * 1000 }, origin, "Python");
-    if (["web_search", "web_fetch", "extract_tables"].includes(name)) return webReport(name, args);
+    if (name === "run_javascript") return sandboxReport(entry);
+    if (name === "run_python") return sandboxReport(entry, "Python");
+    if (["web_search", "web_fetch", "extract_tables"].includes(name)) return webReport(entry);
     const row = element("details", undefined, "ai-call");
     const summary = element("summary", origin + " · " + name + " …");
     row.append(summary);
@@ -2381,19 +2392,21 @@ export function assistantPanel(app, api, restored) {
       else show("config");
     }
   };
-  async function compact(nextPrompt = "") {
-    const count = compactCount(conversation, config, nextPrompt);
+  async function compact(nextPrompt = "", state = conversation, commit) {
+    const count = compactCount(state, config, nextPrompt);
     if (!count) return;
     setStatus(q("State"), () => tr("Summarizing conversation…", "Сжатие диалога…"));
     const result = await compactConversation({
-      state: conversation,
+      state,
       send: config.protocol === "minicpm" ? mini.send : request,
       config,
       prompt: nextPrompt,
       signal: busy.signal,
     });
     busy.signal.throwIfAborted();
+    commit?.();
     conversation = result;
+    lastRoute = null;
     appendMessage("summary", result.summary, count);
     updateMeter();
   }
@@ -2409,12 +2422,13 @@ export function assistantPanel(app, api, restored) {
     appendMessage("error", tr("Compression failed. History preserved. ", "Сжатие не выполнено. История сохранена. ") +
       reason);
   }
-  async function directWeb(name, args, command = "") {
+  async function directWeb(name, args, command = "", retry) {
     if (busy) return;
     const chart = chartLabel();
     const search = name === "web_search";
     busy = new AbortController();
-    if (command) setPrompt("");
+    if (retry) retry.commit();
+    else if (command) setPrompt("");
     update();
     q("State").textContent = search
       ? tr("Searching DuckDuckGo…", "Поиск в DuckDuckGo…")
@@ -2429,12 +2443,12 @@ export function assistantPanel(app, api, restored) {
       done(result);
     } catch (e) {
       done(e.web ?? { error: busy.signal.aborted ? tr("Stopped", "Остановлено") : e.message }, true);
-      if (command) setPrompt(command);
+      if (command && !retry) setPrompt(command);
     } finally {
       finish(chart);
     }
   }
-  async function runCommand(text) {
+  async function runCommand(text, retry) {
     commands.close();
     const state = q("State");
     const [name, level, extra] = text.toLowerCase().split(/\s+/);
@@ -2457,7 +2471,8 @@ export function assistantPanel(app, api, restored) {
       if (py) args.timeout_ms = config.pythonTimeout * 1000;
       if (network) args.timeout_ms = 30000;
       busy = new AbortController();
-      setPrompt("");
+      if (retry) retry.commit();
+      else setPrompt("");
       state.textContent = py ? tr("Running Python…", "Выполнение Python…") : tr("Running JavaScript…", "Выполнение JavaScript…");
       update();
       const done = report({ name: py ? "run_python" : "run_javascript", args, origin: name, command: text });
@@ -2469,10 +2484,10 @@ export function assistantPanel(app, api, restored) {
           out = await runPython(pythonInput(args, data, config.candleLimit), busy.signal);
         } else out = await runJavascript(args, app.active, busy.signal, network);
         done(out);
-        if (out.isError) setPrompt(text);
+        if (out.isError && !retry) setPrompt(text);
       } catch (e) {
         done({ error: busy.signal.aborted ? tr("Stopped", "Остановлено") : e.message }, true);
-        setPrompt(text);
+        if (!retry) setPrompt(text);
       } finally {
         finish(chart);
       }
@@ -2481,8 +2496,8 @@ export function assistantPanel(app, api, restored) {
     if (name === "/search" || name === "/fetch" || name === "/tables") {
       const query = text.slice(name.length).trim();
       if (!query) return commands.startCommand(name);
-      if (name === "/fetch") return directWeb("web_fetch", { url: query }, text);
-      if (name === "/tables") return directWeb("extract_tables", { url: query }, text);
+      if (name === "/fetch") return directWeb("web_fetch", { url: query }, text, retry);
+      if (name === "/tables") return directWeb("extract_tables", { url: query }, text, retry);
       if (query.length > queryLimit) {
         state.textContent = tr(
           "Search query limit is 300 characters.",
@@ -2490,7 +2505,7 @@ export function assistantPanel(app, api, restored) {
         );
         return;
       }
-      return directWeb("web_search", { query }, text);
+      return directWeb("web_search", { query }, text, retry);
     }
     if (name === "/reasoning") {
       if (!level) return commands.openLevels();
@@ -2546,12 +2561,62 @@ export function assistantPanel(app, api, restored) {
       finish();
     }
   }
-  q("Compose").onsubmit = async (e) => {
+  async function resend(entry, text) {
+    if (busy || !text || screen !== "chat") return;
+    const owner = transcript;
+    const entries = owner.entries;
+    const index = entries.indexOf(entry);
+    const length = entries.length;
+    const command = originalCommand(entry);
+    if (index < 0 || (!command && entry.role !== "user")) return;
+    if (entries.some(item => !item.role && item.output === undefined)) {
+      q("State").textContent = tr("Wait for tools to finish.", "Дождитесь завершения вызовов инструментов.");
+      return;
+    }
+    const warnings = [];
+    if (index < length - 1)
+      warnings.push(element("p", tr(
+        "All later messages and tool results will be removed from this chat. Actions already performed cannot be undone.",
+        "Из чата будут удалены все последующие сообщения и результаты вызовов инструментов. Уже выполненные действия сохранятся.",
+      )));
+    if (command) warnings.push(element("pre", text));
+    if (warnings.length && !await confirmAction([
+      element("h3", tr("Resend request?", "Отправить запрос повторно?")), ...warnings,
+    ], undefined, tr("Resend", "Повторить"), tr("Cancel", "Отмена"))) return;
+    if (busy || screen !== "chat" || owner !== transcript || length !== entries.length || entries[index] !== entry) return;
+    const prefix = entries.slice(0, index);
+    const state = conversationBefore(prefix);
+    const failed = command ? entry.failed && index === length - 1 :
+      entries.at(-1)?.role === "error" && !entries.slice(index + 1).some(e => e.role === "user" || e.role === "reply");
+    const retry = {
+      state, prefix,
+      commit() {
+        entries.length = index;
+        conversation = state;
+        lastRoute = null;
+        stream.replaceChildren(welcome, earlier);
+        visibleFrom = index;
+        prependHistory();
+        if (failed && prompt.value === (entry.command || entry.text)) setPrompt("");
+        q("CallCount").hidden = true;
+        updateMeter();
+      },
+    };
+    if (command) return runCommand(text, retry);
+    return sendMessage(text, retry);
+  }
+  q("Compose").onsubmit = (e) => {
     e.preventDefault();
     const text = prompt.value.trim();
     if (!text || busy) return;
+    if (text.startsWith("/")) {
+      q("CallCount").hidden = true;
+      return runCommand(text);
+    }
+    return sendMessage(text);
+  };
+  async function sendMessage(text, retry) {
     q("CallCount").hidden = true;
-    if (text.startsWith("/")) return runCommand(text);
     if (requireSetup()) return show("config");
     // The active tab or timeframe can change while the model is replying.
     const chart = chartLabel();
@@ -2591,18 +2656,22 @@ export function assistantPanel(app, api, restored) {
         );
     }
     try {
-      const recovery = resumeInterrupted(conversation, transcript.entries, text);
-      if (recovery) conversation = recovery.state;
-      // A longer prompt or a smaller context setting can cross the threshold between turns.
-      if (shouldCompact(conversation, config, text)) {
+      const previous = retry?.state ?? conversation;
+      const recovery = resumeInterrupted(previous, retry?.prefix ?? transcript.entries, text);
+      const state = recovery?.state ?? previous;
+      // Do not discard the old answer if preparing the replacement context fails.
+      if (shouldCompact(state, config, text)) {
         try {
-          await compact(text);
+          await compact(text, state, retry?.commit);
         } catch (e) {
           compactError(e);
           return;
         }
+      } else {
+        retry?.commit();
+        conversation = state;
       }
-      setPrompt("");
+      if (!retry) setPrompt("");
       appendMessage("user", text);
       const turn = [...conversation.history, { role: "user", content: text }];
       let usage = 0;
@@ -2611,6 +2680,7 @@ export function assistantPanel(app, api, restored) {
         send: config.protocol === "minicpm" ? mini.send : request,
         history: turn,
         recoveredResults: recovery?.results,
+        previousRoute: lastRoute,
         onRoute(names) { lastRoute = names; updateToolCount(); },
         summary: conversation.summary,
         tools,
@@ -2662,11 +2732,11 @@ export function assistantPanel(app, api, restored) {
       preview(null);
       if (config.provider === "chatgpt" && !busy.signal.aborted) chatGPT.check();
       appendMessage("error", busy.signal.aborted ? tr("Stopped", "Остановлено") : e.message);
-      setPrompt(text);
+      if (!retry) setPrompt(text);
     } finally {
       finish(chart);
     }
-  };
+  }
   sessions.resume();
   update();
   return {

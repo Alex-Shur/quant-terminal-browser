@@ -30,15 +30,25 @@ export async function generate(runtime, request, interval, emit, signal, timeout
   const message = { role: "assistant", content: "" };
   const calls = [];
   let reason, timings, usage, startThinking, endThinking;
-  let last = performance.now(), activity = last;
+  let last = performance.now(), activity = last, lastStats = -Infinity;
   let content = "", thinking = "";
+  let reportedSpeed = false;
   const period = [1, 3, 5].includes(interval) ? interval * 1000 : 1000;
+  function sample(now, withText) {
+    if (!timings || reason) return;
+    const due = now - lastStats >= period;
+    if (!withText && !due && reportedSpeed) return;
+    const stats = generationStats(timings);
+    // The first token gives pp and cache. Show tg as soon as the first decode step finishes.
+    if (!withText && !due && !stats.tg) return;
+    if (due || withText) lastStats = now;
+    reportedSpeed ||= !!stats.tg;
+    return stats;
+  }
   function flush(now) {
     // Measure before batching, including when thought and answer arrive in the same UI update.
     const thinkingMs = startThinking == null ? undefined : Math.round((endThinking ?? now) - startThinking);
-    // Keep only the latest engine sample. No additional messages or tokenization.
-    const stats = timings && !reason ? generationStats(timings) : undefined;
-    emit({ content, thinking, thinkingMs, stats });
+    emit({ content, thinking, thinkingMs, stats: sample(now, true) });
     content = thinking = "";
     activity = last = now;
   }
@@ -47,12 +57,15 @@ export async function generate(runtime, request, interval, emit, signal, timeout
     onData(chunk) {
       signal.throwIfAborted();
       if (chunk.error) throw Error(chunk.error.message || "WebGPU generation failed");
-      timings = chunk.timings ?? timings;
+      if (chunk.timings) {
+        // Some builds report prompt and decode measurements in separate events.
+        timings = Object.assign(timings ?? {}, chunk.timings);
+      }
       usage = chunk.usage ?? usage;
       const choice = chunk.choices?.[0];
-      if (!choice) return;
-      reason = choice.finish_reason ?? reason;
-      const part = choice.delta ?? choice.message ?? {};
+      if (!choice && !chunk.timings) return;
+      reason = choice?.finish_reason ?? reason;
+      const part = choice?.delta ?? choice?.message ?? {};
       const hidden = part.reasoning_content ?? part.reasoning;
       const now = performance.now();
       if (typeof hidden === "string" && hidden) {
@@ -73,8 +86,12 @@ export async function generate(runtime, request, interval, emit, signal, timeout
         call.function.name += fragment.function?.name || "";
         call.function.arguments += fragment.function?.arguments || "";
       }
-      if (now - last >= period) flush(now);
-      else if (now - activity >= timeout * 500) {
+      if (choice && now - last >= period) return flush(now);
+      const stats = chunk.timings && sample(now, false);
+      if (stats) {
+        emit({ stats });
+        activity = now;
+      } else if (now - activity >= timeout * 500) {
         emit({});
         activity = now;
       }

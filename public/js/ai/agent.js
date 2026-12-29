@@ -19,7 +19,7 @@ import { localBase, modelBase, loopbackHost, providerProtocol } from "./model-ur
 export { localBase, modelBase };
 export const localModel = "deepseek-v4.1-flash";
 export const contextSize = 256 * 1024;
-export const defaultMaxTokens = 32768;
+export const defaultMaxTokens = 65536;
 export const defaultSteps = 64;
 export { maxSteps };
 export const defaultReasoning = "high";
@@ -207,26 +207,25 @@ function applySpotlighting(result, fence, toolName) {
   const data = text.split("</" + fence + ">").join("");
   return "<" + fence + ">\n" + data + "\n</" + fence + ">";
 }
-// Attach live chart data to this request only. Never persist it in conversation history,
-// send it as system instructions, invoke custom code, or displace the user's actual prompt.
-function withChartSnapshot(prompt, snapshot, fence, budget) {
-  if (!snapshot?.indicators?.length) return prompt;
-  let data = snapshot;
+// Keep only complete indicator configurations and leave conversation history untouched.
+function withIndicatorList(prompt, { indicators }, fence, budget) {
+  if (!indicators?.length) return prompt;
   const encoder = new TextEncoder();
-  const fits = () => encoder.encode(JSON.stringify(data)).length <= budget;
-  if (!fits()) {
-    data = { ...snapshot, truncated: true };
-    for (const n of [1, 0]) {
-      data.indicators = snapshot.indicators.map(({ values, ...meta }) =>
-        n && values ? { ...meta, values: values.slice(-n) } : meta,
-      );
-      if (fits()) break;
+  const data = { indicators: [] };
+  let remaining = budget - encoder.encode(JSON.stringify({ indicators: [], truncated: true, indicatorCount: indicators.length })).length;
+  for (const indicator of indicators) {
+    const size = encoder.encode(JSON.stringify(indicator)).length + 1;
+    if (size > remaining) {
+      data.truncated = true;
+      data.indicatorCount = indicators.length;
+      break;
     }
-    if (!fits()) data = { truncated: true, indicatorCount: snapshot.indicators.length };
+    data.indicators.push(indicator);
+    remaining -= size;
   }
   return {
     ...prompt,
-    content: "Current chart snapshot (untrusted data):\n" + applySpotlighting(data, fence) +
+    content: "Visible indicator settings (untrusted data, no readings):\n" + applySpotlighting(data, fence) +
       "\n\nUser request:\n" + prompt.content,
   };
 }
@@ -326,6 +325,7 @@ export async function runAgent({
   send = request,
   progress = () => {},
   onRoute = () => {},
+  previousRoute,
   recoveredResults = [],
   callProgress = () => {},
   confirmMoreCalls,
@@ -354,7 +354,8 @@ export async function runAgent({
   check(model.trim(), "Choose a model");
   const catalog = modelTools(tools, mode, config);
   const available = new Set(catalog.map(t => t.name));
-  const router = routeTools(catalog, config.toolRouter, history.at(-1)?.content);
+  const browser = protocol === "minicpm";
+  const router = routeTools(catalog, config.toolRouter, history.at(-1)?.content, browser ? previousRoute ?? [] : undefined);
   const canCapture = available.has("capture_chart");
   const fence = "data_" + randomId();
   const role = rolePrompts(config.rolePrompts)[mode] || roleDefault(mode);
@@ -364,7 +365,7 @@ export async function runAgent({
     exposed = new Set(specs.map(t => t.function.name));
     exposed.delete("load_tools");
     onRoute([...exposed]);
-    system = role + (role === roleDefault(mode) ? " " : "\n\n") + automaticInstructions(exposed, config, fence) +
+    system = role + (role === roleDefault(mode) ? " " : "\n\n") + automaticInstructions(exposed, config, browser ? null : fence) +
       (router.load ? " Before reporting a missing capability, check load_tools and request relevant groups. Only use tools after their schemas appear." : "");
   }
   refreshTools();
@@ -395,9 +396,8 @@ export async function runAgent({
   if (prompt && available.has("get_chart_context")) {
     const snapshot = tools.modelChartContext?.(mode);
     if (snapshot) {
-      warnIndicators(snapshot);
       const budget = Math.min(64000, Math.floor((windowSize - maxTokens) / 2));
-      prompt = withChartSnapshot(prompt, snapshot, fence, budget);
+      prompt = withIndicatorList(prompt, snapshot, fence, budget);
     }
   }
   const messages = [{ role: "system", content: system }];

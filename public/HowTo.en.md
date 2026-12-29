@@ -1624,7 +1624,7 @@ The companion saves your choice per model. If the format changes, click **Load a
 Models are listed by rating (★), highest first. The preliminary 1–5 rating reflects tool use, speed, Russian language quality and file size. Tests varied by model. The note below the list describes the selected model.
 
 1. Choose any model. The default **Hugging Face** source automatically downloads the selected model when you click **Load and save**. Later loads use the site cache. If the browser clears the cache, the model downloads again. To keep a separate copy on disk, click **Download model from Hugging Face**. To open it, choose **Model source → Local file → File on this device**.
-2. Select an 8k, 16k, 32k, 64k or 128k context. The default is 64k. With a context of 32k or more, reasoning and the answer share a default output budget of 16,384 tokens with Thinking on or 8,192 with it off. A 16k window defaults to 8,192 tokens and an 8k window to 2,048. A manual limit of up to 32,768 is saved per model. Clear **Max output** and leave the field to restore automatic limits.
+2. Select an 8k, 16k, 32k, 64k or 128k context. The default is 64k. With a context of 32k or more, reasoning and the answer share a default output budget of 16,384 tokens with Thinking on or 8,192 with it off. A 16k window defaults to 8,192 tokens and an 8k window to 2,048. Manual limits are saved per model. Select a 128k context to allow up to 65,536 output tokens. Clear **Max output** and leave the field to restore automatic limits.
 3. Click **Load and save**. Allow time for GPU initialization after download. Use the bottom button to cancel loading. Switching models starts a new chat.
 4. In **Analyst** mode, try “Call get_chart_context and tell me the current symbol and timeframe.” Roles, tool permissions and history compression work as usual. **WebGPU streaming** in model settings updates the chat every 3 seconds by default. Choose 1 or 5 seconds or turn streaming off. The last batch appears as soon as generation ends. Each model retains its own interval. Above the context bar, `pp` and `tg` show prompt processing and generation in tokens per second. The `cache` percentage shows how much of the input came from the KV cache. Counters update with each streaming batch of reasoning or reply text and show final values when the call ends. To compare speeds, repeat the same prompt in new chats with identical context size and Thinking settings. Inference runs in this tab. Market feeds and web tools still use the network.
 
@@ -1644,7 +1644,7 @@ Under **AI → ⚙**, select a heading to expand or collapse a section. Opening 
 
 1. **Model and provider** defaults to Local LLM with OpenAI Chat Completions, `http://127.0.0.1:8080/v1` and `deepseek-v4.1-flash`. You can also select Anthropic Messages for this service. The terminal appends `/chat/completions` or `/messages` to the base URL.
 2. Enter an API key if required. Click **Load models** to request `GET /v1/models`. In **Model ID**, click the arrow to see the full list or type part of a name to filter it. Click a result or use **↑ / ↓** and **Enter**. The field takes the full model ID and remains editable. **Esc** closes the list. You can also enter an ID manually without loading the list.
-3. Open **Context and output** and set **Context (k)** from 8 to 512, where 1k equals 1,024 tokens. The local profile uses 256k by default to select recent history and reserve space for a reply. This leaves the server's context window unchanged. **Max output** limits each response to a number of tokens (default 32,768) and must be smaller than the context. **Calls** sets the tool call limit per message (1–512, default 64). Set **Reasoning** to Low, Medium, High (default), XHigh, Max or Server default to leave the choice to the server. Temperature always comes from the server. Hover, tap or tab to a **?** button to see a field description. Select **Save and return**. The counter above the input shows usage reported for the last request.
+3. Open **Context and output** and set **Context (k)** from 8 to 512, where 1k equals 1,024 tokens. The local profile uses 256k by default to select recent history and reserve space for a reply. This leaves the server's context window unchanged. **Max output** limits each response to a number of tokens (default 65,536) and must be smaller than the context. **Calls** sets the tool call limit per message (1–512, default 64). Set **Reasoning** to Low, Medium, High (default), XHigh, Max or Server default to leave the choice to the server. Temperature always comes from the server. Hover, tap or tab to a **?** button to see a field description. Select **Save and return**. The counter above the input shows usage reported for the last request.
 4. Start with a short message in **Chat** mode. If the model lacks tool support, turn off the three help tools in **Chat** mode.
 5. Press **Ctrl + Enter** to send or **Enter** for a newline. **Stop** interrupts the request. Completed actions remain in place. **New** starts an empty chat. The previous conversation stays in **Chats**.
 
@@ -1735,6 +1735,14 @@ Click **Chats** on the left below the Trading Buddy header. Each row shows the c
 - **Trash** deletes the conversation and its saved copy after confirmation. Download the Markdown file first to keep a separate copy.
 
 Wait for the reply to finish or click **Stop** before switching. The current chart stays open. Reopening a chat does not rerun tools. Switching conversations resets Trading Buddy’s approvals for code execution and timeframe changes. If the model or endpoint has changed, you will be asked to confirm before opening the chat. The next request will share its context with the current model.
+
+**Edit and resend**
+
+Click **Resend** on your message to repeat the original request, or click the **pencil** to edit it. Submit with the button or **Ctrl+Enter**. Enter adds a line and Esc cancels editing. The draft in the main input is preserved.
+
+After confirmation, the assistant replaces the selected request and discards everything after it, including replies, tool results and later summaries. The new request uses the current chart and assistant settings. Download the chat as Markdown first to keep the previous version.
+
+For manual `/js`, `/python`, `/search`, `/fetch` and `/tables` commands, you can edit the arguments. Review the command before running it again. Earlier changes to the chart and terminal remain in effect.
 
 ### Saving a chat
 
@@ -2006,7 +2014,7 @@ Prompts stay in this browser and can contain up to 16,000 characters per role. T
 
 Choose a mode under **AI → ⚙ → Context and output → Tool router**.
 
-- **Hybrid** is the default. For each message the terminal selects core tools and relevant groups locally. For example, “Draw support levels” in Agent mode loads drawing tools immediately. The model can request additional groups with `load_tools` and use them on the next step. This costs one tool call. Selection starts fresh with each message.
+- **Hybrid** is the default. For each message the terminal selects core tools and relevant groups locally. For example, “Draw support levels” in Agent mode loads drawing tools immediately. The model can request additional groups with `load_tools` and use them on the next step. This costs one tool call. Browser WebGPU keeps up to 12 additional recently selected tools in the open chat to help reuse the KV cache. Switching chats or roles, changing tool settings, or compressing the chat resets this selection. Server models start fresh with each message. The cache percentage refers to the last model call and can fall when the prompt, tool list or history changes.
 - **All tools** sends every enabled tool for the role from the first step. Use this mode if your model struggles with `load_tools`.
 
 After a Hybrid request the counter shows selected tools out of the total available for the role. Hover to see their names. The count excludes `load_tools`. Both modes respect permissions and confirmations. Routing does not affect WebMCP.
@@ -2048,12 +2056,14 @@ Choose an access level under **AI → ⚙ → WebMCP**. Once enabled, a browser 
 
 ### Indicators in AI context
 
-When you send a message in **Analyst**, **Agent** or **Developer**, the terminal automatically includes the active chart’s visible indicators. The model receives names, parameters, timeframes, shifts, defined levels and up to five recent readings. If space is limited, the snapshot is shortened and marked incomplete. It is refreshed for each request and kept out of conversation history. **Chat** receives no chart data.
+In **Analyst**, **Agent** and **Developer**, the terminal attaches only the visible indicator names, instance IDs (`uid`), parameters, timeframes and shifts. The list excludes readings, candles and the current price. It is refreshed per request, marked incomplete if truncated and kept out of chat history. **Chat** receives no list.
+
+- **One indicator.** Hybrid exposes `get_indicator_values` immediately. To request the latest reading, use `{"uid":"ema9","limit":1}` with the actual instance ID from the list. For all visible indicators the assistant can fetch readings in one `get_chart_context` call.
 
 - **Displayed values.** `get_chart_context` returns chart details and an `indicators` array. Use `limit` for 1–50 recent rows per indicator, default 5. If a 5m chart displays a 1h indicator, each row corresponds to a five-minute bar and includes the hour-based shift.
 - **Independent calculations.** `get_multi_timeframe` returns `series[].indicators` for each requested interval. With `{"timeframes":["5m","1h","1D"],"limit":300,"indicatorLimit":5}` it recalculates each visible indicator using up to 300 recent candles per interval and returns five rows per indicator. The `indicatorLimit` range is 1–50. The calculation keeps the inputs, data source and shift measured in bars of the requested interval. The original indicator timeframe is `chartTf` and the calculation interval is `tf`. Results may differ from the chart if the interval or history length differs.
 - **Errors.** Missing history, unavailable sources and calculation failures produce an `error` and a notice in the chat. Other results remain available. Running custom indicators again requires approval of the listed scripts. If you decline, independent built-in calculations still run.
-- **Controls.** Disable `get_chart_context` under **AI → Tools** to stop automatic snapshots. Disabling `get_active_indicators` also excludes automatic indicator lists from multi-timeframe analysis. `get_indicator_values` controls access to displayed values and `calculate_indicator` controls recalculation.
+- **Controls.** Disable `get_chart_context` under **AI → Tools** to stop automatic indicator lists. Disabling `get_active_indicators` also excludes automatic indicator lists from multi-timeframe analysis. `get_indicator_values` controls access to displayed values and `calculate_indicator` controls recalculation.
 
 ### Multi-timeframe analysis
 

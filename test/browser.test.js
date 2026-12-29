@@ -356,13 +356,13 @@ test("crypto news requests only Cointelegraph and recovers after a failed reques
   }
 });
 
-test("only the model lab and its worker require cross-origin isolation", async (t) => {
+test("model lab and workers use isolation, terminal pages opt in with webgpu=1", async (t) => {
   const { server, url } = await preview({ mount: "/quant-terminal-browser/" });
   t.after(() => server.close());
-  for (const path of ["gemma.html", "gemma/worker.js", "index.html"]) {
+  for (const path of ["gemma.html", "gemma/worker.js", "js/ai/minicpm-worker.js", "index.html", "?webgpu=1", "index.html?webgpu=1", "index.html?webgpu=0"]) {
     const response = await fetch(url + path);
     assert.equal(response.status, 200);
-    const isolated = path !== "index.html";
+    const isolated = path !== "index.html" && path !== "index.html?webgpu=0";
     assert.equal(response.headers.get("cross-origin-opener-policy"), isolated ? "same-origin" : null);
     assert.equal(response.headers.get("cross-origin-embedder-policy"), isolated ? "require-corp" : null);
     await response.text();

@@ -66,6 +66,16 @@ Both values must be `true` to run WebGPU models in Trading Buddy. If you see `We
 
 Reopen **AI Lab** and click **WebGPU**. Before running WebGPU models in Trading Buddy, check that the expected GPU and **FP16 · да** (yes) appear. This check requires no model download.
 
+### If the model does not fit in one WASM instance
+
+wllama uses WebAssembly even with WebGPU enabled. The error `The model does not fit in one wasm instance (4GB)` refers to the model data and working memory on the CPU side. It can occur even when the browser detects a GPU.
+
+1. Save your changes. Restart the local server if it was running during the update.
+2. Open the same URL with `?webgpu=1`, for example [the local terminal on port 4175](http://127.0.0.1:4175/?webgpu=1). On GitHub Pages, first open the regular page to register the service worker, then follow the link in the error message.
+3. Under **AI → Settings → Model and provider**, check for `JSPI: true` and `Isolation: true`. Load the model again. If using a local file, select it again. Check the backend in settings after loading.
+
+This mode requests four threads and lets wllama distribute data across WASM instances. Cross-origin isolation can affect external resources and popup sign-in flows. To switch back, remove `webgpu=1` from the URL and reload the page.
+
 ### Check WebGPU in Google Chrome
 
 Open [AI Lab](https://alex-shur.github.io/quant-terminal-browser/gemma.html) in regular Chrome and click the **WebGPU** badge. If it shows the GPU you want and **FP16 · да** (yes), go straight to Trading Buddy setup. This check requires no model download. The `WebGPU: Hardware accelerated` line in `chrome://gpu` alone does not confirm FP16 support.

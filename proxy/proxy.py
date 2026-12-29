@@ -196,7 +196,7 @@ class Handler(BaseHTTPRequestHandler):
         while chunk := upstream.read1(65536):
             self.wfile.write(chunk)
 
-    def static(self, path):
+    def static(self, path, isolated=False):
         file = (ROOT / (path or "index.html")).resolve()
         if not file.is_relative_to(ROOT) or not file.is_file():
             raise Rejected(404)
@@ -209,7 +209,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.markets:
                 meta += b'<meta name="qt-local-preview" content="moex">'
             data = data.replace(b"<head>", b"<head>" + meta, 1)
-        if path in ("gemma.html", "gemma/worker.js"):
+        if (path in ("gemma.html", "gemma/worker.js", "js/ai/minicpm-worker.js")
+                or (isolated and file == ROOT / "index.html")):
             headers = {"Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp"}
         mime = MIME.get(file.suffix) or mimetypes.guess_type(file.name)[0] or "application/octet-stream"
         self.reply(200, data, mime, headers)
@@ -419,7 +420,7 @@ class Handler(BaseHTTPRequestHandler):
         if not path.startswith("__"):
             if self.command not in ("GET", "HEAD"):
                 raise Rejected(403)
-            return self.static(path)
+            return self.static(path, ("webgpu", "1") in parse_qsl(url.query))
         if self.server.pages.handle(self, path, url.query, "http://" + host):
             return
         if not self.pages_scopes and (self.headers.get("Origin", "http://" + host) != "http://" + host

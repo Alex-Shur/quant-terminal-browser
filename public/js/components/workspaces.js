@@ -1,3 +1,4 @@
+import { askConfirmation } from "../components/confirmation.js";
 import { $, icon } from "./ui.js";
 import { t } from "../i18n.js";
 import { esc } from "../api.js";
@@ -30,10 +31,10 @@ export function library(app, template = false) {
   input.onkeydown = (e) => {
     if (e.key === "Enter") $("#snapshotSave").click();
   };
-  $("#snapshotSave").onclick = () => {
+  $("#snapshotSave").onclick = async () => {
     const name = input.value.trim();
     if (!name || name in Object.prototype) return input.focus();
-    if (Object.hasOwn(items, name) && !confirm(t("Replace saved configuration?"))) return;
+    if (Object.hasOwn(items, name) && !await askConfirmation(t("Replace saved configuration?"), "Replace", name)) return;
     const { type, log, indicators, tf, indicatorColorIndex } = app.active.cfg;
     items[name] = structuredClone(
       template
@@ -60,8 +61,8 @@ export function library(app, template = false) {
   };
   card.querySelectorAll(".library-row").forEach((row) => {
     const name = names[row.dataset.index];
-    $("[data-remove]", row).onclick = () => {
-      if (!confirm(t("Delete") + " «" + name + "»?")) return;
+    $("[data-remove]", row).onclick = async () => {
+      if (!await askConfirmation(t("Delete") + " «" + name + "»?")) return;
       delete items[name];
       app.persist();
       library(app, template);

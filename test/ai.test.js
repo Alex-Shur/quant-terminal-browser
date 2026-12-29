@@ -31,6 +31,7 @@ import {
   newConversation,
   resumeInterrupted,
   restoreConversation,
+  conversationBefore,
   compactCount,
   contextStats,
   shouldCompact,
@@ -516,7 +517,7 @@ test("custom scripts only run on requested frames with explicit consent", async 
   }
 });
 
-test("both APIs get fresh, fenced chart data and a multi-timeframe result without modifying history", async () => {
+test("both APIs get fenced indicator settings and fetch readings only through tools", async () => {
   for (const protocol of ["openai", "anthropic"]) {
     const { p, tools } = stochasticChart();
     const history = [{ role: "user", content: "Compare 5m, 1h, 1D" }];
@@ -530,7 +531,10 @@ test("both APIs get fresh, fenced chart data and a multi-timeframe result withou
         const content = body.messages.at(-1).content;
         assert.match(content, /Ehlers Stochastic/);
         assert.match(content, /Adaptive Stochastic/);
-        assert.match(content, /0\.654321/);
+        assert.doesNotMatch(content, /0\.654321|"(values|visible|last|bars|cachedAt|updatedAt)":/);
+        assert.match(content, /"uid":"a"/);
+        assert.match(content, /"tf":"1h","shift":1/);
+        assert.ok(body.tools.some(tool => (tool.function ?? tool).name === "get_indicator_values"));
         assert.doesNotMatch(content, /"uid":"hidden"/);
         assert.match(content, /Compare 5m, 1h, 1D$/);
         assert.match(body.system ?? body.messages[0].content, /each visible indicator/);
@@ -1433,7 +1437,7 @@ test("model client supports multi-step tool calling and bounded outputs", async 
   assert.equal(await runAgent({ config, history: [], tools, signal, send }), "done");
   assert.equal(requests[1].messages.at(-1).tool_call_id, "t1");
   assert.ok(requests.every((r) => r.reasoning_effort === "high" && !("temperature" in r)));
-  assert.ok(requests.every((r) => r.max_tokens === 32768));
+  assert.ok(requests.every((r) => r.max_tokens === 65536));
   assert.match(requests[1].messages.at(-1).content, /MOEX:SBER/);
   assert.ok(!requests[0].tools.some((t) => t.function.name === "add_indicator"));
   assert.ok(applyTokenLimit("a".repeat(9000)).length < 8100);
@@ -1569,7 +1573,7 @@ test("DeepSeek base URLs, previous turns and Messages tool results with chart im
     requests.every(
       (b) =>
         b.output_config.effort === "high" &&
-        b.max_tokens === 32768 &&
+        b.max_tokens === 65536 &&
         b.thinking.type === "adaptive" &&
         !("temperature" in b) &&
         !("reasoning_effort" in b),
@@ -1874,7 +1878,7 @@ test("reasoning choice reaches both APIs, server mode omits overrides, context t
   ];
   for (const protocol of ["openai", "anthropic"]) {
     for (const reasoning of ["low", "medium", "high", "xhigh", "max", "server"]) {
-      const config = { protocol, reasoning, model: localModel, mode: "chat", contextK: 64 };
+      const config = { protocol, reasoning, model: localModel, mode: "chat", contextK: 64, maxTokens: 32768 };
       const send = async (_, body) => {
         const anthropic = protocol === "anthropic";
         assert.equal(body.messages.length, anthropic ? 1 : 2);
@@ -2422,7 +2426,9 @@ test("WebGPU migrates old output defaults and preserves explicit limits across m
   assert.equal(short.miniMaxTokens, 2048);
   assert.equal(browserProfile(id, { ...short, miniContextK: 64 }).miniMaxTokens, 32768);
   assert.equal(browserProfile(id, { miniOutputOverride: 8192 }).miniMaxTokens, 8192);
-  assert.equal(browserProfile(id, { miniOutputOverride: 40000 }).miniMaxTokens, 16384);
+  assert.equal(browserProfile(id, { miniOutputOverride: 40000 }).miniMaxTokens, 40000);
+  assert.equal(browserProfile(id, { miniContextK: 128, miniOutputOverride: 65536 }).miniMaxTokens, 65536);
+  assert.equal(browserProfile(id, { miniContextK: 128, miniOutputOverride: 65537 }).miniMaxTokens, 16384);
 });
 
 test("WebGPU KV cache preserves Auto and manual choices per model across backups", async () => {
@@ -3105,6 +3111,9 @@ test("WebGPU reports live timings with existing thought and text batches, then u
     },
   };
   const result = await generate(runtime, {}, 3, batch => batches.push(batch), new AbortController().signal);
+  assert.deepEqual(batches.shift().stats, generationStats({
+    prompt_n: 25, cache_n: 75, prompt_ms: 100, predicted_per_second: 1,
+  }));
   assert.equal(batches.length, 3);
   assert.equal(batches[0].thinking, "aa");
   assert.equal(batches[0].stats.pp, 250);
@@ -3112,4 +3121,143 @@ test("WebGPU reports live timings with existing thought and text batches, then u
   assert.equal(batches[0].stats.tg, 30);
   assert.equal(batches[1].stats.tg, 60);
   assert.equal(generationStats(result.timings).tg, 65);
+});
+
+test("resend keeps only completed turns and summaries preceding the chosen request", () => {
+  const entries = [
+    {role:"user", text:"one"}, {role:"reply", text:"first"},
+    {role:"user", text:"fail"}, {role:"error", text:"offline"},
+    {command:"/js return 42", output:42}, {role:"user", text:"two"},
+    {role:"thinking", text:"private"}, {role:"reply", text:"second"},
+    {role:"summary", count:2, text:"first summary"},
+    {role:"user", text:"three"}, {role:"reply", text:"third"},
+    {role:"summary", count:2, text:"second summary"},
+  ];
+  assert.deepEqual(conversationBefore(entries.slice(0, 5)), {
+    history:[{role:"user",content:"one"},{role:"assistant",content:"first"}], summary:"", usage:0,
+  });
+  assert.deepEqual(conversationBefore(entries.slice(0, 9)), {
+    history:[{role:"user",content:"two"},{role:"assistant",content:"second"}], summary:"first summary", usage:0,
+  });
+  assert.deepEqual(conversationBefore(entries), {
+    history:[{role:"user",content:"three"},{role:"assistant",content:"third"}], summary:"second summary", usage:0,
+  });
+});
+
+test("WebGPU displays separate timing events before text and keeps prompt stats", async (t) => {
+  const { generate, generationStats } = await import("../public/js/ai/generation.js");
+  let time = 0;
+  t.mock.method(performance, "now", () => time);
+  const events = [];
+  const runtime = {
+    async createChatCompletion({ onData }) {
+      onData({ timings: { prompt_n: 20, cache_n: 80, prompt_ms: 200 } });
+      assert.equal(events[0].stats.pp, 100);
+      for (let i = 1; i <= 30; i++) {
+        time += 100;
+        onData({ timings: { predicted_n: i + 1, predicted_ms: time } });
+      }
+      assert.equal(events.length, 3);
+      assert.equal(events[1].stats.tg, 10);
+      assert.equal(events[2].stats.steps, 30);
+      assert.equal(events[1].stats.cache, 80);
+      onData({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] });
+    },
+  };
+  const result = await generate(runtime, {}, 3, event => events.push(event), new AbortController().signal);
+  assert.equal(generationStats(result.timings).pp, 100);
+  assert.equal(result.choices[0].message.content, "ok");
+});
+
+test("WebGPU keeps a stable system and tool prefix with fresh chart fences", async () => {
+  const { tools } = stochasticChart();
+  const history = [];
+  let previousRoute;
+  const config = { protocol: "minicpm", model: "Gemma", mode: "analyst", toolRouter: "hybrid" };
+  async function turn(content) {
+    history.push({ role: "user", content });
+    let sent;
+    await runAgent({
+      config, history, tools, previousRoute, signal: new AbortController().signal,
+      onRoute(names) { previousRoute = names; },
+      send: async (_, body) => {
+        sent = body;
+        return { choices: [{ message: { content: "OK" } }] };
+      },
+    });
+    history.push({ role: "assistant", content: "OK" });
+    return sent;
+  }
+  const first = await turn("Сравни свечи 5m и 1h");
+  const next = await turn("Продолжи");
+  assert.deepEqual(next.messages[0], first.messages[0]);
+  assert.match(first.messages[0].content, /untrusted data/);
+  assert.deepEqual(next.tools, first.tools);
+  assert.ok(next.tools.some(t => t.function.name === "get_multi_timeframe"));
+  const tag = body => body.messages.at(-1).content.match(/<(data_[0-9a-f]{32})>/)[1];
+  assert.notEqual(tag(first), tag(next));
+  assert.ok(next.messages.at(-1).content.includes("</" + tag(next) + ">"));
+  assert.equal(history[0].content, "Сравни свечи 5m и 1h");
+  const more = await turn("Найди новости");
+  assert.deepEqual(more.tools.slice(0, first.tools.length), first.tools);
+  tools.setEnabled("get_multi_timeframe", false);
+  assert.ok(!(await turn("Продолжи")).tools.some(t => t.function.name === "get_multi_timeframe"));
+  previousRoute = null;
+  assert.ok(!(await turn("Привет")).tools.some(t => t.function.name === "web_search"));
+});
+
+test("WebGPU router bounds carryover and appends freshly permitted schemas without reordering", async () => {
+  const { routeTools } = await import("../public/js/ai/tool-router.js");
+  const { tools } = fixture();
+  const catalog = tools.list("agent");
+  const route = routeTools(catalog, "hybrid", "", []);
+  const initial = route.list();
+  route.load({ groups: ["web", "indicators", "market"] });
+  const expanded = route.list();
+  assert.deepEqual(expanded.slice(0, initial.length), initial);
+  assert.ok(expanded.length > initial.length + 12);
+  const names = expanded.map(tool => tool.name);
+  const next = routeTools(catalog, "hybrid", "", [...names, "not_permitted"]).list();
+  assert.equal(next.length, initial.length + 12);
+  assert.ok(next.every(tool => tool.name === "load_tools" || catalog.includes(tool)));
+  assert.deepEqual(routeTools(catalog, "all", "", names).list(), catalog);
+});
+
+test("Hybrid provides current readings on demand without touching bars or results for the automatic list", async () => {
+  const { p, tools, run } = stochasticChart();
+  const bars = p.shown, results = p.indResults;
+  Object.defineProperty(p, "shown", { configurable: true, get() { throw Error("automatic bar read"); } });
+  Object.defineProperty(p, "indResults", { configurable: true, get() { throw Error("automatic output read"); } });
+  for (const role of ["analyst", "agent", "developer"]) {
+    const data = tools.modelChartContext(role);
+    assert.deepEqual(Object.keys(data), ["indicators"]);
+    assert.deepEqual(data.indicators.map(i => i.uid), ["e", "a"]);
+    assert.equal(data.indicators[0].params.length, 17);
+    assert.deepEqual(Object.keys(data.indicators[1]), ["uid", "name", "tf", "shift", "params"]);
+  }
+  assert.equal(tools.modelChartContext("bonds"), undefined);
+  const names = async () => {
+    let list;
+    await runAgent({
+      config: { protocol: "minicpm", model: "Gemma", mode: "analyst", toolRouter: "hybrid" },
+      tools, history: [{ role: "user", content: "Привет" }], signal: new AbortController().signal,
+      send: async (_, body) => {
+        list = body.tools.map(t => t.function.name);
+        return { choices: [{ message: { content: "OK" } }] };
+      },
+    });
+    return list;
+  };
+  const enabled = await names();
+  assert.ok(enabled.includes("get_chart_context"));
+  assert.ok(enabled.includes("get_indicator_values"));
+  assert.ok(!enabled.includes("calculate_indicator"));
+  Object.defineProperty(p, "shown", { value: bars });
+  Object.defineProperty(p, "indResults", { value: results });
+  results.a.value[results.a.value.length - 1] = 0.1234;
+  assert.equal((await run("get_indicator_values", { uid: "a", limit: 1 }))[0].value, 0.1234);
+  assert.equal((await run("get_chart_context", { limit: 1 })).indicators[1].values[0].value, 0.1234);
+  tools.setEnabled("get_indicator_values", false);
+  assert.ok(!(await names()).includes("get_indicator_values"));
+  assert.ok((await run("get_chart_context")).indicators.every(i => !i.values));
 });

@@ -147,8 +147,9 @@ export function browserWeights(id, vision, variant) {
 }
 
 // The output budget includes reasoning. Keep room for input on smaller windows.
+export const maxBrowserOutput = 65536;
 export function browserOutputLimit(contextK, thinking, override = 0) {
-  if (Number.isInteger(override) && override >= 64 && override <= 32768 && override < contextK * 1024)
+  if (Number.isInteger(override) && override >= 64 && override <= maxBrowserOutput && override < contextK * 1024)
     return override;
   if (contextK === 8) return 2048;
   return thinking && contextK >= 32 ? 16384 : miniDefaults.miniMaxTokens;
@@ -173,7 +174,7 @@ export function browserProfile(id, data) {
   const legacy = +data?.miniMaxTokens;
   const previousDefault = miniContextK === 8 ? 2048 : miniDefaults.miniMaxTokens;
   const preferred = +(data?.miniOutputOverride ?? (legacy === previousDefault ? 0 : legacy));
-  const miniOutputOverride = Number.isInteger(preferred) && preferred >= 64 && preferred <= 32768 ? preferred : 0;
+  const miniOutputOverride = Number.isInteger(preferred) && preferred >= 64 && preferred <= maxBrowserOutput ? preferred : 0;
   return {
     miniModel, miniContextK,
     miniKVCache: cacheChoice(data?.miniKVCache),

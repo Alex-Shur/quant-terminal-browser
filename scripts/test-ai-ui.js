@@ -267,14 +267,14 @@ export async function checkAssistant(page) {
   assert.ok(await avatar.isVisible());
   const groups = examples.locator("details");
   assert.deepEqual(await groups.locator("summary b").allTextContents(), [
-    "Быстрый старт", "Анализ рынка", "Ehlers DSP", "Торговые сценарии",
+    "Быстрый старт", "Артефакты", "Анализ рынка", "Ehlers DSP", "Торговые сценарии",
     "Работа с графиком", "Исследования и разработка", "Разработка стратегий", "Облигации", "Python · Анализ данных",
   ]);
   assert.deepEqual(await groups.evaluateAll(nodes => nodes.map(g => g.querySelectorAll(".ai-chip").length)),
-    [5, 5, 5, 4, 3, 4, 9, 4, 10]);
+    [5, 10, 5, 5, 4, 3, 4, 9, 10, 10]);
   assert.ok(await groups.first().evaluate(g => g.open));
-  const openExamples = async (index) => {
-    const group = groups.nth(index);
+  const openExamples = async (id) => {
+    const group = examples.locator(`details[data-group="${id}"]`);
     await group.locator("summary").click();
     assert.ok(await group.evaluate(g => g.open));
     assert.equal(await examples.locator("details[open]").count(), 1);
@@ -294,32 +294,32 @@ export async function checkAssistant(page) {
       return mode.value;
     }));
   });
-  await (await openExamples(7)).first().click();
+  await (await openExamples("bonds")).first().click();
   assert.equal(await page.inputValue("#aiMode"), "bonds");
   const analysts = count => Array(count).fill("analyst");
   assert.deepEqual(selected, [
-    [...analysts(4), "chat"], analysts(5), analysts(5), analysts(4), Array(3).fill("agent"),
+    [...analysts(4), "chat"], [...analysts(8), "bonds", "bonds"], analysts(5), analysts(5), analysts(4), Array(3).fill("agent"),
     ["analyst", "analyst", "developer", "analyst"],
-    ["agent", "agent", "analyst", "agent", "analyst", "analyst", "agent", "developer", "developer"], Array(4).fill("bonds"), analysts(10),
+    ["agent", "agent", "analyst", "agent", "analyst", "analyst", "agent", "developer", "developer"], Array(10).fill("bonds"), analysts(10),
   ]);
-  await (await openExamples(2)).nth(2).click();
+  await (await openExamples("ehlers")).nth(2).click();
   assert.match(await input.inputValue(), /Ehlers Stochastic и Adaptive Stochastic\.\nИспользуй настройки/);
   assert.equal(await page.textContent("#aiState"), "");
-  await (await openExamples(4)).last().click();
+  await (await openExamples("actions")).last().click();
   assert.match(await input.inputValue(), /EMA 20.*1h.*\n.*сдвиг \+1/);
   assert.match(await page.textContent("#aiState"), /Агент/);
-  const strategies = await openExamples(6);
+  const strategies = await openExamples("strategies");
   await strategies.first().click();
   assert.match(await input.inputValue(), /Создай стратегию пересечения EMA.*\n.*EMA 21/);
   assert.match(await page.textContent("#aiState"), /Агент/);
   await strategies.nth(4).click();
   assert.match(await input.inputValue(), /3000 свечей/);
   assert.equal(await page.textContent("#aiState"), "");
-  await (await openExamples(5)).nth(2).click();
+  await (await openExamples("research")).nth(2).click();
   assert.match(await input.inputValue(), /Проверь синтаксис/);
   assert.match(await page.textContent("#aiState"), /Разработчик/);
   assert.equal(await page.inputValue("#aiMode"), "developer");
-  await (await openExamples(4)).first().click();
+  await (await openExamples("actions")).first().click();
   assert.equal(await page.inputValue("#aiMode"), "developer");
   await page.selectOption("#aiMode", "analyst");
   assert.equal(posts.length, 0);
@@ -403,14 +403,14 @@ export async function checkAssistant(page) {
   assert.ok(await page.locator("#aiCollectionText:invalid").isVisible());
   await page.fill("#aiCollectionText", "Моя идея\nПодробности");
   await page.click("#aiSave");
-  assert.equal(await groups.count(), 9);
+  assert.equal(await groups.count(), 10);
   assert.equal(await groups.last().locator("summary b").textContent(), "Мои идеи");
   assert.equal(await groups.first().locator("button").count(), 5);
   assert.equal(await examples.locator("button b").count(), 0);
   await groups.first().locator("button").first().click();
   assert.equal(await input.inputValue(), "<b>Свой текст</b>\nБез автозапуска");
   assert.match(await page.textContent("#aiState"), /Разработчик/);
-  await (await openExamples(8)).first().click();
+  await (await openExamples(await groups.last().getAttribute("data-group"))).first().click();
   assert.equal(await input.inputValue(), "Моя идея\nПодробности");
   assert.equal(posts.length, 0);
   await page.click("#aiSetup");
@@ -429,8 +429,8 @@ export async function checkAssistant(page) {
   await page.click("#aiCollectionItemAction");
   await confirmChange();
   await page.click("#aiSave");
-  assert.equal(await examples.locator(".ai-chip").count(), 52);
-  const pythonExamples = await openExamples(8);
+  assert.equal(await examples.locator(".ai-chip").count(), 65);
+  const pythonExamples = await openExamples("python");
   await pythonExamples.filter({hasText: "NumPy FFT"}).click();
   const spectrum = await input.inputValue();
   assert.match(spectrum, /NumPy FFT.*\n.*run_python.*np\.fft\.rfft/);
@@ -446,7 +446,7 @@ export async function checkAssistant(page) {
   await expand("model");
   assert.equal(await page.inputValue('[name="base"]'), "http://127.0.0.1:8080/v1");
   assert.equal(await page.inputValue('[name="model"]'), "deepseek-v4.1-flash");
-  assert.equal(await page.inputValue('[name="maxTokens"]'), "32768");
+  assert.equal(await page.inputValue('[name="maxTokens"]'), "65536");
   assert.equal(await page.inputValue('[name="contextK"]'), "256");
   assert.equal(await page.inputValue('[name="steps"]'), "64");
   assert.equal(await page.getAttribute('[name="steps"]', "max"), "512");
@@ -492,8 +492,8 @@ export async function checkAssistant(page) {
   assert.ok(await page.isHidden("#ai-key"));
   assert.ok(await page.isHidden("#ai-connection"));
   assert.ok(await page.isHidden("#ai-maxTokens"));
-  page.once("dialog", dialog => dialog.accept());
   await page.click("#aiSignIn");
+  await page.click(".qt-question [data-accept]");
   await page.locator("#aiAccount").filter({hasText: "test@example.org"}).waitFor();
   await page.waitForFunction(() => document.getElementById("ai-model").value === "test-slug");
   await page.click("#aiModelToggle");
@@ -681,7 +681,13 @@ export async function checkAssistant(page) {
   assert.equal(await outputLimit.inputValue(), "8192");
   await page.selectOption('[name="miniContextK"]', "64");
   assert.equal(await outputLimit.inputValue(), "16384");
-  assert.equal(await outputLimit.getAttribute("max"), "32768");
+  assert.equal(await outputLimit.getAttribute("max"), "65535");
+  await page.selectOption('[name="miniContextK"]', "128");
+  assert.equal(await outputLimit.getAttribute("max"), "65536");
+  await outputLimit.fill("65536");
+  await outputLimit.blur();
+  assert.equal(await outputLimit.inputValue(), "65536");
+  await page.selectOption('[name="miniContextK"]', "64");
   await outputLimit.fill("23000");
   await thinking.selectOption("false");
   assert.equal(await outputLimit.inputValue(), "23000");
@@ -699,7 +705,7 @@ export async function checkAssistant(page) {
   const variant = page.locator('[name="miniProjector"]');
   assert.equal(await page.inputValue('[name="miniSource"]'), "hf");
   assert.ok(await variant.isHidden());
-  assert.match(await page.textContent("#aiMiniMode"), /medium/);
+  assert.match(await page.textContent("#aiMiniMode"), /high/);
   assert.equal(await vision.inputValue(), "false");
   assert.ok(await projector.isHidden());
   await vision.selectOption("true");
@@ -929,6 +935,9 @@ export async function checkAssistant(page) {
     assert.equal(await candleLimit.evaluate((input) => input.checkValidity()), false);
   }
   await candleLimit.fill("4200");
+  // This fixture inspects every tool schema in the first request.
+  assert.equal(await page.inputValue('[name="toolRouter"]'), "hybrid");
+  await page.selectOption('[name="toolRouter"]', "all");
   await page.selectOption('[name="reasoning"]', "xhigh");
   assert.match(await page.textContent("#aiIntro"), /256k/);
   assert.equal(await page.locator('[name="temperature"]').count(), 0);
@@ -1369,7 +1378,7 @@ export async function checkAssistant(page) {
     const tool = posts[0].tools.find((t) => t.function.name === name);
     assert.equal(tool.function.parameters.properties.limit.maximum, 4200);
   }
-  assert.ok(posts.every((p) => p.max_tokens === 32768 && p.stream === true));
+  assert.ok(posts.every((p) => p.max_tokens === 65536 && p.stream === true));
   assert.ok(posts.every((p) => p.reasoning_effort === "xhigh" && !("temperature" in p)));
   assert.equal(posts[1].messages.at(-1).role, "tool");
   assert.ok(posts[1].messages.at(-1).content.includes(await page.evaluate(() => app.active.cfg.symbol)));
@@ -2045,7 +2054,7 @@ export async function checkAssistant(page) {
   // The drawing example must expose write tools without posting or granting approval.
   await page.click("#aiNew");
   await page.selectOption("#aiMode", "analyst");
-  const actions = await openExamples(4);
+  const actions = await openExamples("actions");
   await actions.first().click();
   assert.equal(await page.inputValue("#aiMode"), "agent");
   assert.match(await input.inputValue(), /draw_horizontal_line/);

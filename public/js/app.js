@@ -1,3 +1,4 @@
+import { askConfirmation } from "./components/confirmation.js";
 import { sourceSettingsHtml, bindSourceSettings } from "./components/connections.js";
 import { openSymbolBrowser } from "./symbol-browser.js";
 import { openHowTo } from "./components/howto.js";
@@ -318,18 +319,18 @@ class App {
       `<button data-act="delete" title="Delete selected drawing (Delete key)"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>` +
       `<button data-act="clear" title="Remove all drawings on this symbol"><svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg></button>`;
     bar.querySelectorAll("button").forEach((b) => (b.title = t(b.title)));
-    bar.onclick = (e) => {
+    bar.onclick = async (e) => {
       const b = e.target.closest("button");
       if (!b) return;
       if (b.dataset.tool) this.setTool(this.tool === b.dataset.tool ? "cursor" : b.dataset.tool);
       if (b.dataset.act === "alert") this.alertOnSelectedDrawing();
       if (b.dataset.act === "delete" && !this.active.deleteSelectedDrawing())
         this.toast("Click a drawing first to select it.");
-      if (
-        b.dataset.act === "clear" &&
-        confirm(`${t("Remove every drawing on")} ${ticker(this.active.cfg.symbol)}?`)
-      )
-        this.active.clearDrawings();
+      if (b.dataset.act === "clear") {
+        const pane = this.active, symbol = pane.cfg.symbol;
+        if (await askConfirmation(`${t("Remove every drawing on")} ${ticker(symbol)}?`) &&
+            pane === this.active && pane.cfg.symbol === symbol) pane.clearDrawings();
+      }
     };
     this.setTool("cursor");
   }
@@ -659,7 +660,7 @@ class App {
           !state.watchlists || !Object.values(state.watchlists).every((list) => Array.isArray(list) && list.every((s) => typeof s === "string")) ||
           !Object.hasOwn(state.watchlists, state.activeWatchlist) || !state.settings)
           throw new Error(t("Invalid settings file"));
-        if (!confirm(t("Replace local settings and paper account with this trusted backup?"))) return;
+        if (!await askConfirmation(t("Replace local settings and paper account with this trusted backup?"), "Replace")) return;
         this.flushSave();
         api.store.write("state", state);
         location.reload();
@@ -667,7 +668,7 @@ class App {
     };
     $("#clearHistory").onclick = async () => {
       const shared = document.querySelector('meta[name="qt-ohlcv-cache"]')?.content === "1";
-      if (!confirm(t(shared ? "Clear candle history in this browser and the shared SQLite cache?" : "Delete downloaded candle history?"))) return;
+      if (!await askConfirmation(t(shared ? "Clear candle history in this browser and the shared SQLite cache?" : "Delete downloaded candle history?"), "Clear")) return;
       try { await api.clearHistory(); this.toast(t("History cleared")); }
       catch (error) { this.toast(error.message, "err"); }
     };

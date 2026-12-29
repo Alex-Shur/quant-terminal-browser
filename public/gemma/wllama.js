@@ -1,12 +1,12 @@
 import { gguf, ggufFiles, wModule, wAsset, savedGGUF } from "./models.js";
 
 // Stream into browser-managed storage, never a multi-GB JS array.
-async function download(file, cache, signal, progress) {
+async function download(file, cache, signal, progress, connections) {
   let blob;
   if (cache) {
     await cache.download(file.url, {
       signal,
-      connections: 2,
+      connections,
       progressCallback: ({ loaded }) => progress(loaded),
     });
     blob = await cache.open(file.url);
@@ -29,7 +29,7 @@ async function download(file, cache, signal, progress) {
   return blob;
 }
 
-export async function loadWllama({ id, file, weights, context, vision, cache, cpu, kvCache }, signal, emit) {
+export async function loadWllama({ id, file, weights, context, vision, cache, cpu, kvCache, connections = 2 }, signal, emit) {
   const started = performance.now();
   emit("stage", { text: "Запуск wllama и WebAssembly…" });
   const { Wllama } = await wModule();
@@ -70,7 +70,7 @@ export async function loadWllama({ id, file, weights, context, vision, cache, cp
           if (performance.now() - last < 140) return;
           last = performance.now();
           emit("progress", { via, loaded: Math.min(loaded, entry.size) + offset, total });
-        }),
+        }, connections),
       );
     }
     offset += entry.size;
@@ -83,7 +83,9 @@ export async function loadWllama({ id, file, weights, context, vision, cache, cp
     ...(ubatch && { n_ubatch: ubatch }),
     ...(kvCache && { cache_type_k: kvCache, cache_type_v: kvCache, flash_attn: true }),
     n_gpu_layers: cpu ? 0 : 999,
-    n_threads: cpu ? 4 : 1,
+    // Shared WASM memory lets wllama allocate extra workers for the host
+    // part of large models. Keep requesting all supported layers on WebGPU.
+    n_threads: cpu || (globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined") ? 4 : 1,
     n_parallel: 1,
     jinja: true,
     reasoning_format: "deepseek",

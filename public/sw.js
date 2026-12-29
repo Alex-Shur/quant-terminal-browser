@@ -1,7 +1,7 @@
 // Only same-project application assets. Never intercept external market data or proxies.
 const scope = self.registration.scope;
 const prefix = "qt-shell:" + scope + ":";
-const version = prefix + "184";
+const version = prefix + "193";
 const assets = [
   "LICENSE",
   "LICENSE.ru.md",
@@ -81,6 +81,7 @@ const assets = [
   "js/ai/indicator-context.js",
   "js/ai/drafts.js",
   "js/ai/panel.js",
+  "js/ai/resend.js",
   "js/ai/artifacts.js",
   "js/ai/artifact-frame.html",
   "js/ai/prompts.js",
@@ -102,6 +103,7 @@ const assets = [
   "js/chart.js",
   "js/components/chart-loading.js",
   "js/components/color-picker.js",
+  "js/components/confirmation.js",
   "js/components/connections.js",
   "js/components/howto.js",
   "js/components/indicator-style.js",
@@ -174,20 +176,32 @@ self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
+  const isolated = request.mode === "navigate" && url.searchParams.get("webgpu") === "1";
   if (request.mode === "navigate") url.search = "";
   if (url.href === scope) url.pathname += "index.html";
   if (!files.has(url.href)) return;
+  // GitHub Pages cannot set isolation headers. Apply them only on delivery,
+  // never store the opt-in page under the normal terminal cache key.
+  const page = url.href === new URL("index.html", scope).href;
+  const worker = url.href === new URL("js/ai/minicpm-worker.js", scope).href;
+  function deliver(response) {
+    if (!response.ok || !(worker || (page && isolated))) return response;
+    const headers = new Headers(response.headers);
+    headers.set("Cross-Origin-Opener-Policy", "same-origin");
+    headers.set("Cross-Origin-Embedder-Policy", "require-corp");
+    return new Response(response.body, { status: response.status, headers });
+  }
   event.respondWith((async () => {
     const cache = await caches.open(version);
     try {
-      const response = await fetch(request);
+      const response = await fetch(page && isolated ? url.href : request);
       if (response.ok && response.type === "basic") {
         try { await cache.put(url.href, response.clone()); } catch { /* quota */ }
       }
-      return response;
+      return deliver(response);
     } catch (e) {
       const hit = await cache.match(url.href);
-      if (hit) return hit;
+      if (hit) return deliver(hit);
       throw e;
     }
   })());

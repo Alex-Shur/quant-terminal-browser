@@ -29,7 +29,7 @@ async function execute(job, controller) {
       }
       let backend;
       runtime = await loadWllama(
-        { file: file ? (vision ? [file, job.projector] : [file]) : null, weights, vision, context, cache: !file,
+        { file: file ? (vision ? [file, job.projector] : [file]) : null, weights, vision, context, cache: !file, connections: job.connections,
           kvCache: browserKVCache(model, job.kvCache) },
         signal,
         (event, data) => {
@@ -46,7 +46,7 @@ async function execute(job, controller) {
       postMessage({ id, result });
     }
   } catch (error) {
-    postMessage({ id, error: error.message || String(error) });
+    postMessage({ id, error: error.message || String(error), errorName: error.name });
   }
 }
 

@@ -1,3 +1,4 @@
+import { askConfirmation, askText } from "../components/confirmation.js";
 import { sparkPoints } from "../components/metrics.js";
 import { $, icon, menu, chooseColumns } from "../components/ui.js";
 import { t } from "../i18n.js";
@@ -154,8 +155,8 @@ export function watchlistPanel(app, side, paperSymbols) {
       renderWatchlist();
       refreshQuotes();
     };
-    $("#wlNew").onclick = () => {
-      const n = prompt(t("Name for the new list"))?.trim();
+    $("#wlNew").onclick = async () => {
+      const n = await askText(t("Name for the new list"), "", "Add");
       if (!n || app.state.watchlists[n]) return;
       app.state.watchlists[n] = [];
       app.state.watchlistShowAll = false;
@@ -163,9 +164,9 @@ export function watchlistPanel(app, side, paperSymbols) {
       app.persist();
       renderWatchlist();
     };
-    $("#wlDel").onclick = () => {
+    $("#wlDel").onclick = async () => {
       if (names.length < 2) return app.toast("Keep at least one list.");
-      if (!confirm(t("Delete") + " «" + app.state.activeWatchlist + "»?")) return;
+      if (!await askConfirmation(t("Delete") + " «" + app.state.activeWatchlist + "»?")) return;
       delete app.state.watchlists[app.state.activeWatchlist];
       app.state.activeWatchlist = Object.keys(app.state.watchlists)[0];
       app.persist();

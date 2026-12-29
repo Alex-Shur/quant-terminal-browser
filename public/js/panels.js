@@ -1,3 +1,4 @@
+import { askConfirmation } from "./components/confirmation.js";
 import { api, esc, fmtPrice, fmtPct, fmtNum, ticker, exchange } from "./api.js";
 import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { makeResizable, LIMITS } from "./resize.js";
@@ -677,9 +678,11 @@ export function initPanels(app, restored) {
     };
     $("#ppBuy").onclick = () => place("buy");
     $("#ppSell").onclick = () => place("sell");
-    $("#ppReset").onclick = () => {
-      if (!confirm(t("Reset the paper account? Positions, orders and history are cleared."))) return;
-      app.state[replayPane() ? "replayPaper" : "paper"] = {
+    $("#ppReset").onclick = async () => {
+      const target = replayPane();
+      if (!await askConfirmation(t("Reset the paper account? Positions, orders and history are cleared."), "Reset")) return;
+      if (target !== replayPane()) return;
+      app.state[target ? "replayPaper" : "paper"] = {
         initial: Number($("#ppInit").value) || 100000,
         cash: Number($("#ppInit").value) || 100000,
         feePct: Number($("#ppFee").value) || 0,
@@ -823,7 +826,7 @@ export function initPanels(app, restored) {
         const def = await app.importCustom(file);
         if (def) app.active.addIndicator(def.id);
       }
-      if (btn.dataset.act === "del" && confirm(`${t("Delete")} ${file}?`)) {
+      if (btn.dataset.act === "del" && await askConfirmation(`${t("Delete")} ${file}?`)) {
         await api.custom.erase(file);
         renderEditor();
       }

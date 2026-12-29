@@ -384,8 +384,12 @@ async function checkWatchlistMenu(page) {
   assert.equal(await entry("Test <1>").getAttribute("aria-checked"), "true");
   await page.keyboard.press("Escape");
   await page.selectOption("#wlSel", "Test <1>");
-  page.once("dialog", dialog => dialog.accept());
   await page.click("#wlDel");
+  await page.waitForSelector(".qt-question[open]");
+  await page.keyboard.press("Escape");
+  assert.equal(await page.inputValue("#wlSel"), "Test <1>");
+  await page.click("#wlDel");
+  await page.click(".qt-question [data-accept]");
   await page.selectOption("#wlSel", "MOEX");
   assert.deepEqual(await state(), original);
   await page.evaluate(symbols => {
@@ -440,6 +444,17 @@ async function checkDrawingSettings(page) {
   const read = () => page.evaluate(() => app.getDrawings(app.active.cfg.symbol).at(-1));
   const before = await read();
   assert.equal(before.type, "hline");
+  await page.evaluate(() => app.setTool("text"));
+  await chart.click({ position });
+  const note = page.locator(".qt-question input");
+  await note.fill("Заметка");
+  await note.press("Enter");
+  assert.equal((await read()).text, "Заметка");
+  await page.click('[data-act="clear"]');
+  await page.keyboard.press("Escape");
+  assert.equal((await read()).text, "Заметка");
+  await page.evaluate(() => app.active.deleteSelectedDrawing());
+  assert.deepEqual(await read(), before);
   await open();
   await page.selectOption(".drawing-settings [data-width]", "5");
   await page.keyboard.press("Escape");
@@ -1621,9 +1636,9 @@ try {
   });
   assert.deepEqual(full, [true, true, true, true, true]);
   settings.settings.zone = "UTC";
-  page.once("dialog", (dialog) => dialog.accept());
   await Promise.all([
     page.waitForNavigation(),
+    page.click(".qt-question [data-accept]"),
     page.setInputFiles("#backupFile", {
       name: "settings.json",
       mimeType: "application/json",

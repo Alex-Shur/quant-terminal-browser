@@ -1,3 +1,4 @@
+import { askConfirmation, askText } from "../components/confirmation.js";
 import { $, icon, chooseColumns } from "../components/ui.js";
 import { t } from "../i18n.js";
 import { api, esc, fmtPrice, fmtNum, fmtPct } from "../api.js";
@@ -136,18 +137,18 @@ export function screenerPanel(app, bottom, addSymbol) {
           drawScreener();
         },
       );
-    $("#scSave").onclick = () => {
-      const name = prompt(t("Save filters"), sc.name || "")?.trim();
+    $("#scSave").onclick = async () => {
+      const name = await askText(t("Save filters"), sc.name || "");
       if (!name || name in Object.prototype) return;
-      if (presets[name] && !confirm(t("Replace saved configuration?"))) return;
+      if (presets[name] && !await askConfirmation(t("Replace saved configuration?"), "Replace", name)) return;
       const { universe, filters, sort, dir, rule, tf } = sc;
       presets[name] = structuredClone({ universe, filters, sort, dir, rule, tf });
       sc.name = name;
       app.persist();
       renderScreener();
     };
-    $("#scRemove").onclick = () => {
-      if (sc.name && confirm(t("Delete") + " «" + sc.name + "»?")) {
+    $("#scRemove").onclick = async () => {
+      if (sc.name && await askConfirmation(t("Delete") + " «" + sc.name + "»?")) {
         delete presets[sc.name];
         sc.name = "";
         app.persist();

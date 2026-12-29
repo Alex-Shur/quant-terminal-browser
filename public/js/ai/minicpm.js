@@ -1,7 +1,8 @@
+import { askConfirmation } from "../components/confirmation.js";
 import { generationStats } from "./generation.js";
 import { probeGPU, savedGGUF, wModule } from "../../gemma/models.js";
 import {
-  browserKVCache, browserModels, browserOutputLimit, browserProfile, browserProfiles,
+  maxBrowserOutput, browserKVCache, browserModels, browserOutputLimit, browserProfile, browserProfiles,
   browserWeights, estimatedVramMiB, kvCacheMiB, miniGPUProblem,
 } from "./minicpm-model.js";
 import { tr } from "./web-client.js";
@@ -102,7 +103,7 @@ export function miniFields(tr) {
       <label>${tr("Context (k)", "Контекст (k)")}<select class="in" name="miniContextK">
         <option>8</option><option>16</option><option>32</option><option>64</option><option>128</option>
       </select></label>
-      <label>${tr("Max output", "Макс. вывод")}<input class="in" type="number" name="miniMaxTokens" min="64" max="32768" required></label>
+      <label>${tr("Max output", "Макс. вывод")}<input class="in" type="number" name="miniMaxTokens" min="64" max="${maxBrowserOutput}" required></label>
     </div>
     <label>${tr("KV cache quantization", "Квантизация KV-кеша")}<select class="in" name="miniKVCache">
       <option value="auto">Auto</option>
@@ -155,6 +156,7 @@ export function attachMini(q, controls, saved) {
   const entriesForSelection = () => browserWeights(model, vision(), variant());
   const imageFile = () => local() && vision() ? projector.files[0] : null;
   const serverFields = ["contextK", "maxTokens", "reasoning", "streaming"];
+  const serialRetries = new Set();
   let worker, pending, loaded, loading, cache, sequence = 0, lookup = 0;
   const matches = () => loaded && loaded.model === model && loaded.file === source() &&
     loaded.kvCache === kvFormat() &&
@@ -172,7 +174,9 @@ export function attachMini(q, controls, saved) {
     node.classList.toggle("ai-risk", !!problem);
     node.classList.toggle("up", !!gpu && !problem);
     node.textContent = !gpu ? tr("Checking WebGPU and FP16…", "Проверка WebGPU и FP16…") :
-      "WebGPU: " + !gpu.issue + " · FP16: " + (gpu.f16 ?? "—");
+      "WebGPU: " + !gpu.issue + " · FP16: " + (gpu.f16 ?? "—") +
+      " · JSPI: " + !!globalThis.WebAssembly?.Suspending +
+      " · " + tr("Isolation", "Изоляция") + ": " + !!globalThis.crossOriginIsolated;
     if (problem) node.append(document.createElement("br"), gpuMessage());
   }
 
@@ -189,11 +193,23 @@ export function attachMini(q, controls, saved) {
     return result;
   }
 
+  const progressBar = document.createElement("progress");
+  progressBar.id = "aiMiniProgress";
+  progressBar.max = 100;
+  const percentLabel = document.createElement("span");
   let loadingLabel;
-  function statusText(en, ru = en) {
-    loadingLabel = loading ? [en, ru] : null;
-    status.textContent = tr(en, ru);
-    status.hidden = !status.textContent;
+  function statusText(en, ru = en, percent = null) {
+    loadingLabel = loading ? [en, ru, percent] : null;
+    const label = tr(en, ru);
+    status.hidden = !label;
+    if (percent === null) {
+      status.textContent = label;
+      return;
+    }
+    progressBar.setAttribute("aria-label", label);
+    progressBar.value = percent;
+    if (percentLabel.textContent !== percent + "%") percentLabel.textContent = percent + "%";
+    if (!status.contains(progressBar)) status.replaceChildren(progressBar, percentLabel);
   }
 
   async function cacheInfo() {
@@ -302,18 +318,22 @@ export function attachMini(q, controls, saved) {
     cacheInfo();
   }
 
-  function showStats(stats) {
+  let lastStats;
+  function showStats(stats, previous = false) {
+    lastStats = stats;
     const row = q("GpuStats");
     const number = value => value.toLocaleString(document.documentElement.lang || undefined, { maximumFractionDigits: 1 });
     const speed = value => value > 0 ? number(value) + " t/s" : "—";
     row.hidden = false;
-    row.textContent = "pp " + speed(stats.pp) + " · tg " + speed(stats.tg) +
-      " · cache " + (stats.cache == null ? "—" : number(stats.cache) + "%");
+    row.textContent = (previous ? tr("Previous call · ", "Прошлый вызов · ") : "") + "pp " + speed(stats.pp) + " · tg " + speed(stats.tg) +
+      " · cache " + (stats.cache == null ? "—" : number(stats.cache) + "%") +
+      (stats.steps == null ? "" : " · " + number(stats.steps + 1) + tr(" tok", " ток."));
     row.title = tr("pp — prompt processing, tg — generation, cache — reused input tokens",
       "pp — обработка запроса, tg — генерация, cache — повторно использованные токены") +
       (stats.total ? " · " + stats.cached + " / " + stats.total : "");
   }
   function unload(error = new Error(needLoad())) {
+    lastStats = null;
     q("GpuStats").hidden = true;
     if (worker) {
       worker.onmessage = worker.onerror = null;
@@ -353,11 +373,9 @@ export function attachMini(q, controls, saved) {
       }
     } else if (data.event === "progress") {
       const { loaded, total } = data.data;
-      if (loaded === total) statusText("Loading weights into GPU memory…", "Подготовка модели в видеопамяти…");
-      else {
-        const progress = (loaded / 1e9).toFixed(2) + " / " + (total / 1e9).toFixed(2) + " GB · " + Math.floor(100 * loaded / total) + "%";
-        statusText(progress, progress.replaceAll(".", ",").replace("GB", "ГБ"));
-      }
+      if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(loaded)) return;
+      if (loaded >= total) statusText("Loading weights into GPU memory…", "Подготовка модели в видеопамяти…");
+      else statusText("Model download", "Загрузка модели", Math.max(0, Math.floor(100 * loaded / total)));
     } else if (data.event === "stage") {
       if (data.data.projector) statusText("Downloading vision projector…", data.data.text);
       else statusText(data.data.text.includes("Hugging") ? "Connecting to Hugging Face…" : "Starting wllama…", data.data.text);
@@ -365,7 +383,7 @@ export function attachMini(q, controls, saved) {
       gpu = { ...data.gpuFailure, worker: true };
       showGPU();
       pending.reject(new Error(gpuMessage()));
-    } else if (data.error) pending.reject(new Error(data.error));
+    } else if (data.error) pending.reject(Object.assign(new Error(data.error), { name: data.errorName || "Error" }));
     else pending.resolve(data.result);
   }
 
@@ -396,9 +414,10 @@ export function attachMini(q, controls, saved) {
         if (event.target === worker) unload(Error(event.message || "WebGPU worker failed"));
       };
       try {
-        const backend = await call({ type: "load", model, kvCache, file: input, vision: vision(),
+        const backend = await call({ type: "load", model, kvCache, file: input, vision: vision(), connections: serialRetries.has(model) ? 1 : 2,
           projector: extra, variant: variant(), context: context * 1024 }, signal);
         signal.throwIfAborted();
+        if (!input) serialRetries.delete(model);
         loaded = { model, kvCache, file: input, vision: vision(), projector: extra, variant: variant(), context, backend };
       } catch (error) {
         unload();
@@ -416,7 +435,7 @@ export function attachMini(q, controls, saved) {
   q("MiniDelete").onclick = async () => {
     const entries = entriesForSelection();
     const name = weights().label + (vision() ? " + mmproj" : "");
-    if (!confirm(tr("Delete cached model", "Удалить модель из кеша") + " · " + name + "?")) return;
+    if (!await askConfirmation(tr("Delete cached model", "Удалить модель из кеша") + " · " + name + "?")) return;
     q("MiniDelete").disabled = save.disabled = true;
     try {
       for (const entry of entries) {
@@ -433,7 +452,7 @@ export function attachMini(q, controls, saved) {
   const override = controls.miniOutputOverride;
   function updateOutput() {
     const contextK = +controls.miniContextK.value;
-    output.max = Math.min(32768, contextK * 1024 - 1);
+    output.max = Math.min(maxBrowserOutput, contextK * 1024 - 1);
     output.value = browserOutputLimit(contextK, controls.miniThinking.value === "true", +override.value);
   }
   output.oninput = () => { override.value = output.value || "0"; };
@@ -505,13 +524,41 @@ export function attachMini(q, controls, saved) {
     },
     error(error) {
       if (error.name === "AbortError") return statusText("Loading cancelled", "Загрузка отменена");
-      if (!local() && /QuotaExceeded|No space available|quota.*exceeded/i.test(error.message))
-        return statusText("Not enough browser storage. Free up site storage or select Local file.",
-          "В хранилище браузера не хватает места. Освободите место в кеше сайта или выберите «Локальный файл».");
+      if (/does not fit in one wasm|needs? multi-thread/i.test(error.message)) {
+        if (!globalThis.WebAssembly?.Suspending)
+          return statusText("Large models require WebAssembly JSPI. Update your browser or try Chrome.",
+            "Для больших моделей нужна поддержка WebAssembly JSPI. Обновите браузер или попробуйте Chrome.");
+        if (globalThis.crossOriginIsolated)
+          return statusText("wllama could not allocate shared memory. Try a smaller context or model.",
+            "wllama не удалось выделить общую память. Уменьшите контекст или выберите модель поменьше.");
+        statusText("The CPU part exceeds the 4 GiB WASM limit. Save your changes before reloading. ",
+          "Для части модели в оперативной памяти недостаточно 4 ГиБ WASM. Сохраните изменения перед перезагрузкой. ");
+        const url = new URL(location.href);
+        if (url.searchParams.get("webgpu") === "1") {
+          status.append(tr("Isolation unavailable. Check the service worker or restart the updated local proxy.",
+            "Изоляция недоступна. Проверьте Service Worker или перезапустите обновлённый локальный прокси."));
+        } else {
+          url.searchParams.set("webgpu", "1");
+          const link = document.createElement("a");
+          link.href = url.href;
+          link.textContent = tr("Reload with multithreading", "Перезагрузить с многопоточностью");
+          status.append(link);
+        }
+        return;
+      }
+      if (!local() && (error.name === "QuotaExceededError" ||
+          /QuotaExceeded|No space available|quota.*exceeded|storage is full|Cannot write past/i.test(error.message))) {
+        serialRetries.add(model);
+        return statusText(
+          "The browser could not write the model to the site cache. Check the site storage quota. Retry to download with one connection, or choose Local file.",
+          "Браузер не смог записать модель в кеш сайта. Проверьте квоту хранилища сайта. Повторите загрузку в один поток или выберите «Локальный файл»."
+        );
+      }
       statusText(error.message);
     },
     async send(config, body, signal, preview, activity) {
-      showStats({});
+      if (lastStats) showStats(lastStats, true);
+      else showStats({});
       const result = await call({
         type: "complete", body, thinking: config.miniThinking, effort: config.miniEffort,
         interval: config.miniStreamSeconds, timeout: config.modelTimeout,
@@ -521,7 +568,7 @@ export function attachMini(q, controls, saved) {
         if (part.thinking) preview?.(part.thinking, true, part.thinkingMs);
         if (part.content) preview?.(part.content, false, part.thinkingMs);
       });
-      showStats(generationStats(result.timings));
+      if (result.timings) showStats(generationStats(result.timings));
       return result;
     },
   };

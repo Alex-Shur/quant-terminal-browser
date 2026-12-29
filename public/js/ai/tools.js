@@ -86,12 +86,15 @@ export function terminalTools(app, api, approve, report, client = createWebClien
     const indicators = chartIndicators(p, limit, visible, tools.isEnabled("get_indicator_values"));
     return { ...snapshot, indicators };
   }
-  // The initial snapshot reads cached chart output only. It never loads a feed or runs a script.
+  // The automatic list must not touch bars, displayed values or indicator scripts.
   tools.modelChartContext = (mode) => {
     const p = app.active;
     if (!p || !tools.list(mode).some((t) => t.name === "get_chart_context")) return;
-    if (!tools.isEnabled("get_active_indicators") || !p.cfg.indicators.some((i) => !i.hidden)) return;
-    return chartContext(p, 5);
+    if (!tools.isEnabled("get_active_indicators")) return;
+    const indicators = activeIndicators(p)
+      .filter(ind => !ind.hidden)
+      .map(({ uid, name, tf, shift, params }) => ({ uid, name, tf, shift, params }));
+    if (indicators.length) return { indicators };
   };
   add(
     "get_chart_context",

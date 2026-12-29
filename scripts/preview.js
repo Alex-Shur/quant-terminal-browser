@@ -172,8 +172,10 @@ export async function preview({ port = 0, mount = "/", proxy = false, chatgpt = 
         body = body.toString().replace("<head>", '<head><meta name="qt-local-preview" content="moex">');
       if (cache && relative === "index.html")
         body = body.toString().replace("<head>", '<head><meta name="qt-ohlcv-cache" content="1">');
-      // Isolate only the lab and its worker so wllama can use shared WASM memory on CPU.
-      if (relative === "gemma.html" || relative === "gemma/worker.js") {
+      // Opt in for the terminal because isolation affects external resources and popups.
+      if (relative === "gemma.html" || relative === "gemma/worker.js" ||
+          relative === "js/ai/minicpm-worker.js" ||
+          (relative === "index.html" && url.searchParams.get("webgpu") === "1")) {
         res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
         res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
       }

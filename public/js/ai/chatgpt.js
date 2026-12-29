@@ -1,3 +1,4 @@
+import { showNotice } from "../components/confirmation.js";
 import { onPages, enabled, bridgeURL, bridgeHeaders } from "../../browser/pages.js";
 import { tr } from "./web-client.js";
 
@@ -143,7 +144,7 @@ export function attachChatGPT(q, controls, resetModels, onChange) {
           /* private window */
         }
         if (!welcomed) {
-          alert(
+          await showNotice("ChatGPT",
             tr(
               "You’re using your ChatGPT plan. Manage usage in ChatGPT settings.",
               "Напарник использует ваш план ChatGPT. Лимиты доступны в настройках ChatGPT.",

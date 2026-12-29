@@ -1574,3 +1574,38 @@ table.t th {
 .menu.submenu button { overflow-wrap: anywhere; }
 .menu.submenu svg { flex-shrink: 0; color: var(--accent); }
 .menu.submenu [aria-checked="false"] svg { visibility: hidden; }
+
+.qt-question {
+  width: min(440px, 92vw);
+  max-height: 90vh;
+  margin: auto;
+  padding: 20px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+}
+.qt-question::backdrop {
+  background: #060b168c;
+}
+.qt-question h3 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+}
+.qt-question p, .qt-question .in {
+  width: 100%;
+  margin: 12px 0 0;
+}
+.qt-question-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+.qt-question .danger {
+  border-color: currentColor;
+}

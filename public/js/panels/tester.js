@@ -1,3 +1,4 @@
+import { askText } from "../components/confirmation.js";
 import { runJS } from "../strategy-runner.js";
 import { strategyEditor, exampleJS } from "../components/strategy-editor.js";
 import { sameRun, drawdown } from "../components/metrics.js";
@@ -288,8 +289,8 @@ export function testerPanel(app, bottom, restored) {
         app.toast(e.message, "err");
       }
     };
-    $("#tSave").onclick = () => {
-      const name = prompt(t("Save strategy"));
+    $("#tSave").onclick = async () => {
+      const name = await askText(t("Save strategy"));
       if (!name) return;
       saveStrategy(name, readTester());
     };

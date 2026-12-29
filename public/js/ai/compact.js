@@ -17,16 +17,27 @@ export function newConversation() {
 export function restoreConversation(session) {
   const state = { ...newConversation(), ...session?.conversation };
   if (state.summary || state.history.length || !session?.entries?.length) return state;
-  const history = [];
+  return conversationBefore(session.entries);
+}
+
+// Rebuild only completed turns in the retained transcript. A summary replaces
+// the number of earlier messages that were actually compacted at that point.
+export function conversationBefore(entries) {
+  const state = newConversation();
   let user;
-  for (const entry of session.entries) {
-    if (entry.role === "user") user = entry.text;
-    if (entry.role === "reply" && user) {
-      history.push({role: "user", content: user}, {role: "assistant", content: entry.text});
+  for (const entry of entries) {
+    if (entry.role === "summary") {
+      if (Number.isSafeInteger(entry.count) && entry.count > 0 && entry.count % 2 === 0) {
+        state.summary = entry.text;
+        state.history.splice(0, entry.count);
+      }
+    } else if (entry.role === "user") user = entry.text;
+    else if (entry.role === "reply" && user) {
+      state.history.push({role: "user", content: user}, {role: "assistant", content: entry.text});
       user = null;
     }
   }
-  return { ...state, history, usage: 0 };
+  return state;
 }
 
 const continuation = /^(?:(?:пожалуйста|please)[, ]+)?(?:продолжи(?:ть|м|те)?|продолжай|дальше|continue|resume|go on)(?:[\s,.!?…]|$)/iu;
