@@ -733,10 +733,10 @@ test("reject unauthorized changes, invalid inputs, stale approvals and custom ex
   await assert.rejects(exec("web_search", { query: "SBER", page: 0 }), /Invalid/);
   await assert.rejects(exec("web_search", { query: "SBER", refresh: "true" }), /Invalid/);
   await assert.rejects(exec("web_fetch", { url: "https://example.org" }), /denied/);
-  await assert.rejects(exec("web_fetch", { url: "https://example.org", maxChars: 30001 }), /Invalid/);
+  await assert.rejects(exec("web_fetch", { url: "https://example.org", maxChars: "many" }), /Invalid/);
   await assert.rejects(exec("web_fetch", { url: "https://example.org" }, "chat"), /mode/);
   await assert.rejects(exec("web_search", { query: "SBER" }, "chat"), /mode/);
-  await assert.rejects(exec("web_search", { query: "SBER", limit: 11 }), /Invalid/);
+  await assert.rejects(exec("web_search", { query: "SBER", limit: 1.5 }), /Invalid/);
   await assert.rejects(exec("web_search", { query: "X".repeat(301) }), /Invalid/);
   await assert.rejects(exec("capture_chart"), /denied/);
   await assert.rejects(exec("add_indicator", { id: "ema" }, "agent"), /denied/);
@@ -1727,6 +1727,34 @@ test("cloud profiles pin direct and proxied requests and isolate proxy secrets",
   assert.equal(cloudTarget("custom", "models", headers, {QT_CUSTOM_BASE_URL: url}).target.href, url + "/models");
   for (const base of ["http://example.org", "https://s:p@example.org", url + "?key=x", url + "#x"])
     assert.throws(() => modelBase(base, "custom"));
+});
+
+test("Local LLM keeps Bearer auth for models and chat on LAN via direct and proxy", async t => {
+  const savedFetch = globalThis.fetch, savedDocument = globalThis.document;
+  const savedLocation = globalThis.location;
+  globalThis.location = { hostname: "127.0.0.1" };
+  t.after(() => {
+    globalThis.fetch = savedFetch;
+    if (savedLocation) globalThis.location = savedLocation;
+    else delete globalThis.location;
+    if (savedDocument) globalThis.document = savedDocument;
+    else delete globalThis.document;
+  });
+  globalThis.document = { querySelector: () => ({ content: "__llm/" }) };
+  const origin = "http://192.168.1.130:8080";
+  for (const connection of ["direct", "proxy"]) {
+    const config = { provider: "local", base: origin + "/v1", protocol: "openai", key: "fixture", connection };
+    for (const body of [null, { messages: [] }]) {
+      globalThis.fetch = async (url, opts) => {
+        const proxy = connection === "proxy";
+        assert.equal(url, (proxy ? "./__llm/v1/" : origin + "/v1/") + (body ? "chat/completions" : "models"));
+        assert.equal(opts.headers.Authorization, "Bearer fixture");
+        assert.equal(opts.headers["x-qt-model-origin"], proxy ? origin : undefined);
+        return Response.json({});
+      };
+      await request(config, body);
+    }
+  }
 });
 
 test("cloud request adapts headers and payload without changing shared request objects", async t => {
@@ -3260,4 +3288,66 @@ test("Hybrid provides current readings on demand without touching bars or result
   tools.setEnabled("get_indicator_values", false);
   assert.ok(!(await names()).includes("get_indicator_values"));
   assert.ok((await run("get_chart_context")).indicators.every(i => !i.values));
+});
+
+test("API meter samples reasoning and reply every three seconds, then uses server timings", async () => {
+  const { apiMeter } = await import("../public/js/ai/api-stats.js");
+  let now = 0;
+  const rows = [], meter = apiMeter(stats => rows.push(stats), () => now);
+  const response = await readModelStream(eventsBody([
+    delta({ reasoning_content: "abc" }),
+    delta({ reasoning_content: "def" }),
+    delta({ content: "ghi" }),
+    delta({ content: "jklmnopqr" }, "stop"),
+    { choices: [], timings: { prompt_n: 25, cache_n: 75, prompt_ms: 500 } },
+    { choices: [], timings: { predicted_n: 11, predicted_ms: 500 } },
+    "[DONE]",
+  ]), false, undefined, undefined, (data, part) => {
+    now += 1500;
+    meter.sample(data, part);
+  });
+  assert.deepEqual(rows.slice(0, 2).map(s => s.output), [2, 6]);
+  assert.ok(rows.slice(0, 2).every(s => s.estimated && s.cache == null && s.pp == null));
+  meter.finish(response);
+  const last = rows.at(-1);
+  assert.deepEqual([last.pp, last.tg, last.cache, last.output], [50, 20, 75, 11]);
+  assert.equal(response.usage, undefined);
+});
+
+test("Local API retries without optional timings and keeps usage metrics", async t => {
+  const bodies = [], rows = [];
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    const body = JSON.parse(opts.body);
+    bodies.push(body);
+    if (body.timings_per_token) return new Response("", { status: 422 });
+    return new Response(eventsBody([
+      delta({ content: "ok" }, "stop"),
+      { choices: [], usage: { prompt_tokens: 100, completion_tokens: 2, prompt_tokens_details: { cached_tokens: 80 } } },
+      "[DONE]",
+    ]), { headers: { "Content-Type": "text/event-stream" } });
+  });
+  const config = { provider: "local", base: "http://127.0.0.1:8123/v1", connection: "direct" };
+  for (let i = 0; i < 2; i++)
+    await request(config, { stream: true }, undefined, undefined, undefined, s => rows.push(s));
+  assert.deepEqual(bodies.map(b => b.timings_per_token), [true, undefined, undefined]);
+  assert.equal(rows.at(-1).cache, 80);
+  assert.equal(rows.at(-1).output, 2);
+});
+
+test("AI normalizes only web result sizes before approval and keeps WebMCP strict", async () => {
+  const seen = [];
+  const { exec, tools } = fixture(({ args }) => { seen.push(args); return false; });
+  for (const [name, base, key, min, max] of [
+    ["web_search", { query: "SBER" }, "limit", 1, 10],
+    ["web_fetch", { url: "https://example.org" }, "maxChars", 1000, 30000],
+  ]) {
+    for (const [value, expected] of [[" 5000 ", Math.min(5000, max)], ["5", Math.max(5, min)], [0, min], [max + 1, max], [null, null]]) {
+      await assert.rejects(exec(name, { ...base, [key]: value }), /denied/);
+      assert.deepEqual(seen.at(-1), expected === null ? base : { ...base, [key]: expected });
+    }
+    for (const value of ["", "5abc", true, 1.5, ["5"]])
+      await assert.rejects(exec(name, { ...base, [key]: value }), /Invalid/);
+    await assert.rejects(tools.execute(name, { ...base, [key]: max + 1 }, { mode: "analyst", origin: "WebMCP" }), /Invalid/);
+  }
+  assert.equal(seen.length, 10);
 });

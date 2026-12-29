@@ -1,3 +1,4 @@
+import { renderStats } from "./api-stats.js";
 import { askConfirmation } from "../components/confirmation.js";
 import { generationStats } from "./generation.js";
 import { probeGPU, savedGGUF, wModule } from "../../gemma/models.js";
@@ -321,16 +322,7 @@ export function attachMini(q, controls, saved) {
   let lastStats;
   function showStats(stats, previous = false) {
     lastStats = stats;
-    const row = q("GpuStats");
-    const number = value => value.toLocaleString(document.documentElement.lang || undefined, { maximumFractionDigits: 1 });
-    const speed = value => value > 0 ? number(value) + " t/s" : "—";
-    row.hidden = false;
-    row.textContent = (previous ? tr("Previous call · ", "Прошлый вызов · ") : "") + "pp " + speed(stats.pp) + " · tg " + speed(stats.tg) +
-      " · cache " + (stats.cache == null ? "—" : number(stats.cache) + "%") +
-      (stats.steps == null ? "" : " · " + number(stats.steps + 1) + tr(" tok", " ток."));
-    row.title = tr("pp — prompt processing, tg — generation, cache — reused input tokens",
-      "pp — обработка запроса, tg — генерация, cache — повторно использованные токены") +
-      (stats.total ? " · " + stats.cached + " / " + stats.total : "");
+    renderStats(q("GpuStats"), stats, previous);
   }
   function unload(error = new Error(needLoad())) {
     lastStats = null;

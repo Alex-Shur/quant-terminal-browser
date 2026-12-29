@@ -33,7 +33,7 @@ export const browserModels = {
   },
   [tarkh]: {
     url: tarkhRepo + tarkh + ".tarkh",
-    label: "Tarkh v2", extension: ".tarkh", size: 4342055296, rating: 4.4,
+    label: "MiniCPM5-15B (Tarkh-v2)", extension: ".tarkh", size: 4342055296, rating: 4.4,
     kvCache: "q8_0",
     category: ["Compact MiniCPM5", "Компактная MiniCPM5"],
     description: ["Smallest MiniCPM5 file. Five correct test quotes. Check numerical calculations.",
@@ -41,7 +41,7 @@ export const browserModels = {
   },
   [tarkh + "-L"]: {
     url: tarkhRepo + tarkh + "-L.tarkh",
-    label: "Tarkh v2-L", extension: ".tarkh", size: 6068018048, rating: 4.3,
+    label: "MiniCPM5-15B (Tarkh-v2-L)", extension: ".tarkh", size: 6068018048, rating: 4.3,
     kvCache: "q8_0",
     category: ["Tool use", "Работа с инструментами"],
     description: ["Fast tool calls. Thinking can exhaust the output limit before the answer.",

@@ -61,6 +61,22 @@ function validate(s, v, path = "arguments") {
 export const isDrawingTool = name =>
   ["draw_horizontal_line", "draw_trendline", "draw_line", "draw_zone"].includes(name);
 
+// Only repair optional web result sizes. Other arguments still require exact schema types.
+function normalizeWebLimit(name, args, schema) {
+  if ((name !== "web_search" && name !== "web_fetch") || !args || typeof args !== "object") return;
+  const key = name === "web_fetch" ? "maxChars" : "limit";
+  if (!Object.hasOwn(args, key)) return;
+  const value = args[key];
+  if (value === null) {
+    delete args[key]; // Let the user's saved default apply.
+    return;
+  }
+  const n = typeof value === "string" && /^[+-]?\d+$/.test(value.trim()) ? Number(value) : value;
+  const rule = schema.properties[key];
+  if (rule?.type === "integer" && Number.isSafeInteger(n))
+    args[key] = Math.min(rule.maximum, Math.max(rule.minimum, n));
+}
+
 export function registry(app, approve, report = () => {}, onGrant = () => {}) {
   const tools = new Map();
   const disabled = new Set();
@@ -110,6 +126,7 @@ export function registry(app, approve, report = () => {}, onGrant = () => {}) {
     const json = JSON.stringify(input);
     check(json && json.length <= 48000, "Invalid or oversized arguments");
     const args = JSON.parse(json);
+    if (origin === "AI") normalizeWebLimit(name, args, tool.inputSchema);
     validate(tool.inputSchema, args);
     const standalone = tool.mode === "chat" || tool.mode === "bonds";
     const pane = standalone ? null : app.active;

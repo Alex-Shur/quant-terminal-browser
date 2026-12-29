@@ -435,6 +435,17 @@
   min-height: 34px;
 }
 
+#aiLanConsent {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  font-size: 12px;
+  margin: 10px 0;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+#aiLanKey { flex: none; margin: 2px 0; }
+
 .qt-ai .ai-field {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

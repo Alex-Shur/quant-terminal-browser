@@ -62,6 +62,7 @@ const ru = {
     "Сохраняются раскладка, графики, оформление и активный список. Инструменты в списках и рисунки общие.",
   "Replace saved configuration?": "Перезаписать сохранённые настройки?",
   "User guide": "Руководство",
+  "Project on GitHub": "Проект на GitHub",
   "Contents": "Содержание",
   "Search the guide": "Поиск по руководству",
   "Download Markdown": "Скачать Markdown",
@@ -765,7 +766,7 @@ export function translatePage() {
     b.textContent = t(b.dataset.label);
   });
   document
-    .querySelectorAll("#howToBtn,.topbar > [title],#bottomTabs [title],#sideTabs [title],#zoneBtn,.resize-handle")
+    .querySelectorAll("#howToBtn,#githubLink,.topbar > [title],#bottomTabs [title],#sideTabs [title],#zoneBtn,.resize-handle")
     .forEach((b) => {
       b.dataset.tip ||= b.title;
       b.title = t(b.dataset.tip);

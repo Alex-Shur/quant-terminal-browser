@@ -1603,7 +1603,7 @@ Choose **AI → ⚙ → Model and provider → Provider → Browser WebGPU**. Us
 
 **Browser WebGPU** and **Local LLM** keep separate settings. Trading Buddy checks the adapter automatically when you select Browser WebGPU. You need a hardware adapter with both `WebGPU: true` and `FP16: true`. A dash for FP16 means the adapter is unavailable. Before loading the weights, the page and the model worker repeat the check. If either check fails, Trading Buddy explains why and skips the download.
 
-The **Thinking** setting is saved per model along with the source, context and output limit. It defaults to on for Gemma 4 E2B, Gemma 4 E4B, Nanbeige and Neutrino 2 (medium) and off for MiniCPM5 and both Tarkh variants. Reasoning counts toward the output limit. If no tokens remain for the answer, turn Thinking off or increase the limit.
+The **Thinking** setting is saved per model along with the source, context and output limit. It defaults to on for Gemma 4 E2B, Gemma 4 E4B, Nanbeige and Neutrino 2 (medium) and off for all MiniCPM5 variants, including both Tarkh versions. Reasoning counts toward the output limit. If no tokens remain for the answer, turn Thinking off or increase the limit.
 
 For **Neutrino 2** on WebGPU, choose a level in model settings or type `/reasoning high`. Available levels are `none` (off), `minimal`, `low`, `medium` (default), `high`, `xhigh` and `max`. The model template treats `xhigh` and `max` equally. For other WebGPU models use `/reasoning on` and `/reasoning off`.
 
@@ -1615,7 +1615,7 @@ The companion saves your choice per model. If the format changes, click **Load a
 
 | Model | Auto | KV cache at 64k |
 |---|---|---:|
-| MiniCPM5 Q4_K_M, MiniCPM5 IQ3_XS, Tarkh v2, Tarkh v2-L | Q8_0 | 952 MiB |
+| MiniCPM5 Q4_K_M, MiniCPM5 IQ3_XS, MiniCPM5-15B (Tarkh-v2), MiniCPM5-15B (Tarkh-v2-L) | Q8_0 | 952 MiB |
 | Neutrino 2 | Q8_0 | 1,194.25 MiB |
 | Nanbeige4.3 Q6_K | Q4_0 | 3,168 MiB |
 | Gemma 4 E2B | FP16 | 396 MiB |
@@ -1632,7 +1632,7 @@ Models are listed by rating (★), highest first. The preliminary 1–5 rating r
 
 If you previously selected local files, that choice is preserved. For **Local file**, select `neutrino-2-packed.gguf` and, for images, either `mmproj-Q8_0.gguf` or `mmproj-BF16.gguf`.
 
-**[Tarkh v2 / v2-L](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/tree/main)** support both sources. For local loading, select the original `MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh` or `MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh` file. No conversion is needed.
+**[MiniCPM5-15B (Tarkh-v2) / MiniCPM5-15B (Tarkh-v2-L)](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/tree/main)** support both sources. For local loading, select the original `MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh` or `MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh` file. No conversion is needed.
 
 **Gemma 4 E2B** (3.11 GB) and **E4B** (4.98 GB) have **Images** enabled by default. Each uses its own `mmproj-F16.gguf` (0.99 GB). Choose the projector from the same repository as the model. For local loading, download both files using the links below the model selector and select them in the two file fields. For text only, turn **Images** off before loading. To test it in **Analyst** mode, ask Trading Buddy to call `capture_chart` and describe the last few candles in the chart screenshot.
 
@@ -1753,6 +1753,8 @@ The file includes the entire selected chat, including messages from before conte
 ### Loop protection
 
 Open **AI → ⚙ → Loop protection**. Protection and **Streaming** are on by default. Text appears as the server generates it. The terminal checks answer text and separately supplied reasoning for repetitions. Tools run only after the response is assembled. If your server does not support SSE, turn off streaming. The terminal then checks the completed response.
+
+Above the message box, **pp** shows prompt processing speed, **tg** shows generation speed in tokens per second and **cache** shows the percentage of input tokens reused. During API streaming, incoming data refreshes the statistics about every three seconds. **≈** marks an estimate over the full request duration. Until the server reports token counts, the estimate uses the size of reasoning, reply text and tool arguments. Server metrics take precedence. A dash means the metric is unavailable.
 
 On the first detection the terminal shows the reason, interrupts the repetition and asks the model to change approach. A second detection stops the turn. **Stop** interrupts streaming and cancels pending retries. Completed actions remain in effect. Counters apply to one user message in the built-in chat.
 
@@ -2150,6 +2152,8 @@ Call `validate_indicator` without arguments for a template and the available `ta
 4. Enter the API key if required. Changing the address clears the key field. Click **Load models**, select an ID or enter it manually if the server does not list models. Click **Save and return**. Send a short message in **Chat** mode to verify that the server accepts generation requests as well.
 
 **Model on another computer.** Use its private IP, for example `http://192.168.1.50:11434/v1`. The address `127.0.0.1` always refers to the machine sending the request. Supported hosts include `localhost`, loopback addresses, private IPv4 addresses (10.x.x.x, 172.16.x.x–172.31.x.x and 192.168.x.x) and IPv6 ULA such as `https://[fd00::50]:8443/v1`. Other hostnames are unsupported in Local LLM. Configure the model service to listen on its LAN address and restrict incoming connections to the required computers. Use authentication and HTTPS with a trusted certificate. Plain HTTP exposes messages and the API key in transit.
+
+For Bearer authentication, choose **Local LLM** and **OpenAI · Chat Completions**. Enter the Base URL, for example `http://192.168.1.130:8080/v1`, then enter the token without the `Bearer` prefix. On a trusted network, allow sending the key over HTTP and click **Load models**. Approval applies to this URL and key for both direct and proxy connections. Changing the address, key or provider requires fresh approval. Re-enter the key after reloading the page.
 
 ### Which origin to allow
 

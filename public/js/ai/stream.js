@@ -49,13 +49,13 @@ export async function* events(body, { allowJSON = false } = {}) {
   }
 }
 
-export async function readModelStream(body, anthropic, receive = () => {}, activity) {
+export async function readModelStream(body, anthropic, receive = () => {}, activity, sample) {
   const message = { role: "assistant", content: "" };
   const blocks = [],
     openBlocks = new Set(),
     inputs = new Map(),
     calls = [];
-  let usage,
+  let usage, timings,
     reason,
     ended = false;
   for await (const raw of events(body)) {
@@ -97,6 +97,8 @@ export async function readModelStream(body, anthropic, receive = () => {}, activ
         ended = true;
         break;
       }
+      if (type === "content_block_start" || type === "content_block_delta")
+        sample?.({ usage }, item.content_block ?? delta ?? {});
       if (type === "content_block_start") {
         if (index !== blocks.length || !item.content_block)
           throw generationError("Invalid content block");
@@ -130,8 +132,10 @@ export async function readModelStream(body, anthropic, receive = () => {}, activ
         inputs.delete(index);
       }
     } else {
-      usage = item.usage ?? usage;
+      if (item.usage) usage = { ...usage, ...item.usage };
+      if (item.timings) timings = { ...timings, ...item.timings };
       const choice = item.choices?.[0];
+      sample?.({ usage, timings }, choice?.delta ?? choice?.message ?? {});
       if (!choice) continue;
       reason = choice.finish_reason ?? reason;
       const delta = choice.delta || choice.message || {};
@@ -162,7 +166,7 @@ export async function readModelStream(body, anthropic, receive = () => {}, activ
     throw generationError("Incomplete model stream");
   if (anthropic) return { content: blocks, stop_reason: reason, usage };
   if (calls.length) message.tool_calls = calls;
-  return { choices: [{ message, finish_reason: reason }], usage };
+  return { choices: [{ message, finish_reason: reason }], usage, ...(timings && { timings }) };
 }
 
 export async function timedGeneration(signal, seconds, run) {

@@ -605,7 +605,7 @@ export async function checkAssistant(page) {
     tarkh, tarkh + "-L", gemmaId, neutrino, e2b, nanId];
   assert.equal(await modelSelect.inputValue(), modelNames[0]);
   const modelLabels = ["★ 5.0 MiniCPM5 Q4_K_M - 9,62 ГБ", "★ 4.5 MiniCPM5 IQ3_XS - 6,56 ГБ",
-    "★ 4.4 Tarkh v2 - 4,34 ГБ", "★ 4.3 Tarkh v2-L - 6,07 ГБ",
+    "★ 4.4 MiniCPM5-15B (Tarkh-v2) - 4,34 ГБ", "★ 4.3 MiniCPM5-15B (Tarkh-v2-L) - 6,07 ГБ",
     "★ 4.2 Gemma 4 E4B - 4,98 ГБ", "★ 4.0 Neutrino 2 - 5,23 ГБ", "★ 3.8 Gemma 4 E2B - 3,11 ГБ", "★ 3.5 Nanbeige4.3 Q6_K - 3,72 ГБ"];
   assert.deepEqual(await modelSelect.locator("option").allTextContents(), modelLabels);
   const thinking = page.locator('[name="miniThinking"]');

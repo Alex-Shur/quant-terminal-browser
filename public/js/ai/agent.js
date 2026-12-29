@@ -1,3 +1,4 @@
+import { apiMeter } from "./api-stats.js";
 import { routeTools } from "./tool-router.js";
 import { onPages, enabled, bridgeURL, bridgeHeaders } from "../../browser/pages.js";
 /**
@@ -74,7 +75,16 @@ export function modelRoute(config, body) {
   return { url: local ? bridgeURL("ai", "./__llm/v1/") + path : base + "/" + path, local, origin };
 }
 
-export async function request(config, body, signal, receive, activity) {
+const noLiveTimings = new Set();
+
+export async function request(config, body, signal, receive, activity, report) {
+  const meter = body && report ? apiMeter(report) : null;
+  const result = await fetchModel(config, body, signal, receive, activity, meter);
+  meter?.finish(result);
+  return result;
+}
+
+async function fetchModel(config, body, signal, receive, activity, meter) {
   const { url, local, origin } = modelRoute(config, body);
   const oauth = config.provider === "chatgpt";
   if (oauth && body) body = responsesBody(body);
@@ -99,21 +109,32 @@ export async function request(config, body, signal, receive, activity) {
     const { reasoning_effort, ...rest } = body;
     body = { ...rest, reasoning: { effort: reasoning_effort } };
   }
-  const res = await fetch(url, {
+  const send = payload => fetch(url, {
     method: body ? "POST" : "GET",
     headers,
-    body: body ? JSON.stringify(body) : undefined,
+    body: payload ? JSON.stringify(payload) : undefined,
     signal,
     credentials: "omit",
     referrerPolicy: "no-referrer",
     redirect: "error",
     cache: "no-store",
   });
+  const live = meter && body.stream && config.provider === "local" &&
+    config.protocol !== "anthropic" && !noLiveTimings.has(config.base);
+  let res = await send(live ? { ...body, timings_per_token: true } : body);
+  if (live && [400, 422].includes(res.status)) {
+    await res.body?.cancel();
+    res = await send(body);
+    if (res.ok) noLiveTimings.add(config.base);
+  }
   // Some Responses streams arrive labelled application/json by the relay.
   // Keep the model list and non-2xx errors on the regular JSON path.
-  if (res.ok && oauth && body) return readResponses(res.body, receive, activity);
+  if (res.ok && oauth && body) return readResponses(res.body, text => {
+    meter?.sample({}, { content: text });
+    receive?.(text);
+  }, activity);
   if (res.ok && body?.stream && res.headers.get("content-type")?.includes("text/event-stream"))
-    return readModelStream(res.body, config.protocol === "anthropic", receive, activity);
+    return readModelStream(res.body, config.protocol === "anthropic", receive, activity, meter?.sample);
   const result = await res.json().catch(() => null);
   if (oauth && res.status === 429)
     throw generationError(tr("ChatGPT usage limit reached. Check the plan and app limits under Manage usage.",

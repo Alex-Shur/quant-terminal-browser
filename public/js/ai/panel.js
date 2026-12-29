@@ -1,3 +1,4 @@
+import { renderStats } from "./api-stats.js";
 import { thinkingView, thinkingCard } from "./thinking.js";
 import { grant } from "../../browser/pages.js";
 /**
@@ -120,8 +121,8 @@ function attachFieldHelp(form, webHints, tr) {
       "Auto использует доступный прокси терминала для облачных сервисов и локального /v1. Для Direct нужен доступ из браузера, для Proxy — локальный сервер.",
     ),
     key: tr(
-      "Kept in this tab until reload. Leave blank to use a cloud provider key configured on the local proxy.",
-      "Ключ остаётся в памяти вкладки до перезагрузки. Оставьте поле пустым, чтобы использовать ключ облачного сервиса на локальном прокси.",
+      "Enter the token without the Bearer prefix for Chat Completions. Kept in this tab until reload. Leave blank to use a cloud provider key configured on the local proxy.",
+      "Для Chat Completions введите токен без префикса Bearer. Ключ остаётся в памяти вкладки до перезагрузки. Оставьте поле пустым, чтобы использовать ключ облачного сервиса на локальном прокси.",
     ),
     model: tr(
       "Type a model ID or load models and use the arrow to open the full list. Type to filter. Agent mode requires a chat model with tool support.",
@@ -222,7 +223,7 @@ function attachFieldHelp(form, webHints, tr) {
     );
   }
   form.addEventListener("scroll", positionHelp);
-  for (const label of form.querySelectorAll("label")) {
+  for (const label of form.querySelectorAll("label:not(#aiLanConsent)")) {
     const field = label.querySelector("input,select,textarea");
     field.title = hints[field.name || field.id];
     field.id ||= "ai-" + field.name;
@@ -843,6 +844,7 @@ function buildPanel(root, tr) {
     "<label>" +
       tr("API key · memory only", "Ключ API · только в памяти") +
       '<input class="in" name="key" type="password" autocomplete="off"></label>',
+    '<label id="aiLanConsent" hidden><input type="checkbox" id="aiLanKey"><span id="aiLanCaption"></span></label>',
     '<div class="ai-row"><button type="button" class="btn small" id="aiTest">' +
       tr("Load models", "Загрузить модели") +
       '</button><output id="aiStatus"></output></div>',
@@ -1089,7 +1091,16 @@ export function assistantPanel(app, api, restored) {
     node.textContent = label();
     statusLabels.set(node, { label, text: node.textContent });
   }
+  // Only the current draft may authorize a key. Never serialize this checkbox.
+  const lanKey = q("LanKey");
+  let approvedBase = "";
+  const needsConsent = (base) => base.startsWith("http:") && !loopbackHost(new URL(base).hostname);
+  lanKey.onchange = () => {
+    approvedBase = lanKey.checked ? modelBase(controls.base.value.trim(), controls.provider.value) : "";
+    resetTest();
+  };
   function showRoute() {
+    q("LanConsent").hidden = true;
     const hint = q("Route");
     hint.classList.remove("ai-risk");
     if (controls.provider.value === "browser") {
@@ -1128,7 +1139,13 @@ export function assistantPanel(app, api, restored) {
           : tr(". The API key is accessible to this page.", ". Ключ API доступен коду страницы.");
         hint.textContent += tr(" Messages and tool results go to ", " Сообщения и результаты инструментов получит ") + url.hostname + ".";
       }
-      if (url.protocol === "http:" && !loopbackHost(url.hostname)) {
+      if (needsConsent(base)) {
+        q("LanConsent").hidden = !controls.key.value.trim();
+        lanKey.checked = approvedBase === base;
+        q("LanCaption").textContent = tr(
+          "Allow sending the API key without encryption over HTTP to ",
+          "Разрешить отправку ключа API без шифрования по HTTP на ",
+        ) + url.host;
         hint.textContent += tr(
           ". HTTP sends messages and any API key unencrypted over the LAN.",
           ". По HTTP сообщения и ключ API передаются по локальной сети без шифрования.",
@@ -1148,11 +1165,15 @@ export function assistantPanel(app, api, restored) {
     showRoute();
   }
   controls.base.oninput = () => {
+    approvedBase = "";
     controls.key.value = "";
     resetTest();
   };
   controls.connection.onchange = controls.protocol.onchange = resetTest;
-  controls.key.oninput = resetTest;
+  controls.key.oninput = () => {
+    approvedBase = "";
+    resetTest();
+  };
   const labels = [], hints = [];
   function translateModes() {
     labels.splice(0, labels.length,
@@ -1298,6 +1319,14 @@ export function assistantPanel(app, api, restored) {
   showRoute();
   config.rolePrompts = savedPrompts;
   const mini = attachMini(q, controls, miniProfiles);
+  let statsModel;
+  const statsKey = () => JSON.stringify([config.provider, config.protocol, config.base, config.model]);
+  function sendApi(options, body, signal, receive, activity) {
+    statsModel = statsKey();
+    const row = q("GpuStats");
+    renderStats(row, {});
+    return request(options, body, signal, receive, activity, stats => renderStats(row, stats));
+  }
   const chatGPT = attachChatGPT(q, controls, resetTest, () => {
     q("Plan").hidden = config.provider !== "chatgpt" || !chatGPT.connected();
   });
@@ -1313,6 +1342,7 @@ export function assistantPanel(app, api, restored) {
     chatModel.restore(profile);
   }
   function switchProvider() {
+    approvedBase = "";
     if (selectedProvider !== "browser") {
       const old = Object.fromEntries([...profileFields, "key"]
         .filter(k => controls.namedItem(k)).map(k => [k, controls[k].value]));
@@ -1748,7 +1778,8 @@ export function assistantPanel(app, api, restored) {
     updateToolCount();
     q("Hint").textContent = hints[mode.selectedIndex];
     const unloaded = config.protocol === "minicpm" && !mini.ready();
-    if (config.protocol !== "minicpm" || unloaded) q("GpuStats").hidden = true;
+    if (config.protocol === "minicpm") statsModel = null;
+    if (unloaded || (config.protocol !== "minicpm" && statsModel !== statsKey())) q("GpuStats").hidden = true;
     q("Intro").textContent = unloaded
       ? tr("Load the model in settings · ", "Загрузите модель в настройках · ") + browserModels[config.model].label
       : config.model
@@ -2125,6 +2156,11 @@ export function assistantPanel(app, api, restored) {
   };
   const read = () => {
     const data = Object.fromEntries(new FormData(form));
+    const base = mini.selected() ? "" : modelBase(data.base.trim(), data.provider);
+    const key = data.key?.trim() || "";
+    if (key && needsConsent(base) && approvedBase !== base)
+      throw Error(tr("Allow sending the key over HTTP only on a trusted LAN, or use HTTPS.",
+        "Разрешите передачу ключа по HTTP только в доверенной сети или используйте HTTPS."));
     const chatgpt = chatGPT.selected() ? chatModel.read() : null;
     // Keep browser-specific settings separate from all server profiles.
     for (const name of Object.keys(miniDefaults)) {
@@ -2145,8 +2181,7 @@ export function assistantPanel(app, api, restored) {
       jsDomains: controls.jsDomains.disabled
         ? config.jsDomains
         : trustedHosts(data.jsDomains).join(", "),
-      base: mini.selected() ? "" : modelBase(data.base.trim(), data.provider),
-      key: data.key?.trim() || "",
+      base, key,
       model: data.model?.trim() || "",
       steps: +controls.steps.value,
       candleLimit: +controls.candleLimit.value,
@@ -2398,7 +2433,7 @@ export function assistantPanel(app, api, restored) {
     setStatus(q("State"), () => tr("Summarizing conversation…", "Сжатие диалога…"));
     const result = await compactConversation({
       state,
-      send: config.protocol === "minicpm" ? mini.send : request,
+      send: config.protocol === "minicpm" ? mini.send : sendApi,
       config,
       prompt: nextPrompt,
       signal: busy.signal,
@@ -2677,7 +2712,7 @@ export function assistantPanel(app, api, restored) {
       let usage = 0;
       const reply = await runAgent({
         config: { ...config, mode: mode.value },
-        send: config.protocol === "minicpm" ? mini.send : request,
+        send: config.protocol === "minicpm" ? mini.send : sendApi,
         history: turn,
         recoveredResults: recovery?.results,
         previousRoute: lastRoute,
