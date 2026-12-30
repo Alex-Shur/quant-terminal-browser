@@ -18,7 +18,7 @@ async function execute(job, controller) {
       if (!Object.hasOwn(browserModels, job.model)) throw Error("Unknown WebGPU model");
       model = job.model;
       const weights = browserWeights(model, job.vision, job.variant);
-      vision = weights.length > 1;
+      vision = !!(job.vision && browserModels[model].projector);
       // The worker running wllama may have different access than the page.
       const gpu = await probeGPU();
       signal.throwIfAborted();
@@ -29,7 +29,7 @@ async function execute(job, controller) {
       }
       let backend;
       runtime = await loadWllama(
-        { file: file ? (vision ? [file, job.projector] : [file]) : null, weights, vision, context, cache: !file, connections: job.connections,
+        { file: file ? [file, ...(weights[0].ple ? [job.ple] : []), ...(vision ? [job.projector] : [])] : null, weights, vision, context, cache: !file, connections: job.connections,
           kvCache: browserKVCache(model, job.kvCache) },
         signal,
         (event, data) => {
@@ -40,7 +40,7 @@ async function execute(job, controller) {
       postMessage({ id, result: backend });
     } else {
       const result = await generate(
-        runtime, miniRequest(body, model, vision, job.thinking, job.effort),
+        runtime, miniRequest(body, model, vision, job.thinking, job.effort, job.preserve),
         job.interval, data => postMessage({ id, event: "delta", data }), signal, job.timeout,
       );
       postMessage({ id, result });

@@ -7,7 +7,7 @@ import { grant } from "../../browser/pages.js";
  * UI flow adapted from GoogleChromeLabs/webmcp-extension/extension/sidepanel/App.tsx.
  * Reworked for native DOM, a local model and scoped approvals.
  */
-import { activeModel, browserModels, browserProfile, browserProfiles, miniDefaults } from "./minicpm-model.js";
+import { rememberReasoning, activeModel, browserModels, browserProfile, browserProfiles, miniDefaults } from "./minicpm-model.js";
 import { attachMini, miniFields, miniHints } from "./minicpm.js";
 import { chatGPTFields, attachChatGPT } from "./chatgpt.js";
 import {
@@ -1291,8 +1291,10 @@ export function assistantPanel(app, api, restored) {
   if (!["auto", "direct", "proxy"].includes(config.connection)) config.connection = "auto";
   if (!Object.hasOwn(providerChoices, config.provider)) config.provider = "local";
   // A retired catalog entry must not overwrite the saved profile of the fallback model.
-  if (!Object.hasOwn(browserModels, config.miniModel))
-    Object.assign(config, miniProfiles[miniDefaults.miniModel] ?? browserProfile(miniDefaults.miniModel));
+  if (!Object.hasOwn(browserModels, config.miniModel)) {
+    const fallback = browserProfile(config.miniModel);
+    Object.assign(config, miniProfiles[fallback.miniModel] ?? fallback);
+  }
   Object.assign(config, browserProfile(config.miniModel, config));
   miniProfiles[config.miniModel] = browserProfile(config.miniModel, config);
   // Older versions used MiniCPM5 as a protocol of the local server profile.
@@ -2709,8 +2711,9 @@ export function assistantPanel(app, api, restored) {
       if (!retry) setPrompt("");
       appendMessage("user", text);
       const turn = [...conversation.history, { role: "user", content: text }];
-      let usage = 0;
+      let usage = 0, reasoning;
       const reply = await runAgent({
+        onReasoning: text => { reasoning = text; },
         config: { ...config, mode: mode.value },
         send: config.protocol === "minicpm" ? mini.send : sendApi,
         history: turn,
@@ -2740,6 +2743,7 @@ export function assistantPanel(app, api, restored) {
       clearTimeout(paint);
       pending = "";
       const full = [...turn, { role: "assistant", content: reply }];
+      if (reasoning) rememberReasoning(full.at(-1), config.model, reasoning);
       conversation = {
         summary: conversation.summary,
         usage,

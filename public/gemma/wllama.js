@@ -64,7 +64,7 @@ export async function loadWllama({ id, file, weights, context, vision, cache, cp
     else if (store && (await savedGGUF(store, entry))) blobs.push(await store.open(entry.url));
     else {
       via = "Сеть";
-      emit("stage", { projector: index > 0, text: index ? "Загрузка модуля изображений…" : "Подключение к Hugging Face…" });
+      emit("stage", { projector: index > 0 && entry !== weights?.[0]?.ple, text: entry === weights?.[0]?.ple ? "Загрузка qwen4_ple.tarkh…" : index ? "Загрузка модуля изображений…" : "Подключение к Hugging Face…" });
       blobs.push(
         await download(entry, store, signal, (loaded) => {
           if (performance.now() - last < 140) return;
@@ -77,9 +77,11 @@ export async function loadWllama({ id, file, weights, context, vision, cache, cp
     emit("progress", { via, loaded: offset, total });
   }
   signal.throwIfAborted();
-  const ubatch = weights?.[0]?.ubatch;
+  const { batch, ubatch } = weights?.[0] ?? {};
   await runtime.loadModel(blobs, {
     n_ctx: context,
+    ...(weights?.[0]?.ple && { n_batch: 512, n_ubatch: 512, tarkh_ple_in_ram: true, tarkh_indexer_top_k: 2048 }),
+    ...(batch && { n_batch: batch }),
     ...(ubatch && { n_ubatch: ubatch }),
     ...(kvCache && { cache_type_k: kvCache, cache_type_v: kvCache, flash_attn: true }),
     n_gpu_layers: cpu ? 0 : 999,

@@ -1603,9 +1603,9 @@ Choose **AI → ⚙ → Model and provider → Provider → Browser WebGPU**. Us
 
 **Browser WebGPU** and **Local LLM** keep separate settings. Trading Buddy checks the adapter automatically when you select Browser WebGPU. You need a hardware adapter with both `WebGPU: true` and `FP16: true`. A dash for FP16 means the adapter is unavailable. Before loading the weights, the page and the model worker repeat the check. If either check fails, Trading Buddy explains why and skips the download.
 
-The **Thinking** setting is saved per model along with the source, context and output limit. It defaults to on for Gemma 4 E2B, Gemma 4 E4B, Nanbeige and Neutrino 2 (medium) and off for all MiniCPM5 variants, including both Tarkh versions. Reasoning counts toward the output limit. If no tokens remain for the answer, turn Thinking off or increase the limit.
+The **Thinking** setting is saved per model along with the source, context and output limit. It defaults to on for all WebGPU models, including MiniCPM5 MIX and Tarkh (Neutrino 2 uses medium). Reasoning counts toward the output limit. If no tokens remain for the answer, turn Thinking off or increase the limit.
 
-For **Neutrino 2** on WebGPU, choose a level in model settings or type `/reasoning high`. Available levels are `none` (off), `minimal`, `low`, `medium` (default), `high`, `xhigh` and `max`. The model template treats `xhigh` and `max` equally. For other WebGPU models use `/reasoning on` and `/reasoning off`.
+For **Neutrino 2** and **Inkling 2 Mini** on WebGPU, choose a level in model settings or type `/reasoning high`. Available levels are `none` (off), `minimal`, `low`, `medium` (Neutrino default), `high` (Inkling default), `xhigh` and `max`. The model template treats `xhigh` and `max` equally. For other WebGPU models use `/reasoning on` and `/reasoning off`.
 
 Use **KV cache quantization** below the context setting to choose a format for both keys and values. **Auto** shows the recommended format in parentheses. You can also choose **FP16** (highest precision), **Q8_0** (save memory) or **Q4_0** (lowest memory use). Lower precision can affect answer quality. Model weights and the image projector format stay the same.
 
@@ -1615,28 +1615,42 @@ The companion saves your choice per model. If the format changes, click **Load a
 
 | Model | Auto | KV cache at 64k |
 |---|---|---:|
-| MiniCPM5 Q4_K_M, MiniCPM5 IQ3_XS, MiniCPM5-15B (Tarkh-v2), MiniCPM5-15B (Tarkh-v2-L) | Q8_0 | 952 MiB |
+| MiniCPM5 Q4_K_M, MiniCPM5 IQ3_XS, MiniCPM5-15B (Tarkh-v2) | Q8_0 | 952 MiB |
+| Qwen4-35B-A3B (Tarkh-v2) | Q8_0 | 850 MiB |
+| Inkling 2 Mini IQ2_S | Q8_0 | 1,215.5 MiB |
 | Neutrino 2 | Q8_0 | 1,194.25 MiB |
 | Nanbeige4.3 Q6_K | Q4_0 | 3,168 MiB |
 | Gemma 4 E2B | FP16 | 396 MiB |
 | Gemma 4 E4B | FP16 | 1,064 MiB |
 
-Models are listed by rating (★), highest first. The preliminary 1–5 rating reflects tool use, speed, Russian language quality and file size. Tests varied by model. The note below the list describes the selected model.
+The preliminary WebGPU rating (★, out of 5) uses eight prompts in Terminal at 64K. Tool use accounts for 25%, calculations 20%, follow-up answers 20%, Russian 10%, generation speed 10%, KV cache reuse 5% and reliable completion 10%. The test used simulated market data on an RTX 4090. It did not assess Vision. Check calculations independently.
 
 1. Choose any model. The default **Hugging Face** source automatically downloads the selected model when you click **Load and save**. Later loads use the site cache. If the browser clears the cache, the model downloads again. To keep a separate copy on disk, click **Download model from Hugging Face**. To open it, choose **Model source → Local file → File on this device**.
-2. Select an 8k, 16k, 32k, 64k or 128k context. The default is 64k. With a context of 32k or more, reasoning and the answer share a default output budget of 16,384 tokens with Thinking on or 8,192 with it off. A 16k window defaults to 8,192 tokens and an 8k window to 2,048. Manual limits are saved per model. Select a 128k context to allow up to 65,536 output tokens. Clear **Max output** and leave the field to restore automatic limits.
+2. Select an 8k, 16k, 32k, 64k or 128k context. Qwen4 also offers 256k. The default is 64k, or 128k for Inkling. With a context of 32k or more, reasoning and the answer share a default output budget of 16,384 tokens with Thinking on or 8,192 with it off. A 16k window defaults to 8,192 tokens and an 8k window to 2,048. Manual limits are saved per model. Select a 128k context to allow up to 65,536 output tokens. Clear **Max output** and leave the field to restore automatic limits.
 3. Click **Load and save**. Allow time for GPU initialization after download. Use the bottom button to cancel loading. Switching models starts a new chat.
 4. In **Analyst** mode, try “Call get_chart_context and tell me the current symbol and timeframe.” Roles, tool permissions and history compression work as usual. **WebGPU streaming** in model settings updates the chat every 3 seconds by default. Choose 1 or 5 seconds or turn streaming off. The last batch appears as soon as generation ends. Each model retains its own interval. Above the context bar, `pp` and `tg` show prompt processing and generation in tokens per second. The `cache` percentage shows how much of the input came from the KV cache. Counters update with each streaming batch of reasoning or reply text and show final values when the call ends. To compare speeds, repeat the same prompt in new chats with identical context size and Thinking settings. Inference runs in this tab. Market feeds and web tools still use the network.
+
+**[Qwen4-35B-A3B (Tarkh-v2)](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2)** supports contexts up to 256K. Start with 64K, Auto (Q8_0) KV cache and Thinking on and **Tool calls** for reasoning history. Verify calculations.
+
+For local loading, select `Qwen4-35B-A3B-Tarkh-v2.tarkh` and the required `qwen4_ple.tarkh` in separate fields. Together they use 14.88 GB of disk space. The PLE table uses about 5.1 GiB of system RAM. For images also select [mmproj-BF16.gguf](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/main/mmproj-BF16.gguf) (0.90 GB). The Hugging Face source downloads the required files automatically. DFlash is disabled.
+
+**[Inkling 2 Mini IQ2_S](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF/tree/main)** (8.98 GB) loads from Hugging Face or the local file `Inkling-2-Mini-GSQ-RCO-IQ2_S.gguf`. For images, enable Vision and use `mmproj-Inkling-2-Mini-BF16.gguf` (0.64 GB). Vision is off by default. The default profile uses High reasoning, a 128K context and Q8_0 KV cache. Both `n_batch` and `n_ubatch` are set to 512. The runtime can reduce the internal microbatch to fit working memory. Saved context settings take precedence.
 
 **[Neutrino 2](https://huggingface.co/shurenberg23/Neutrino-2-GGUF/tree/main)** defaults to text only. For chart screenshots, set **Model source → Hugging Face**, turn on **Images** and choose a **Vision projector**. Click **Load and save** to download the model (5.23 GB) and one projector, Q8_0 (346 MB, default) or BF16 (642 MB). Switching projectors reuses the cached model if it is still available.
 
 If you previously selected local files, that choice is preserved. For **Local file**, select `neutrino-2-packed.gguf` and, for images, either `mmproj-Q8_0.gguf` or `mmproj-BF16.gguf`.
 
-**[MiniCPM5-15B (Tarkh-v2) / MiniCPM5-15B (Tarkh-v2-L)](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/tree/main)** support both sources. For local loading, select the original `MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh` or `MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh` file. No conversion is needed.
+**Reuse reasoning** is saved per WebGPU model. It requires Thinking and a compatible model template.
+
+- **Off**. The model receives the conversation and tool calls without previous reasoning.
+- **Tool calls** (default except for Inkling 2 Mini, Nanbeige4.3 and MiniCPM5) includes reasoning from the current request when returning tool results to the model. A new question starts a new cycle.
+- **Full** (default for Inkling 2 Mini, Nanbeige4.3 and all MiniCPM5 variants) also reuses reasoning from completed replies by the same model in the open chat. Enable it before the conversation. Older blocks are skipped when context is limited. Reloading the app clears this memory. Showing Thinking in the chat is a separate setting.
+
+**[MiniCPM5-15B (Tarkh-v2)](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/tree/main)** supports both sources. For local loading, select the original `MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh` file. No conversion is needed.
 
 **Gemma 4 E2B** (3.11 GB) and **E4B** (4.98 GB) have **Images** enabled by default. Each uses its own `mmproj-F16.gguf` (0.99 GB). Choose the projector from the same repository as the model. For local loading, download both files using the links below the model selector and select them in the two file fields. For text only, turn **Images** off before loading. To test it in **Analyst** mode, ask Trading Buddy to call `capture_chart` and describe the last few candles in the chart screenshot.
 
-**Unload** releases memory. After unloading, use **Delete cached model** to remove the downloaded copy. Your original file is untouched. After a page reload, click **Load and save** again. The browser reuses the cached download for the same site and profile until it is evicted. Select a local file again after each reload.
+**Unload** releases memory. After unloading, use **Delete cached model** to remove the downloaded copy. Your original file is untouched. After a page reload, click **Load and save** again. The browser reuses the cached download for the same site and profile until it is evicted. Where supported, **Local file** remembers read-only links to the model, PLE and Vision files by default. After restart the browser may ask for permission again. Use **Forget file links** to remove the links for this model. If the file moved or the browser lacks this feature, select the files again or use the optional cache. **Save model in browser cache** is off by default. Enable it for a local file to reuse it after restart. A copy of the model and selected Vision and PLE files takes additional disk space. Turning the option off keeps the copy. To remove it, select **Local file** and click **Delete cached model**. Saved links can also restore files after cache eviction.
 
 ### Connecting to a model server
 

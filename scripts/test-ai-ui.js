@@ -584,7 +584,7 @@ export async function checkAssistant(page) {
   assert.equal(await page.inputValue('[name="miniContextK"]'), "64");
   await page.selectOption('[name="miniContextK"]', "128");
   assert.equal(await page.inputValue('[name="miniContextK"]'), "128");
-  assert.equal(await page.inputValue('[name="miniMaxTokens"]'), "8192");
+  assert.equal(await page.inputValue('[name="miniMaxTokens"]'), "16384");
   const modelSelect = page.locator('[name="miniModel"]');
   const kvCache = page.locator('[name="miniKVCache"]');
   const kvSize = page.locator("#aiMiniKVSize");
@@ -602,12 +602,13 @@ export async function checkAssistant(page) {
   const nanId = "Nanbeige4.3-3B-Q6_K", neutrino = "neutrino-2-packed";
   const tarkh = "MiniCPM5-15B-A2.5B-Tarkh-v2";
   const modelNames = ["MiniCPM5-15B-A2.5B-MIX-Q4_K_M", "MiniCPM5-15B-A2.5B-MIX-IQ3_XS",
-    tarkh, tarkh + "-L", gemmaId, neutrino, e2b, nanId];
+    tarkh, gemmaId, neutrino, e2b, "Inkling-2-Mini-GSQ-RCO-IQ2_S", nanId];
   assert.equal(await modelSelect.inputValue(), modelNames[0]);
-  const modelLabels = ["★ 5.0 MiniCPM5 Q4_K_M - 9,62 ГБ", "★ 4.5 MiniCPM5 IQ3_XS - 6,56 ГБ",
-    "★ 4.4 MiniCPM5-15B (Tarkh-v2) - 4,34 ГБ", "★ 4.3 MiniCPM5-15B (Tarkh-v2-L) - 6,07 ГБ",
-    "★ 4.2 Gemma 4 E4B - 4,98 ГБ", "★ 4.0 Neutrino 2 - 5,23 ГБ", "★ 3.8 Gemma 4 E2B - 3,11 ГБ", "★ 3.5 Nanbeige4.3 Q6_K - 3,72 ГБ"];
-  assert.deepEqual(await modelSelect.locator("option").allTextContents(), modelLabels);
+  const modelLabels = ["★ 4.3 MiniCPM5 Q4_K_M - 9,62 ГБ", "★ 4.2 MiniCPM5 IQ3_XS - 6,56 ГБ",
+    "★ 4.0 MiniCPM5-15B (Tarkh-v2) - 4,34 ГБ", "★ 4.5 Gemma 4 E4B - 4,98 ГБ",
+    "★ 3.9 Neutrino 2 - 5,23 ГБ", "★ 4.0 Gemma 4 E2B - 3,11 ГБ", "★ 4.1 Inkling 2 Mini IQ2_S - 8,98 ГБ", "★ 4.6 Nanbeige4.3 Q6_K - 3,72 ГБ"];
+  assert.deepEqual(await modelSelect.locator("option").allTextContents(),
+    [...modelLabels].sort((a, b) => parseFloat(b.slice(2)) - parseFloat(a.slice(2))));
   const thinking = page.locator('[name="miniThinking"]');
   const outputLimit = page.locator('[name="miniMaxTokens"]');
   const descriptions = new Set();
@@ -617,9 +618,8 @@ export async function checkAssistant(page) {
     assert.ok((await kvCache.locator("option:checked").textContent()).startsWith("Auto (" + format + ")"));
     assert.ok((await page.textContent("#aiMiniRating")).startsWith(modelLabels[i].slice(0, 5) + " / 5"));
     descriptions.add(await page.textContent("#aiMiniDescription"));
-    const thinks = [gemmaId, neutrino, e2b, nanId].includes(id);
-    assert.equal(await thinking.inputValue(), String(thinks));
-    assert.equal(await outputLimit.inputValue(), thinks ? "16384" : "8192");
+    assert.equal(await thinking.inputValue(), "true");
+    assert.equal(await outputLimit.inputValue(), "16384");
     const url = new URL(await download.getAttribute("href"));
     assert.equal(url.origin, "https://huggingface.co");
     const ext = id.startsWith(tarkh) ? ".tarkh" : ".gguf";
@@ -639,10 +639,12 @@ export async function checkAssistant(page) {
     assert.match(hint, /Локальный файл.*Файл на устройстве/);
     assert.ok(hint.endsWith(id + ext));
     assert.ok(await page.isHidden("#aiMiniFile"));
+    assert.ok(await page.isHidden('[name="miniCacheLocal"]'));
     assert.ok(await page.isVisible('[name="miniSource"]'));
     assert.equal(await page.inputValue('[name="miniSource"]'), "hf");
     await page.selectOption('[name="miniSource"]', "file");
     assert.ok(await page.isVisible("#aiMiniFile"));
+    assert.equal(await page.inputValue('[name="miniCacheLocal"]'), "false");
     await page.selectOption('[name="miniSource"]', "hf");
     assert.equal(url.searchParams.get("download"), "true");
     assert.equal(await download.isVisible(), true);

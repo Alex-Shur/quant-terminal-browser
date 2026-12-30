@@ -1,3 +1,4 @@
+import { withReasoning } from "./minicpm-model.js";
 import { apiMeter } from "./api-stats.js";
 import { routeTools } from "./tool-router.js";
 import { onPages, enabled, bridgeURL, bridgeHeaders } from "../../browser/pages.js";
@@ -352,6 +353,7 @@ export async function runAgent({
   confirmMoreCalls,
   preview = () => {},
   trace,
+  onReasoning,
   notice = () => {},
 }) {
   const {
@@ -376,6 +378,7 @@ export async function runAgent({
   const catalog = modelTools(tools, mode, config);
   const available = new Set(catalog.map(t => t.name));
   const browser = protocol === "minicpm";
+  const fullThinking = browser && config.miniThinking && config.miniPreserve === "full";
   const router = routeTools(catalog, config.toolRouter, history.at(-1)?.content, browser ? previousRoute ?? [] : undefined);
   const canCapture = available.has("capture_chart");
   const fence = "data_" + randomId();
@@ -437,7 +440,11 @@ export async function runAgent({
     const retained = config.autoCompact
       ? previous
       : recentHistory(previous, windowSize, maxTokens, summary + prompt.content);
-    messages.push(...retained, prompt);
+    if (fullThinking) {
+      const used = new TextEncoder().encode(JSON.stringify([messages, retained, prompt, specs])).length;
+      const budget = Math.min(windowSize * 0.75, (windowSize - maxTokens - 512) * 3 - used);
+      messages.push(...withReasoning(retained, model, budget), prompt);
+    } else messages.push(...retained, prompt);
   }
   const settings = guardSettings(config);
   const guard = toolGuard(settings);
@@ -575,7 +582,10 @@ export async function runAgent({
         usage.total_tokens ??
           (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.output_tokens ?? 0),
       );
-    if (!msg.tool_calls?.length) return msg.content;
+    if (!msg.tool_calls?.length) {
+      if (fullThinking) onReasoning?.(msg.reasoning_content);
+      return msg.content;
+    }
     preview(null);
     check(Array.isArray(msg.tool_calls), tr("Invalid tool call list", "Некорректный список вызовов"));
     check(specs.length, tr("Tools disabled. Check the mode and AI → Tools.",
