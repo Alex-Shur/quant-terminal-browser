@@ -53,6 +53,7 @@ export function validateProxy(value) {
 export const proxy = read(proxyKey, { address: localURL, selected: localPreview ? ["moex", ...newsSources] : [] });
 // Ignore retired providers in settings saved by earlier versions.
 proxy.selected = proxy.selected.filter((id) => sources.some(([key]) => key === id));
+export const excludeMoexAuction = proxy.excludeMoexAuction !== false;
 export const moexPassport = proxy.moexPassport === true;
 
 function isISS(target) {

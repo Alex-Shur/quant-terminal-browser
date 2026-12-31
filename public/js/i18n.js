@@ -114,6 +114,9 @@ const ru = {
   "Delete downloaded candle history?": "Удалить кэш загруженных свечей?",
   "History cleared": "Кэш свечей очищен",
   "Data sources and proxy": "Источники данных и прокси",
+  "Exclude MOEX opening auction candles": "Исключать свечи аукциона открытия MOEX",
+  "Currencies (CETS), futures (RFUD) and stocks (TQBR). Skip single-price bars just before opening. Daily and longer charts use hourly data and may load more slowly.":
+    "Валюта (CETS), фьючерсы (RFUD) и акции (TQBR). Пропускать свечи с одной ценой непосредственно перед открытием. Дневные и более крупные свечи строятся из часовых и могут загружаться дольше.",
   "Use MOEX Passport": "Использовать MOEX Passport",
   "Sign in on MOEX in this browser. Real-time data requires a subscription. Passport connects directly to ISS over HTTPS without a proxy.":
     "Войдите на сайт MOEX в этом браузере. Для данных в реальном времени нужна подписка. С Passport терминал подключается к ISS напрямую по HTTPS, без прокси.",

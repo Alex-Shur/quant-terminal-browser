@@ -1,7 +1,7 @@
 // Only same-project application assets. Never intercept external market data or proxies.
 const scope = self.registration.scope;
 const prefix = "qt-shell:" + scope + ":";
-const version = prefix + "211";
+const version = prefix + "220";
 const assets = [
   "LICENSE",
   "LICENSE.ru.md",
@@ -52,6 +52,8 @@ const assets = [
   "index.html",
   "js/api.js",
   "js/ai/agent.js",
+  "js/ai/sampling.js",
+  "js/ai/runtime-settings.js",
   "js/ai/api-stats.js",
   "js/ai/tool-router.js",
   "js/ai/help.js",
@@ -152,7 +154,7 @@ const assets = [
 ];
 const checks = ["browser/quant-worker.js", "lib/strategy-checks.js"];
 // Cache the inference engine only when requested.
-const optional = ["vendor/wllama/index.js", "vendor/wllama/wllama.wasm"].map(path => path + "?v=4.1.0+1d9b8af.abd021e4");
+const optional = ["vendor/wllama/index.js", "vendor/wllama/wllama.wasm"].map(path => path + "?v=4.1.0+11d11ca.9cf72ec5");
 const files = new Set([...assets, ...checks, ...optional].map((path) => new URL(path, scope).href));
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {

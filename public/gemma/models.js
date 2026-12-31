@@ -72,7 +72,7 @@ export async function inspectGPU() {
 }
 
 // Keep the worker JS and WASM on the same local build, including in browser caches.
-export const wVersion = "4.1.0+1d9b8af.abd021e4";
+export const wVersion = "4.1.0+11d11ca.9cf72ec5";
 export const wAsset = file => new URL("../vendor/wllama/" + file + "?v=" + wVersion, import.meta.url).href;
 export const wModule = () => import(wAsset("index.js"));
 export const gguf = {

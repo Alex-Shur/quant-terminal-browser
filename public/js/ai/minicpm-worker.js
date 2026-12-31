@@ -1,3 +1,4 @@
+import { runtimeOptions } from "./runtime-settings.js";
 import { generate } from "./generation.js";
 import { loadWllama } from "../../gemma/wllama.js";
 import { probeGPU } from "../../gemma/models.js";
@@ -30,6 +31,7 @@ async function execute(job, controller) {
       let backend;
       runtime = await loadWllama(
         { file: file ? [file, ...(weights[0].ple ? [job.ple] : []), ...(vision ? [job.projector] : [])] : null, weights, vision, context, cache: !file, connections: job.connections,
+          runtimeOptions: runtimeOptions(job.miniRuntime, weights[0], browserKVCache(model, job.kvCache)),
           kvCache: browserKVCache(model, job.kvCache) },
         signal,
         (event, data) => {

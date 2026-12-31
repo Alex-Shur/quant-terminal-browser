@@ -1368,6 +1368,24 @@ Open **Export** on the toolbar for the active chart.
 
 The tester has its own trade export. To transfer charts, chats, settings and user data, choose [Export full terminal](#saving-and-moving-your-data).
 
+## MOEX opening auction
+
+**Settings → Data sources and proxy → Exclude MOEX opening auction candles** is enabled by default. Saving a change reloads the tab.
+
+The filter skips bars with identical open, high, low and close in the interval containing the last minute before opening. All times are Moscow time.
+
+| Board | Weekdays | Weekends |
+|---|---|---|
+| CETS currencies from 16 Feb 2026 | 09:59, then 08:59 from 14 Sep 2026 | — |
+| FORTS futures (RFUD) from 27 Jan 2025 | 08:59, then 06:59 from 14 Jul 2026 | 09:59 |
+| TQBR stocks from 27 Jan 2025 | 06:59 | 09:59 |
+
+For example, a 06:59 SBER print falls in the 06:00 hourly candle. This is a time and price heuristic because ISS candles do not identify the trade type. Bars with a price range are retained. Special holiday schedules may differ.
+
+Daily bars follow ISS trading dates. Weekend trades can belong to Monday for futures and separate days for stocks. The calculation also excludes the volume of each removed bar.
+
+Filtering takes place before indicator calculations and strategy tests. When hourly history is available, the terminal adjusts daily bars and uses them to build weekly and monthly bars. It retains the ISS daily close and subtracts only the excluded volume from the exchange daily total. The first load may take longer. Earlier history and other boards are unaffected. Disable the option to compare against raw ISS candles without clearing the cache.
+
 ## MOEX Passport
 
 **Browser edition only.** To receive data without the exchange delay, you need an active MOEX Passport session and access rights for the relevant market. Enabling the checkbox alone does not grant a subscription.
@@ -1603,7 +1621,7 @@ Choose **AI → ⚙ → Model and provider → Provider → Browser WebGPU**. Us
 
 **Browser WebGPU** and **Local LLM** keep separate settings. Trading Buddy checks the adapter automatically when you select Browser WebGPU. You need a hardware adapter with both `WebGPU: true` and `FP16: true`. A dash for FP16 means the adapter is unavailable. Before loading the weights, the page and the model worker repeat the check. If either check fails, Trading Buddy explains why and skips the download.
 
-The **Thinking** setting is saved per model along with the source, context and output limit. It defaults to on for all WebGPU models, including MiniCPM5 MIX and Tarkh (Neutrino 2 uses medium). Reasoning counts toward the output limit. If no tokens remain for the answer, turn Thinking off or increase the limit.
+The **Thinking** setting is saved per model along with the source, context and output limit. It defaults to on for all WebGPU models, including MiniCPM5 MIX (Neutrino 2 uses medium). Reasoning counts toward the output limit. If no tokens remain for the answer, turn Thinking off or increase the limit.
 
 For **Neutrino 2** and **Inkling 2 Mini** on WebGPU, choose a level in model settings or type `/reasoning high`. Available levels are `none` (off), `minimal`, `low`, `medium` (Neutrino default), `high` (Inkling default), `xhigh` and `max`. The model template treats `xhigh` and `max` equally. For other WebGPU models use `/reasoning on` and `/reasoning off`.
 
@@ -1615,8 +1633,8 @@ The companion saves your choice per model. If the format changes, click **Load a
 
 | Model | Auto | KV cache at 64k |
 |---|---|---:|
-| MiniCPM5 Q4_K_M, MiniCPM5 IQ3_XS, MiniCPM5-15B (Tarkh-v2) | Q8_0 | 952 MiB |
-| Qwen4-35B-A3B (Tarkh-v2) | Q8_0 | 850 MiB |
+| MiniCPM5-15B Q4_K_M, MiniCPM5-15B IQ3_XS | Q8_0 | 952 MiB |
+| Qwen4-35B-A3B (IQ2-S  ple=Q2-MSE), Qwen4-35B-A3B (IQ2-S  ple=Q1) | Q8_0 | 850 MiB |
 | Inkling 2 Mini IQ2_S | Q8_0 | 1,215.5 MiB |
 | Neutrino 2 | Q8_0 | 1,194.25 MiB |
 | Nanbeige4.3 Q6_K | Q4_0 | 3,168 MiB |
@@ -1630,9 +1648,17 @@ The preliminary WebGPU rating (★, out of 5) uses eight prompts in Terminal at 
 3. Click **Load and save**. Allow time for GPU initialization after download. Use the bottom button to cancel loading. Switching models starts a new chat.
 4. In **Analyst** mode, try “Call get_chart_context and tell me the current symbol and timeframe.” Roles, tool permissions and history compression work as usual. **WebGPU streaming** in model settings updates the chat every 3 seconds by default. Choose 1 or 5 seconds or turn streaming off. The last batch appears as soon as generation ends. Each model retains its own interval. Above the context bar, `pp` and `tg` show prompt processing and generation in tokens per second. The `cache` percentage shows how much of the input came from the KV cache. Counters update with each streaming batch of reasoning or reply text and show final values when the call ends. To compare speeds, repeat the same prompt in new chats with identical context size and Thinking settings. Inference runs in this tab. Market feeds and web tools still use the network.
 
-**[Qwen4-35B-A3B (Tarkh-v2)](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2)** supports contexts up to 256K. Start with 64K, Auto (Q8_0) KV cache and Thinking on and **Tool calls** for reasoning history. Verify calculations.
+**[Qwen4-35B-A3B GSQ-RCO IQ2_S](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF)** comes in two variants. [Q2-MSE](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/tree/main/Q2-MSE) uses 19.15 GB of disk space and 5.36 GiB of RAM for PLE. [Q1](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/tree/main/Q1_0) uses 16.27 GB of disk space and 2.68 GiB of RAM for PLE. Both need about 12.5 GiB of VRAM for weights plus memory for context and computation.
 
-For local loading, select `Qwen4-35B-A3B-Tarkh-v2.tarkh` and the required `qwen4_ple.tarkh` in separate fields. Together they use 14.88 GB of disk space. The PLE table uses about 5.1 GiB of system RAM. For images also select [mmproj-BF16.gguf](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/blob/main/mmproj-BF16.gguf) (0.90 GB). The Hugging Face source downloads the required files automatically. DFlash is disabled.
+Hugging Face downloads the files automatically. For local loading, select both GGUF shards from the same folder. Choose the file ending in `00001-of-00002.gguf` in the first field and `00002-of-00002.gguf` in the second. For Vision also select [mmproj-Qwen4-35B-A3B-BF16.gguf](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/blob/main/mmproj-Qwen4-35B-A3B-BF16.gguf). Tarkh files are incompatible with these profiles. Both variants use built-in multi-token prediction (MTP) with up to two draft tokens per step. No separate draft model is needed.
+
+Choose the Qwen4 level under **Reasoning** or use `/reasoning high`. Use `high` for everyday tasks (default), `xhigh` for complex tasks and `low` for faster replies. Use `/reasoning off` to disable thinking.
+
+Defaults include 128k context (up to 256k), 65,536 output tokens, an 8,192-token reasoning budget and Q8_0 KV cache. Full mode keeps reasoning and text tool calls with results in memory for the current chat as context permits. Changing system instructions or the tool list may require recomputation. Unloading the model clears the KV cache.
+
+**Reasoning budget** appears when WebGPU Thinking is on. Auto (default) leaves the output limit shared between reasoning and the answer. Choose 4K, 8K, 16K, 32K, 48K or Custom (1–65,535 tokens) per model. With an explicit budget, the app reserves 25% of Max output, up to 1,024 tokens, for closing the reasoning block and answering. The displayed budget reflects this cap. For example, try 8K with 16K Max output. Enforcement depends on the model template. If generation stops at the output limit, reduce the budget or increase Max output.
+
+The **⏏** button beside the context meter unloads an idle WebGPU model from memory. It keeps the chat, file links and disk cache. Reload the model in the assistant settings.
 
 **[Inkling 2 Mini IQ2_S](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF/tree/main)** (8.98 GB) loads from Hugging Face or the local file `Inkling-2-Mini-GSQ-RCO-IQ2_S.gguf`. For images, enable Vision and use `mmproj-Inkling-2-Mini-BF16.gguf` (0.64 GB). Vision is off by default. The default profile uses High reasoning, a 128K context and Q8_0 KV cache. Both `n_batch` and `n_ubatch` are set to 512. The runtime can reduce the internal microbatch to fit working memory. Saved context settings take precedence.
 
@@ -1643,10 +1669,8 @@ If you previously selected local files, that choice is preserved. For **Local fi
 **Reuse reasoning** is saved per WebGPU model. It requires Thinking and a compatible model template.
 
 - **Off**. The model receives the conversation and tool calls without previous reasoning.
-- **Tool calls** (default except for Inkling 2 Mini, Nanbeige4.3 and MiniCPM5) includes reasoning from the current request when returning tool results to the model. A new question starts a new cycle.
-- **Full** (default for Inkling 2 Mini, Nanbeige4.3 and all MiniCPM5 variants) also reuses reasoning from completed replies by the same model in the open chat. Enable it before the conversation. Older blocks are skipped when context is limited. Reloading the app clears this memory. Showing Thinking in the chat is a separate setting.
-
-**[MiniCPM5-15B (Tarkh-v2)](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/tree/main)** supports both sources. For local loading, select the original `MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh` file. No conversion is needed.
+- **Tool calls** (default except for Qwen4, Inkling 2 Mini, Nanbeige4.3 and MiniCPM5) includes reasoning from the current request when returning tool results to the model. A new question starts a new cycle.
+- **Full** (default for Qwen4, Inkling 2 Mini, Nanbeige4.3 and all MiniCPM5 variants) also reuses reasoning from completed replies by the same model in the open chat. Enable it before the conversation. Older blocks are skipped when context is limited. Reloading the app clears this memory. Showing Thinking in the chat is a separate setting.
 
 **Gemma 4 E2B** (3.11 GB) and **E4B** (4.98 GB) have **Images** enabled by default. Each uses its own `mmproj-F16.gguf` (0.99 GB). Choose the projector from the same repository as the model. For local loading, download both files using the links below the model selector and select them in the two file fields. For text only, turn **Images** off before loading. To test it in **Analyst** mode, ask Trading Buddy to call `capture_chart` and describe the last few candles in the chart screenshot.
 
@@ -1914,7 +1938,9 @@ Open **Chat history and context compression → Show model reasoning** in settin
 
 ### Context compression
 
-Auto compact is enabled by default under **AI → ⚙ → Chat history and context compression**. At **80%** usage, the terminal asks the selected model to summarize older messages in a separate request. It can start earlier to reserve room for the reply. The terminal checks before sending a prompt and after the agent finishes its response. Tool calls within the current request stay intact.
+Auto compact is enabled by default under **AI → ⚙ → Chat history and context compression**. At **80%** usage, the terminal asks the selected model to summarize older messages in a separate request. It can start earlier to reserve room for the reply.
+
+Context is checked before sending a message, after each batch of tool calls and after the final answer. When space runs low, the model summarizes earlier steps for the current request. The original prompt stays intact. Calls and their results are handled together. Compaction never interrupts generation, including Thinking.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
@@ -2134,6 +2160,43 @@ Trading Buddy sends column names once, followed by rows of time, open, high, low
 The scanner compares percentage changes for up to 12 symbols. Strategy tests use up to 3,000 displayed bars. Choose candlesticks for untransformed prices. Comparison runs preset strategies. Other checks also accept JSON rules with built-in indicators, entries and exits. Optimization ranks nearby settings by in-sample Sharpe. The Hurst regime label is a heuristic.
 
 Call `validate_indicator` without arguments for a template and the available `ta` helpers. With code, it checks syntax and literal metadata in the default export. Review the calculations and code safety manually. Create and update open an unsaved draft without running it. Save or discard earlier edits first. Review all code before saving, particularly on the server edition where custom JavaScript can access local files.
+
+## WebGPU settings
+
+Select Browser WebGPU under **Model and provider**. The model, source, main file picker and VRAM estimate remain visible. Expand a heading to change its settings.
+
+- **Memory and context** includes context size, maximum output, KV format and estimated cache size. The heading shows the effective KV format even in Auto mode.
+- **Reasoning** includes Thinking or effort level, token budget and reasoning reuse. The heading reflects the budget after applying the output limit.
+- **Sampling parameters** selects Auto or manual overrides for the current Thinking mode.
+- **Advanced settings** includes streaming interval, Vision and projector files for supported models, local file links and model cache management.
+
+### Advanced WebGPU settings
+
+Each model has its own settings, included in exports. Start with Auto. Changing batch sizes, Flash Attention or CPU threads requires reloading the model into memory.
+
+| Parameter | Usage |
+|---|---|
+| Batch size | Prompt batch size in tokens. Try reducing 512 to 256 if memory runs low. |
+| UBatch size | Physical compute batch size. It cannot exceed Batch size. |
+| Flash Attention | Enabled by default. Choose FP16 KV cache to disable it. Q8_0 and Q4_0 require it. |
+| CPU threads | WASM worker threads. Multiple threads require shared memory. More threads may not improve speed. |
+| Seed | Integer from 0 to 2147483647. Keep the seed, input, tools and settings identical to improve repeatability. Results may still differ. Leave blank for runtime defaults. |
+| Auto unload | Off by default. Select 1–120 idle minutes. Requests and tool waits suspend the timer. Chat and model files are preserved. |
+
+After automatic unloading, reload the model in settings.
+
+## Sampling parameters
+
+Choose a Local LLM or Browser WebGPU model, then open **Settings → Model and provider → Sampling parameters**. **Auto** uses the local server defaults or the WebGPU model profile. An Auto field leaves that value to the runtime.
+
+Select **Custom** and move a slider or enter a number. This checks the parameter automatically. Uncheck it to restore just that default. **Reset to Auto** clears the current profile. Save your changes.
+
+- **Temperature** adjusts randomness. **Top P** limits cumulative probability, **Top K** limits the candidate count, and **Min P** sets a threshold relative to the most likely token.
+- Positive **Presence penalty** discourages previously used tokens. **Repetition penalty** above 1 discourages repetition.
+
+Settings exports include these profiles. Each WebGPU model has separate Thinking ON and OFF profiles. Local servers using the same model ID share a profile. If a server rejects a parameter, uncheck it or return to Auto.
+
+The local Anthropic API offers Temperature, Top P and Top K.
 
 ## Local LLMs and CORS
 

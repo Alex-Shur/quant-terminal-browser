@@ -1,5 +1,5 @@
 // MOEX ISS data adapter, based on the request and pagination logic in amoex (Unlicense).
-import { marketURL, moexPassport, passportAccess } from "./sources.js";
+import { excludeMoexAuction, marketURL, moexPassport, passportAccess } from "./sources.js";
 import { getJson, cached, mark } from "./providers.js";
 import { dateHistory } from "./history.js";
 import { historyVersion } from "./store.js";
@@ -269,8 +269,53 @@ async function candleRange(path, base, from, till, report, onResponse) {
   return { bars, complete };
 }
 
+// Opening schedules in Moscow time (MOEX n77059, n97672, n101980, n103379).
+export const openingSchedules = {
+  "currency/selt/CETS": { start: dateDay("2026-02-16"), open: 10, change: dateDay("2026-09-14"), next: 9 },
+  "futures/forts/RFUD": { start: dateDay("2025-01-27"), open: 9, change: dateDay("2026-07-14"), next: 7, weekend: 10 },
+  "stock/shares/TQBR": { start: dateDay("2025-01-27"), open: 7, weekend: 10 },
+};
+const msk = 3 * 3600;
+export function isOpeningAuction(bar, base, schedule) {
+  const local = bar.time + msk;
+  if (local < schedule.start || bar.open !== bar.close || bar.high !== bar.open || bar.low !== bar.open)
+    return false;
+  const weekday = (Math.floor(local / DAY) + 4) % 7;
+  const hour = schedule.weekend && (weekday === 0 || weekday === 6) ? schedule.weekend
+    : schedule.change && local >= schedule.change ? schedule.next : schedule.open;
+  return local % DAY === hour * 3600 - parseTf(base).seconds;
+}
+
+// ISS can assign Saturday and Sunday trades to Monday. Use actual ISS trading
+// dates instead of inventing weekend daily bars or shifting them across weeks.
+function rebuildTradingDays(daily, hours, schedule) {
+  const result = [];
+  let i = 0;
+  for (const day of daily) {
+    const regular = [];
+    const removed = [];
+    while (i < hours.length && hours[i].time + msk < day.time + DAY) {
+      const bar = hours[i++];
+      if (isOpeningAuction(bar, "1h", schedule)) removed.push(bar);
+      else regular.push(bar);
+    }
+    if (!removed.length) result.push(day);
+    else if (regular.length) {
+      // RFUD daily volume can exceed the sum of its hourly volumes. Preserve
+      // exchange totals and the latest daily close, even during a live session.
+      const open = removed[0].time < regular[0].time ? regular[0].open : day.open;
+      const high = removed.some(b => b.high === day.high)
+        ? Math.max(day.close, open, ...regular.map(b => b.high)) : day.high;
+      const low = removed.some(b => b.low === day.low)
+        ? Math.min(day.close, open, ...regular.map(b => b.low)) : day.low;
+      const volume = Math.max(0, day.volume - removed.reduce((sum, b) => sum + b.volume, 0));
+      result.push({ ...day, open, high, low, volume });
+    }
+  }
+  return result;
+}
+
 export async function candles(ticker, tf, limit, onProgress) {
-  const version = historyVersion;
   let received = 0,
     fromCache = 0;
   const status = (stage, base, count = 0) =>
@@ -300,7 +345,10 @@ export async function candles(ticker, tf, limit, onProgress) {
   const native = Object.keys(INTERVALS).filter((t) =>
     borders.some((r) => Number(r.interval) === INTERVALS[t]),
   );
-  const base = nativeBase(tf, native);
+  const filter = excludeMoexAuction && openingSchedules[[route.engine, route.market, route.board].join("/")];
+  const rebuild = filter && !isIntraday(tf) && native.includes("1h");
+  const daily = rebuild && native.includes("1D");
+  const base = daily ? "1D" : rebuild ? "1h" : nativeBase(tf, native);
   if (!base)
     throw failure(
       `MOEX ISS has no ${tf} candles for ${ticker}. Available: ${native.join(", ") || "none"}.`,
@@ -312,6 +360,38 @@ export async function candles(ticker, tf, limit, onProgress) {
   if (!Number.isFinite(earliest) || !Number.isFinite(latest) || earliest > latest)
     throw failure("MOEX ISS returned invalid candle date bounds");
 
+  let moexAccess;
+  const recordAccess = (response) => {
+    const current = passportAccess(response);
+    moexAccess = moexAccess && moexAccess !== current ? "unknown" : current;
+  };
+  const options = {
+    route, path, tf, limit, status, filter, version: historyVersion, recordAccess,
+    count(n, hit) {
+      if (hit) fromCache += n;
+      else received += n;
+    },
+  };
+  let result;
+  if (daily) {
+    const days = await readRange({ ...options, keepDaily: true }, base, earliest, latest);
+    const hourly = borders.find(r => Number(r.interval) === INTERVALS["1h"]);
+    // Include all calendar days after the previous trading date (weekends and holidays).
+    const first = resample(days, tf).at(-limit)?.time ?? earliest;
+    const previous = days.findLast(day => day.time < first);
+    const from = Math.max(filter.start, dateDay(hourly.begin), previous ? previous.time + DAY : first - 7 * DAY);
+    const end = dateDay(hourly.end);
+    const hours = days.length && from <= end ? await readRange({
+      ...options, tf: "1h", filter: null, limit: 24 * ((end - from) / DAY + 1),
+    }, "1h", from, end) : [];
+    result = resample(rebuildTradingDays(days, hours, filter), tf);
+  } else result = await readRange(options, base, earliest, latest);
+  status("prepare", base);
+  return { candles: result.slice(-limit), moexAccess };
+}
+
+async function readRange(options, base, earliest, latest) {
+  const { route, path, tf, limit, status, filter, version, recordAccess, count } = options;
   // Start close to the latest available bar (also works for expired contracts). Widen the date
   // range when weekends, holidays or illiquid instruments leave fewer bars than requested.
   // Start with about 14 hourly bars per calendar day for actively traded shares.
@@ -320,13 +400,6 @@ export async function candles(ticker, tf, limit, onProgress) {
   let span = Math.ceil(((limit * parseTf(tf).seconds) / DAY) * factor) + 2;
   let till = latest;
   const byTime = new Map();
-  // Subscription rights vary by market. Only responses for the latest trading
-  // date on this instrument may determine the access label for this chart.
-  let moexAccess;
-  const recordAccess = (response) => {
-    const current = passportAccess(response);
-    moexAccess = moexAccess && moexAccess !== current ? "unknown" : current;
-  };
   // Cache closed trading dates by native interval, independent of the requested
   // chart length and any resampling. A live price poll should never read a large file.
   const recent = Math.max(earliest, isIntraday(base) ? latest : bucketStart(latest, base));
@@ -335,8 +408,12 @@ export async function candles(ticker, tf, limit, onProgress) {
   const history = split && !moexPassport && (await dateHistory(
     JSON.stringify(["moex:v1", marketURL(BASE + "/"), path, base]), midnight,
   ));
+  const skipAuction = filter && isIntraday(base);
   const include = (bars) => {
-    for (const bar of bars) if (!byTime.has(bar.time)) byTime.set(bar.time, bar);
+    for (const bar of bars) {
+      if (skipAuction && isOpeningAuction(bar, base, filter)) continue;
+      if (!byTime.has(bar.time)) byTime.set(bar.time, bar);
+    }
   };
   const collect = async (from, end, stage, closed = false) => {
     status(stage, base);
@@ -352,8 +429,7 @@ export async function candles(ticker, tf, limit, onProgress) {
     const { bars, complete } = closed
       ? await cached(`moex:history:${path}:${base}:${from}:${end}`, moexPassport ? 15 * 60e3 : 0, load, onPage)
       : await load(onPage);
-    if (downloaded) received += bars.length;
-    else fromCache += bars.length;
+    count(bars.length, !downloaded);
     if (closed && history && complete) history.add(from, end + DAY, bars);
     include(bars);
   };
@@ -367,7 +443,7 @@ export async function candles(ticker, tf, limit, onProgress) {
       for (const part of parts) {
         if (part.bars) {
           include(part.bars);
-          fromCache += part.bars.length;
+          count(part.bars.length, true);
           status(stage, base);
         } else await collect(part.from, part.until - DAY, stage, true);
       }
@@ -377,7 +453,10 @@ export async function candles(ticker, tf, limit, onProgress) {
     }
     const sorted = [...byTime.values()].sort((a, b) => a.time - b.time);
     result = aggregate(sorted, base, tf);
-    if (result.length >= limit || from === earliest) break;
+    if (result.length >= limit || from === earliest) {
+      if (options.keepDaily) result = sorted;
+      break;
+    }
     till = from - DAY;
     // Estimate missing days from observed density, but keep doubling for very sparse series.
     const days = (latest - from) / DAY + 1;
@@ -387,8 +466,7 @@ export async function candles(ticker, tf, limit, onProgress) {
       : span * 2;
   }
   if (history && version === historyVersion) await history.commit();
-  status("prepare", base);
-  return { candles: result.slice(-limit), moexAccess };
+  return result;
 }
 
 // One board request includes both the instrument directory and today's market data (amoex's

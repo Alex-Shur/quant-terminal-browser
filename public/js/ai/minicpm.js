@@ -1,3 +1,5 @@
+import { runtimeEditor, runtimeOptions } from "./runtime-settings.js";
+import { samplingOverrides } from "./sampling.js";
 import { enableFileLinks, forgetLinks, resolveLinks, showLinks, rememberLinks } from "./file-links.js";
 import { cacheLocalFiles, localFiles, removeLocalFiles } from "./local-cache.js";
 import { renderStats } from "./api-stats.js";
@@ -5,7 +7,7 @@ import { askConfirmation } from "../components/confirmation.js";
 import { generationStats } from "./generation.js";
 import { probeGPU, savedGGUF, wModule } from "../../gemma/models.js";
 import {
-  maxBrowserOutput, browserKVCache, browserModels, browserOutputLimit, browserProfile, browserProfiles,
+  budgetPresets, reasoningBudget, maxBrowserOutput, browserKVCache, browserModels, browserOutputLimit, browserProfile, browserProfiles,
   browserWeights, estimatedVramMiB, kvCacheMiB, miniGPUProblem,
 } from "./minicpm-model.js";
 import { tr } from "./web-client.js";
@@ -41,8 +43,11 @@ export const miniHints = (tr) => ({
     "Сохранить отдельную копию выбранных файлов на диске для повторной загрузки. Отключение не удаляет копию."),
   miniStreamSeconds: tr("Update reasoning and text in batches. Off waits for the full response.",
     "Обновлять рассуждения и текст порциями. При отключении дождитесь полного ответа."),
-  miniEffort: tr("Reasoning level. None disables thinking. Defaults are High for Inkling and Medium for Neutrino 2.",
-    "Уровень рассуждений. None отключает рассуждения. По умолчанию High для Inkling и Medium для Neutrino 2."),
+  miniEffort: tr("Qwen4 uses High by default. Choose Low for speed, XHigh for complex tasks or Off to disable thinking. Inkling defaults to High and Neutrino 2 to Medium.",
+    "Qwen4 по умолчанию использует High. Low ускоряет ответы, XHigh подходит для сложных задач, Off отключает рассуждения. Для Inkling по умолчанию High, для Neutrino 2 — Medium."),
+  aiMiniBudgetChoice: tr("Auto leaves reasoning unrestricted within Max output. A fixed budget reserves room for the answer when supported by the model.",
+    "Auto не ограничивает рассуждения отдельно от общего лимита. Заданный бюджет оставляет место для ответа, если модель поддерживает ограничение."),
+  aiMiniBudgetCustom: tr("Enter a token count from 1 to 65535.", "Введите число токенов от 1 до 65535."),
   miniPreserve: tr("Requires Thinking and model template support. Full also reuses reasoning from earlier replies in this open chat, using more context.",
     "Нужны включённые рассуждения и поддержка шаблоном модели. Полный режим также передаёт рассуждения прошлых ответов открытого чата и расходует больше контекста."),
   miniThinking: tr("Reasoning uses part of the output limit. Turn it off for faster answers. Saved per model.",
@@ -51,7 +56,7 @@ export const miniHints = (tr) => ({
     "Для снимков графиков и рисунков Python нужен mmproj. Отключите изображения, чтобы загрузить только текстовую модель."),
   miniProjector: tr("Only the selected vision projector is downloaded. Q8 uses less space. Switching reuses the cached text model.",
     "Скачивается только выбранный модуль изображений. Q8 занимает меньше места. При смене модуля модель берётся из кеша."),
-  aiMiniProjector: tr("Qwen4 uses mmproj-BF16.gguf. Inkling uses mmproj-Inkling-2-Mini-BF16.gguf. Gemma uses mmproj-F16.gguf. Neutrino accepts mmproj-Q8_0.gguf or mmproj-BF16.gguf.", "Для Qwen4 — mmproj-BF16.gguf, для Inkling — mmproj-Inkling-2-Mini-BF16.gguf, для Gemma — mmproj-F16.gguf, для Neutrino — mmproj-Q8_0.gguf или mmproj-BF16.gguf."),
+  aiMiniProjector: tr("Qwen4 uses mmproj-Qwen4-35B-A3B-BF16.gguf. Inkling uses mmproj-Inkling-2-Mini-BF16.gguf. Gemma uses mmproj-F16.gguf. Neutrino accepts mmproj-Q8_0.gguf or mmproj-BF16.gguf.", "Для Qwen4 — mmproj-Qwen4-35B-A3B-BF16.gguf, для Inkling — mmproj-Inkling-2-Mini-BF16.gguf, для Gemma — mmproj-F16.gguf, для Neutrino — mmproj-Q8_0.gguf или mmproj-BF16.gguf."),
   miniContextK: tr("A smaller context uses less GPU memory.", "Меньший контекст экономит видеопамять."),
   miniKVCache: tr(
     "Auto uses the recommended format for this model. Lower precision saves memory but can affect accuracy. The VRAM estimate already includes the KV cache. Changing the format reloads the model on save.",
@@ -77,69 +82,85 @@ export function miniFields(tr) {
       <option value="hf">Hugging Face</option>
       <option value="file">${tr("Local file", "Локальный файл")}</option>
     </select></label>
-    <label>${tr("Images", "Изображения")}<select class="in" name="miniVision">
-      <option value="true">${tr("On · Text and images", "Вкл. · Текст и изображения")}</option>
-      <option value="false">${tr("Off · Text only", "Выкл. · Только текст")}</option>
-    </select></label>
-    <label>${tr("Vision projector", "Модуль изображений")}<select class="in" name="miniProjector">
-      <option value="Q8_0">Q8_0</option>
-      <option value="BF16">BF16</option>
-    </select></label>
-    <p id="aiMiniProjectorInfo" hidden><a id="aiMiniProjectorDownload" target="_blank" rel="noopener noreferrer">${tr("Download mmproj-F16.gguf", "Скачать mmproj-F16.gguf")}</a> · <span id="aiMiniProjectorSize"></span>
-      <a id="aiMiniAlternate" target="_blank" rel="noopener noreferrer" hidden></a></p>
-    <label>${tr("WebGPU streaming", "Потоковый ответ WebGPU")}<select class="in" name="miniStreamSeconds">
-      <option value="1">${tr("Every second", "Каждую секунду")}</option>
-      <option value="3">${tr("Every 3 seconds", "Каждые 3 секунды")}</option>
-      <option value="5">${tr("Every 5 seconds", "Каждые 5 секунд")}</option>
-      <option value="0">${tr("Off", "Выкл.")}</option>
-    </select></label>
-    <label>${tr("Reasoning level", "Уровень рассуждений")}<select class="in" name="miniEffort"></select></label>
-    <label>${tr("Thinking", "Рассуждения (Thinking)")}<select class="in" name="miniThinking">
-      <option value="true">${tr("On", "Вкл.")}</option>
-      <option value="false">${tr("Off", "Выкл.")}</option>
-    </select></label>
-    <label>${tr("Reuse reasoning", "Повторное использование рассуждений")}<select class="in" name="miniPreserve">
-      <option value="off">${tr("Off", "Выкл.")}</option>
-      <option value="tools">${tr("Tool calls · current request", "Вызовы инструментов · текущий запрос")}</option>
-      <option value="full">${tr("Full · current chat in memory", "Полностью · открытый чат в памяти")}</option>
-    </select></label>
+    <label>${tr("File on this device", "Файл на устройстве")}<input type="file" id="aiMiniFile" accept=".gguf"></label>
+    <label>GGUF 2/2 (PLE)<input type="file" id="aiMiniPle" accept=".gguf"></label>
     <p id="aiMiniMode"></p>
     <div id="aiMiniGPU" role="status"></div>
     <p id="aiMiniInfo" aria-live="polite" title="${tr(
       "Estimated GPU memory for weights, KV cache, working buffers and the selected image projector. Actual usage varies by device and browser.",
       "Оценка видеопамяти для весов, KV-кеша, рабочих буферов и выбранного модуля изображений. Расход зависит от устройства и браузера.",
     )}"></p>
-    <label>${tr("File on this device", "Файл на устройстве")}<input type="file" id="aiMiniFile" accept=".gguf"></label>
-    <label>${tr("Save model in browser cache", "Сохранить модель в кеше браузера")}<select class="in" name="miniCacheLocal">
-      <option value="false">${tr("Off", "Выкл.")}</option>
-      <option value="true">${tr("On", "Вкл.")}</option>
-    </select></label>
-    <label>qwen4_ple.tarkh<input type="file" id="aiMiniPle" accept=".tarkh"></label>
-    <label>${tr("Image projector (mmproj)", "Файл для изображений (mmproj)")}<input type="file" id="aiMiniProjector" accept=".gguf"></label>
-    <input type="hidden" name="miniOutputOverride" value="0">
-    <div class="ai-limits">
-      <label>${tr("Context (k)", "Контекст (k)")}<select class="in" name="miniContextK">
-        <option>8</option><option>16</option><option>32</option><option>64</option><option>128</option>
+    <button type="button" class="btn small" id="aiMiniUnload" hidden>${tr("Unload", "Выгрузить")}</button>
+    <details class="gpu-section" id="aiMiniMemory">
+      <summary>${tr("Memory and context", "Память и контекст")} <small id="aiMiniMemorySummary"></small></summary>
+      <input type="hidden" name="miniOutputOverride" value="0">
+      <div class="ai-limits">
+        <label>${tr("Context (k)", "Контекст (k)")}<select class="in" name="miniContextK">
+          <option>8</option><option>16</option><option>32</option><option>64</option><option>128</option>
+        </select></label>
+        <label>${tr("Max output", "Макс. вывод")}<input class="in" type="number" name="miniMaxTokens" min="64" max="${maxBrowserOutput}" required></label>
+      </div>
+      <label>${tr("KV cache quantization", "Квантизация KV-кеша")}<select class="in" name="miniKVCache">
+        <option value="auto">Auto</option>
+        <option value="f16">FP16 — ${tr("Highest precision", "Максимальная точность")}</option>
+        <option value="q8_0">Q8_0 — ${tr("Save memory", "Экономия памяти")}</option>
+        <option value="q4_0">Q4_0 — ${tr("Lowest memory use", "Минимум памяти")}</option>
       </select></label>
-      <label>${tr("Max output", "Макс. вывод")}<input class="in" type="number" name="miniMaxTokens" min="64" max="${maxBrowserOutput}" required></label>
-    </div>
-    <label>${tr("KV cache quantization", "Квантизация KV-кеша")}<select class="in" name="miniKVCache">
-      <option value="auto">Auto</option>
-      <option value="f16">FP16 — ${tr("Highest precision", "Максимальная точность")}</option>
-      <option value="q8_0">Q8_0 — ${tr("Save memory", "Экономия памяти")}</option>
-      <option value="q4_0">Q4_0 — ${tr("Lowest memory use", "Минимум памяти")}</option>
-    </select></label>
-    <p id="aiMiniKVSize" aria-live="polite"></p>
-    <p id="aiMiniLinks" hidden></p>
-    <button type="button" class="btn small" id="aiMiniForget" hidden>${tr("Forget file links", "Забыть ссылки на файлы")}</button>
-    <p id="aiMiniCacheStatus" hidden></p>
-    <div class="ai-row">
-      <button type="button" class="btn small" id="aiMiniUnload" hidden>${tr("Unload", "Выгрузить")}</button>
+      <p id="aiMiniKVSize" aria-live="polite"></p>
+    </details>
+    <details class="gpu-section" id="aiMiniReasoning">
+      <summary>${tr("Reasoning", "Рассуждения")} <small id="aiMiniReasoningSummary"></small></summary>
+      <label>${tr("Reasoning level", "Уровень рассуждений")}<select class="in" name="miniEffort"></select></label>
+      <label>${tr("Thinking", "Рассуждения (Thinking)")}<select class="in" name="miniThinking">
+        <option value="true">${tr("On", "Вкл.")}</option>
+        <option value="false">${tr("Off", "Выкл.")}</option>
+      </select></label>
+      <label>${tr("Reuse reasoning", "Повторное использование рассуждений")}<select class="in" name="miniPreserve">
+        <option value="off">${tr("Off", "Выкл.")}</option>
+        <option value="tools">${tr("Tool calls · current request", "Вызовы инструментов · текущий запрос")}</option>
+        <option value="full">${tr("Full · current chat in memory", "Полностью · открытый чат в памяти")}</option>
+      </select></label>
+      <input type="hidden" name="miniBudget" value="0">
+      <label>${tr("Reasoning budget", "Бюджет рассуждений")}<select class="in" id="aiMiniBudgetChoice">
+        <option value="0">Auto</option>
+        ${budgetPresets.map(n => `<option value="${n}">${n / 1024}K</option>`).join("")}
+        <option value="custom">${tr("Custom", "Своё значение")}</option>
+      </select></label>
+      <label>${tr("Reasoning tokens", "Токены рассуждений")}<input class="in" type="number" id="aiMiniBudgetCustom" min="1" max="65535" required></label>
+      <p id="aiMiniBudgetInfo"></p>
+    </details>
+  </div>
+    <details id="aiSampling" class="sampling" hidden></details>
+    <details class="gpu-section" id="aiMiniAdvanced" hidden>
+      <summary>${tr("Advanced settings", "Дополнительные настройки")} <small id="aiMiniAdvancedSummary"></small></summary>
+      <div id="aiMiniRuntime" class="gpu-runtime"></div>
+      <label>${tr("Images", "Изображения")}<select class="in" name="miniVision">
+        <option value="true">${tr("On · Text and images", "Вкл. · Текст и изображения")}</option>
+        <option value="false">${tr("Off · Text only", "Выкл. · Только текст")}</option>
+      </select></label>
+      <label>${tr("Vision projector", "Модуль изображений")}<select class="in" name="miniProjector">
+        <option value="Q8_0">Q8_0</option>
+        <option value="BF16">BF16</option>
+      </select></label>
+      <p id="aiMiniProjectorInfo" hidden><a id="aiMiniProjectorDownload" target="_blank" rel="noopener noreferrer">${tr("Download mmproj-F16.gguf", "Скачать mmproj-F16.gguf")}</a> · <span id="aiMiniProjectorSize"></span>
+        <a id="aiMiniAlternate" target="_blank" rel="noopener noreferrer" hidden></a></p>
+      <label>${tr("WebGPU streaming", "Потоковый ответ WebGPU")}<select class="in" name="miniStreamSeconds">
+        <option value="1">${tr("Every second", "Каждую секунду")}</option>
+        <option value="3">${tr("Every 3 seconds", "Каждые 3 секунды")}</option>
+        <option value="5">${tr("Every 5 seconds", "Каждые 5 секунд")}</option>
+        <option value="0">${tr("Off", "Выкл.")}</option>
+      </select></label>
+      <label>${tr("Image projector (mmproj)", "Файл для изображений (mmproj)")}<input type="file" id="aiMiniProjector" accept=".gguf"></label>
+      <label>${tr("Save model in browser cache", "Сохранить модель в кеше браузера")}<select class="in" name="miniCacheLocal">
+        <option value="false">${tr("Off", "Выкл.")}</option>
+        <option value="true">${tr("On", "Вкл.")}</option>
+      </select></label>
+      <p id="aiMiniLinks" hidden></p>
+      <button type="button" class="btn small" id="aiMiniForget" hidden>${tr("Forget file links", "Забыть ссылки на файлы")}</button>
+      <p id="aiMiniCacheStatus" hidden></p>
       <button type="button" class="btn small" id="aiMiniDelete" hidden>${tr("Delete cached model", "Удалить модель из кеша")}</button>
-    </div>
-    <p>${tr("The model runs in this tab without a model server or API key. Switching providers starts a new chat.",
-      "Модель работает в этой вкладке без сервера модели и ключа API. При смене провайдера откроется новый чат.")}</p>
-  </div>`;
+    </details>
+`;
 }
 
 function fileSize(bytes, translate = tr) {
@@ -166,6 +187,8 @@ export function attachMini(q, controls, saved) {
   let model = picker.value;
   const weights = () => browserModels[model];
   const kvFormat = () => browserKVCache(model, controls.miniKVCache.value);
+  const runtime = runtimeEditor(q("MiniRuntime"), tr, refresh);
+  const loadKey = () => JSON.stringify(runtimeOptions(runtime.read(), weights(), kvFormat()));
   const file = q("MiniFile"), status = q("MiniStatus"), save = q("Save");
   const selected = () => controls.provider.value === "browser";
   const local = () => controls.miniSource.value === "file";
@@ -188,7 +211,7 @@ export function attachMini(q, controls, saved) {
   const serverFields = ["contextK", "maxTokens", "reasoning", "streaming"];
   const serialRetries = new Set();
   let worker, pending, loaded, loading, cache, sequence = 0, lookup = 0;
-  const matches = () => loaded && loaded.model === model && loaded.file === source() && loaded.ple === pleFile() &&
+  const matches = () => loaded && loaded.loadKey === loadKey() && loaded.model === model && loaded.file === source() && loaded.ple === pleFile() &&
     loaded.keepLocal === keepLocal() && loaded.kvCache === kvFormat() &&
     loaded.vision === vision() && loaded.variant === variant() && loaded.projector === imageFile() && loaded.context === +controls.miniContextK.value;
   const needLoad = () => tr("Load the WebGPU model in settings.", "Загрузите модель WebGPU в настройках.");
@@ -285,7 +308,7 @@ export function attachMini(q, controls, saved) {
   function refresh() {
     const on = selected();
     q("Temperature").hidden = q("Remote").hidden = on;
-    q("Mini").hidden = !on;
+    q("Mini").hidden = q("MiniAdvanced").hidden = !on;
     const entry = weights();
     q("MiniRating").textContent = "★ " + entry.rating.toFixed(1) + " / 5 · " + tr(...entry.category);
     q("MiniDescription").textContent = tr(...entry.description);
@@ -307,7 +330,7 @@ export function attachMini(q, controls, saved) {
     if (entry.ple) {
       const link = q("MiniPleDownload");
       link.href = entry.ple.url + "?download=true";
-      link.textContent = tr("Required", "Обязательно") + " · qwen4_ple.tarkh · " + fileSize(entry.ple.size);
+      link.textContent = tr("Required", "Обязательно") + " · GGUF 2/2 (PLE) · " + fileSize(entry.ple.size);
     }
     const localBF16 = entry.alternateProjector && imageFile()?.size === entry.alternateProjector.size;
     const vram = estimatedVramMiB(model, contextK, kvFormat(), localBF16 ? entry.alternateProjector : selectedProjector);
@@ -352,8 +375,11 @@ export function attachMini(q, controls, saved) {
       controls[name].disabled = on;
     }
     for (const input of q("Remote").querySelectorAll("input,select")) input.disabled = on;
-    for (const input of q("Mini").querySelectorAll("input,select")) input.disabled = !on;
+    for (const group of [q("Mini"), q("MiniAdvanced")])
+      for (const input of group.querySelectorAll("input,select")) input.disabled = !on;
+    runtime.refresh(entry, kvFormat(), on);
     controls.miniCacheLocal.closest(".ai-field").hidden = !local();
+    updateBudget();
     file.closest(".ai-field").hidden = !local();
     file.disabled = !on || !local();
     ple.closest(".ai-field").hidden = !local() || !entry.ple;
@@ -450,11 +476,13 @@ export function attachMini(q, controls, saved) {
       signal.throwIfAborted();
       const { file: input, projector: extra, ple: table } = files;
       if (local() && !(await validFile(input, weights())))
-        throw Error(tr("Choose ", "Выберите ") + model + file.accept + " (" + fileSize(weights().size) + ")");
+        throw Error(tr("Choose ", "Выберите ") + fileName(weights()) + " (" + fileSize(weights().size) + ")");
       if (local() && weights().ple && !(await validFile(table, weights().ple)))
-        throw Error(tr("Choose ", "Выберите ") + "qwen4_ple.tarkh");
-      if (local() && vision() && !(await validFile(extra, weights().projector)) && !(await validFile(extra, weights().alternateProjector)))
+        throw Error(tr("Choose ", "Выберите ") + fileName(weights().ple));
+      if (local() && vision() && !(await validFile(extra, weights().projector)) && !(await validFile(extra, weights().alternateProjector))) {
+        q("MiniAdvanced").open = true;
         throw Error(tr("Choose ", "Выберите ") + projectorNames(weights()));
+      }
       const problem = miniGPUProblem(await checkGPU());
       signal.throwIfAborted();
       if (problem) throw Error(gpuHint(problem));
@@ -478,11 +506,11 @@ export function attachMini(q, controls, saved) {
         if (event.target === worker) unload(Error(event.message || "WebGPU worker failed"));
       };
       try {
-        const backend = await call({ type: "load", model, kvCache, file: input, ple: table, vision: vision(), connections: serialRetries.has(model) ? 1 : 2,
+        const backend = await call({ type: "load", model, kvCache, miniRuntime: runtime.read(), file: input, ple: table, vision: vision(), connections: serialRetries.has(model) ? 1 : 2,
           projector: extra, variant: variant(), context: context * 1024 }, signal);
         signal.throwIfAborted();
         if (!input) serialRetries.delete(model);
-        loaded = { model, kvCache, keepLocal: keepLocal(), file: source(), ple: pleFile(), vision: vision(), projector: imageFile(), variant: variant(), context, backend };
+        loaded = { model, loadKey: loadKey(), kvCache, keepLocal: keepLocal(), file: source(), ple: pleFile(), vision: vision(), projector: imageFile(), variant: variant(), context, backend };
       } catch (error) {
         unload();
         throw error;
@@ -515,12 +543,34 @@ export function attachMini(q, controls, saved) {
   };
   const output = controls.miniMaxTokens;
   const override = controls.miniOutputOverride;
+  const budget = q("MiniBudgetChoice"), custom = q("MiniBudgetCustom");
+  function updateBudget() {
+    const on = selected() && controls.miniThinking.value === "true";
+    const editing = on && budget.value === "custom";
+    budget.closest(".ai-field").hidden = !on;
+    custom.closest(".ai-field").hidden = custom.disabled = !editing;
+    controls.miniBudget.value = budget.value === "custom" ? custom.value : budget.value;
+    const info = q("MiniBudgetInfo");
+    const limit = reasoningBudget(controls.miniBudget.value, +output.value);
+    const stream = +controls.miniStreamSeconds.value;
+    const off = tr("Off", "Выкл.");
+    q("MiniMemorySummary").textContent = controls.miniContextK.value + "K · " + kvLabel(kvFormat());
+    const level = weights().efforts ? controls.miniEffort.value : tr("On", "Вкл.");
+    const tokens = limit && limit % 1024 === 0 ? limit / 1024 + "K" : limit || "Auto";
+    q("MiniReasoningSummary").textContent = on ? level + " · " + tokens : off;
+    q("MiniAdvancedSummary").textContent = (stream ? stream + tr(" s", " с") : off) + (vision() ? " · Vision" : "");
+    info.hidden = !on;
+    info.textContent = limit ? tr("Thinking up to ", "Рассуждения до ") + limit + tr(" of ", " из ") + output.value
+      : tr("Auto · shared output limit", "Auto · общий лимит вывода");
+  }
+  controls.miniStreamSeconds.onchange = budget.onchange = custom.oninput = updateBudget;
   function updateOutput() {
     const contextK = +controls.miniContextK.value;
     output.max = Math.min(maxBrowserOutput, contextK * 1024 - 1);
-    output.value = browserOutputLimit(contextK, controls.miniThinking.value === "true", +override.value);
+    output.value = browserOutputLimit(contextK, controls.miniThinking.value === "true", +override.value, model);
+    updateBudget();
   }
-  output.oninput = () => { override.value = output.value || "0"; };
+  output.oninput = () => { override.value = output.value || "0"; updateBudget(); };
   output.onblur = () => {
     if (!output.value && !output.validity.badInput) {
       updateOutput();
@@ -528,19 +578,20 @@ export function attachMini(q, controls, saved) {
     }
   };
   controls.miniEffort.oninput = () => {
-    controls.miniThinking.value = String(controls.miniEffort.value !== "none");
+    controls.miniThinking.value = String(controls.miniEffort.value !== (weights().effortOff ?? "none"));
     updateOutput();
   };
   controls.miniContextK.oninput = controls.miniThinking.oninput = updateOutput;
   function remember() {
     drafts[model] = browserProfile(model, {
-      miniStreamSeconds: controls.miniStreamSeconds.value,
+      miniRuntime: runtime.read(), miniBudget: controls.miniBudget.value, miniStreamSeconds: controls.miniStreamSeconds.value,
       miniKVCache: controls.miniKVCache.value,
       miniVision: vision(), miniProjector: controls.miniProjector.value, miniThinking: controls.miniThinking.value, miniPreserve: controls.miniPreserve.value, miniEffort: controls.miniEffort.value,
       miniCacheLocal: controls.miniCacheLocal.value, miniSource: controls.miniSource.value, miniContextK: controls.miniContextK.value, miniOutputOverride: override.value,
     });
   }
   function applyProfile(profile) {
+    runtime.apply(profile.miniRuntime);
     const context = controls.miniContextK;
     context.querySelector('option[value="256"]')?.remove();
     if (weights().maxContextK === 256) context.add(new Option("256", "256"));
@@ -558,6 +609,8 @@ export function attachMini(q, controls, saved) {
     controls.miniEffort.value = profile.miniEffort;
     controls.miniThinking.value = profile.miniThinking;
     controls.miniPreserve.value = profile.miniPreserve;
+    budget.value = !profile.miniBudget || budgetPresets.includes(profile.miniBudget) ? String(profile.miniBudget || 0) : "custom";
+    custom.value = budget.value === "custom" ? profile.miniBudget : "";
     override.value = profile.miniOutputOverride;
     updateOutput();
   }
@@ -583,7 +636,7 @@ export function attachMini(q, controls, saved) {
       refresh();
     },
     profiles() { remember(); return { ...drafts }; },
-    refresh, load, unload, selected, vision,
+    runtime: runtime.read, loading: () => !!loading, refresh, load, unload, selected, vision,
     ready: () => !!loaded,
     cancel: () => {
       if (!loading) return false;
@@ -624,15 +677,18 @@ export function attachMini(q, controls, saved) {
       }
       statusText(error.message);
     },
-    async send(config, body, signal, preview, activity) {
+    async send(config, body, signal, preview, activity, onSample) {
       if (lastStats) showStats(lastStats, true);
       else showStats({});
       const result = await call({
-        type: "complete", body, thinking: config.miniThinking, preserve: config.miniPreserve, effort: config.miniEffort,
+        type: "complete", body: { ...body, seed: config.miniRuntime?.seed, overrides: samplingOverrides(config, config.miniThinking), miniBudget: config.miniBudget }, thinking: config.miniThinking, preserve: config.miniPreserve, effort: config.miniEffort,
         interval: config.miniStreamSeconds, timeout: config.modelTimeout,
       }, signal, part => {
         activity?.();
-        if (part.stats) showStats(part.stats);
+        if (part.stats) {
+          showStats(part.stats);
+          onSample?.(part.stats);
+        }
         if (part.thinking) preview?.(part.thinking, true, part.thinkingMs);
         if (part.content) preview?.(part.content, false, part.thinkingMs);
       });

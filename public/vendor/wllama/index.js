@@ -171,6 +171,8 @@ var parseHeader = (bytes) => {
   const kvs = [];
   let alignment = 32;
   let splitCount = 0;
+  let splitNo = -1;
+  let splitTensors = 0;
   let arch = "";
   let generalType = "";
   for (let i = 0; i < nKv; i++) {
@@ -181,6 +183,10 @@ var parseHeader = (bytes) => {
       alignment = r.u32();
     } else if (key === KEY_SPLIT_COUNT && type === 2 /* UINT16 */) {
       splitCount = r.u16();
+    } else if (key === KEY_SPLIT_NO && type === 2 /* UINT16 */) {
+      splitNo = r.u16();
+    } else if (key === KEY_SPLIT_TENSORS_COUNT && type === 5 /* INT32 */) {
+      splitTensors = r.u32();
     } else if (key === "general.architecture" && type === 8 /* STRING */) {
       arch = r.str();
     } else if (key === "general.type" && type === 8 /* STRING */) {
@@ -205,6 +211,8 @@ var parseHeader = (bytes) => {
   return {
     version,
     splitCount,
+    splitNo,
+    splitTensors,
     arch,
     type: generalType,
     kvs,
@@ -279,7 +287,7 @@ var Writer = class {
   }
 };
 var splitBigGguf = (blob) => __async(void 0, null, function* () {
-  const { maxFileSize, shardSize } = GGUF_SPLIT_CONFIG;
+  const { maxFileSize } = GGUF_SPLIT_CONFIG;
   if (blob.size < maxFileSize) return [blob];
   const header = yield readHeader(blob);
   if (header.splitCount > 1) {
@@ -287,6 +295,10 @@ var splitBigGguf = (blob) => __async(void 0, null, function* () {
       "A shard of a split GGUF is bigger than 4GB, please split the model into smaller shards"
     );
   }
+  return splitGgufData(blob, header);
+});
+var splitGgufData = (blob, header) => {
+  const { shardSize } = GGUF_SPLIT_CONFIG;
   const { tensors, alignment, dataStart } = header;
   const dataSize = blob.size - dataStart;
   const groups = [];
@@ -335,7 +347,7 @@ var splitBigGguf = (blob) => __async(void 0, null, function* () {
       `${baseName}-${pad(k + 1)}-of-${pad(groups.length)}.gguf`
     );
   });
-});
+};
 function checkShard(ok, what) {
   if (!ok) throw new Error("Invalid virtual GGUF shard: " + what);
 }
@@ -929,6 +941,38 @@ function qwen4IndexerTopK(budget, override) {
   );
   return topK;
 }
+function qwen4Gguf(main, table, topK) {
+  return __async(this, null, function* () {
+    const h = yield readHeader(main);
+    const p = yield readHeader(table);
+    const row = p.tensors[0];
+    const bytes = (/* @__PURE__ */ new Map([
+      [41, 18],
+      // Q1_0
+      [143, 28],
+      // PTQ1_0
+      [42, 36]
+      // two Q2_0 blocks
+    ])).get(row == null ? void 0 : row.type);
+    const rows = 160003584;
+    if (h.arch !== "qwen4exp" || h.splitCount !== 2 || h.splitNo !== 0 || p.splitCount !== 2 || p.splitNo !== 1 || h.splitTensors !== h.tensors.length + 1 || p.splitTensors !== h.splitTensors || p.tensors.length !== 1 || row.name !== "per_layer_token_embd.weight" || row.shape.join() !== "128," + rows || row.offset !== 0 || !bytes || table.size !== p.dataStart + rows * bytes || h.tensors.some((t) => t.name === row.name)) {
+      throw new Error("Expected Qwen4 GGUF and its Q1, PTQ1 or Q2 PLE shard");
+    }
+    for (const kv of h.kvs) {
+      const w = new Writer();
+      w.str(kv.key);
+      if (kv.key === "tokenizer.chat_template") {
+        w.u32(8 /* STRING */);
+        w.str(qwen4Template);
+      } else if (kv.key === "qwen4exp.attention.indexer.top_k" && topK !== void 0) {
+        w.u32(4 /* UINT32 */);
+        w.u32(qwen4IndexerTopK(2048, topK));
+      } else continue;
+      kv.raw = w.finish(1);
+    }
+    return { files: splitGgufData(main, h), ple: table.slice(p.dataStart) };
+  });
+}
 function prepareTarkhFiles(blobs, draft, indexerTopK) {
   return __async(this, null, function* () {
     const files = [...blobs];
@@ -980,7 +1024,7 @@ function prepareTarkhFiles(blobs, draft, indexerTopK) {
           extra.length <= 1 && !(draft && extra.length),
           "expected one Qwen4 vision projector or DFlash-2 draft"
         );
-        check(table, "Qwen4 requires qwen4_ple.tarkh");
+        check(table, "Qwen4 requires qwen4_ple.tarkh or a TVQ3/TVQ4 PLE file");
         const file = draft != null ? draft : extra[0];
         check(file instanceof Blob, "expected a local Qwen4 DFlash-2 GGUF");
         const { arch, tensors } = yield readHeader(file);
@@ -1368,7 +1412,7 @@ function prepareTarkh(blob, pack, ple, indexerTopK) {
     if (h.model_type === "qwen4_moe") {
       check(
         !pack && ple,
-        "Qwen4 requires qwen4_ple.tarkh without a MiniCPM5 draft"
+        "Qwen4 requires qwen4_ple.tarkh or a TVQ3/TVQ4 PLE file without a MiniCPM5 draft"
       );
       const variant = qwen4Variant(h.recipe);
       const topK = qwen4IndexerTopK((_a = cfg.text_config) == null ? void 0 : _a.indexer_budget, indexerTopK);
@@ -1579,18 +1623,24 @@ function qwen4Ple(file, start, h) {
       multipliers.every((x) => x > 0) && sizes2.every((x, i) => x > 0 && offsets[i] + x <= rows * 128),
       "PLE head ranges"
     );
+    const { code, shards: shards2 } = h.recipe;
+    check(
+      shards2 === 128 && (code === "tvq2" || code === "tvq3" || code === "tvq4"),
+      "PLE format"
+    );
+    const [, block, cb] = formats[code];
     const parts = [];
-    for (let i = 0; i < 128; i++) {
+    for (let i = 0; i < shards2; i++) {
       const t = h.tensors[prefix + "ngram_embedding.shard_" + i + ".weight"];
       check(
-        (t == null ? void 0 : t.kind) === "tvq" && t.code === "tvq2" && t.shape.join() === rows + ",128" && t.rot_in === 1 && t.rot_out === 1 && Number.isFinite(t.unit) && t.unit > 0,
+        (t == null ? void 0 : t.kind) === "tvq" && t.code === code && !t.sign_in && !t.perm_in && t.shape.join() === rows + ",128" && t.rot_in === 1 && t.rot_out === 1 && Number.isFinite(t.unit) && t.unit > 0,
         "PLE shard " + i
       );
       parts.push(
         new Float32Array([t.unit]),
-        read(t.codebook, 32),
+        read(t.codebook, cb),
         read(t.s_row, rows * 2),
-        read(t.packed, rows * 32)
+        read(t.packed, rows * (block / 2))
       );
     }
     return { blob: new Blob(parts), multipliers, offsets, sizes: sizes2 };
@@ -3286,6 +3336,11 @@ var classifyGguf = (blob) => __async(void 0, null, function* () {
   if (info.arch === "inkling2_loop" && info.tensorNames.includes("nf_table")) {
     return { role: "model", neutrino: true };
   }
+  if (info.splitCount === 2) {
+    if (info.arch === "qwen4exp") return { role: "model", qwen4: true };
+    if (info.tensorNames.length === 1 && info.tensorNames[0] === "per_layer_token_embd.weight")
+      return { role: "model", ple: true };
+  }
   if (info.arch === "clip") return { role: "mmproj" };
   if (info.type === "adapter") return { role: "lora" };
   if (info.arch === "dory2") return { role: "model", dory2: true };
@@ -3313,9 +3368,10 @@ var classifyGguf = (blob) => __async(void 0, null, function* () {
   }
   return { role: "model" };
 });
-var prepareBlobs = (_0, _1, ..._2) => __async(void 0, [_0, _1, ..._2], function* (blobsInp, draftInp, lorasInp = []) {
+var prepareBlobs = (_0, _1, ..._2) => __async(void 0, [_0, _1, ..._2], function* (blobsInp, draftInp, lorasInp = [], indexerTopK) {
   const blobs = [];
   let dory2 = false;
+  let qwen4, table, ple;
   let blobMmproj = null;
   let draft = null;
   const blobLoras = [...lorasInp];
@@ -3344,11 +3400,21 @@ var prepareBlobs = (_0, _1, ..._2) => __async(void 0, [_0, _1, ..._2], function*
       blobs.push(...yield neutrinoShards(blob));
     } else {
       if (r.dory2) dory2 = true;
+      if (r.qwen4) qwen4 = blob;
+      if (r.ple) table = blob;
       blobs.push(blob);
     }
   }
   if (blobs.length === 0) {
     throw new Error("No model file is given");
+  }
+  if (qwen4 && table) {
+    if (blobs.length !== 2) throw new Error("Select only one Qwen4 GGUF pair");
+    const result = yield qwen4Gguf(qwen4, table, indexerTopK);
+    ple = result.ple;
+    blobs.splice(0, 2, ...result.files);
+  } else if ((qwen4 || table) && blobs.length === 1) {
+    throw new Error("Select both GGUF shards, including the PLE table");
   }
   if (blobs.length === 1) {
     blobs.splice(0, 1, ...yield splitBigGguf(blobs[0]));
@@ -3368,8 +3434,9 @@ var prepareBlobs = (_0, _1, ..._2) => __async(void 0, [_0, _1, ..._2], function*
     blob,
     name: `lora-${i + 1}.gguf`
   }));
-  return {
-    llm,
+  return __spreadProps(__spreadValues({
+    llm
+  }, ple && { ple }), {
     dory2,
     mmproj,
     draft: draftShard,
@@ -3380,7 +3447,7 @@ var prepareBlobs = (_0, _1, ..._2) => __async(void 0, [_0, _1, ..._2], function*
       ...draftShard ? [{ blob: draftShard.blob, name: draftShard.name }] : [],
       ...loras
     ]
-  };
+  });
 });
 var isSupportMultiThread = () => ((e) => __async(void 0, null, function* () {
   try {
@@ -3621,7 +3688,7 @@ var RPC_CONFIG = {
 
 // src/workers-code/generated.ts
 var LIBLLAMA_VERSION = "b13358-08c00f2";
-var LLAMA_CPP_WORKER_CODE = "// Start the main llama.cpp\nlet wllamaMalloc;\nlet wllamaStart;\nlet wllamaAction;\nlet wllamaExit;\nlet wllamaDebug;\nlet wllamaRpcServe;\n\nlet Module = null;\nlet lastStack = '';\nlet isAborted = false;\nlet hasMultithread = false;\n\n//////////////////////////////////////////////////////////////\n// UTILS\n//////////////////////////////////////////////////////////////\n\n// send message back to main thread\nconst msg = (data, transfer) => postMessage(data, transfer);\n\n// Convert CPP log into JS log\nconst cppLogToJSLog = (line) => {\n  const matched = line.match(/@@(DEBUG|INFO|WARN|ERROR)@@(.*)/);\n  return !!matched\n    ? {\n        level: (matched[1] === 'INFO' ? 'debug' : matched[1]).toLowerCase(),\n        text: matched[2],\n      }\n    : { level: 'log', text: line };\n};\n\nconst getHeapU8 = () => {\n  const buffer = Module.wasmMemory.buffer;\n  return new Uint8Array(buffer);\n};\n\n// Get module config that forwards stdout/err to main thread\nconst getWModuleConfig = (_argMainScriptBlob, wasmModule) => {\n  var pathConfig = RUN_OPTIONS.pathConfig;\n  var pthreadPoolSize = RUN_OPTIONS.nbThread;\n  var argMainScriptBlob = _argMainScriptBlob;\n\n  hasMultithread = pthreadPoolSize > 1;\n\n  msg({\n    verb: 'console.debug',\n    args: [\n      `Multithread enabled: ${hasMultithread}, pthreadPoolSize: ${pthreadPoolSize}`,\n    ],\n  });\n\n  if (!pathConfig['wllama.wasm']) {\n    throw new Error('\"wllama.wasm\" is missing in pathConfig');\n  }\n  return {\n    noInitialRun: true,\n    // wasm is compiled by main thread; onSuccess needs the module to share it with pthreads\n    instantiateWasm: function (imports, onSuccess) {\n      WebAssembly.instantiate(wasmModule, imports)\n        .then((instance) => onSuccess(instance, wasmModule))\n        .catch(handleError);\n      return {};\n    },\n    print: function (text) {\n      if (arguments.length > 1)\n        text = Array.prototype.slice.call(arguments).join(' ');\n      msg({ verb: 'console.log', args: [text] });\n    },\n    printErr: function (text) {\n      if (arguments.length > 1)\n        text = Array.prototype.slice.call(arguments).join(' ');\n      if (text.startsWith('@@STACK@@')) {\n        lastStack = text.slice('@@STACK@@'.length);\n        return;\n      }\n      const logLine = cppLogToJSLog(text);\n      msg({ verb: 'console.' + logLine.level, args: [logLine.text] });\n    },\n    locateFile: function (filename, basePath) {\n      const p = pathConfig[filename];\n      const truncate = (str) =>\n        str.length > 128 ? `${str.substr(0, 128)}...` : str;\n      if (filename.match(/wllama\\.worker\\.js/)) {\n        msg({\n          verb: 'console.error',\n          args: [\n            '\"wllama.worker.js\" is removed from v2.2.1. Hint: make sure to clear browser\\'s cache.',\n          ],\n        });\n      } else {\n        msg({\n          verb: 'console.debug',\n          args: [`Loading \"${filename}\" from \"${truncate(p)}\"`],\n        });\n        return p;\n      }\n    },\n    mainScriptUrlOrBlob: hasMultithread\n      ? argMainScriptBlob\n      : 'throw new Error(\"Multithreading is not enabled\")',\n    pthreadPoolSize: hasMultithread ? pthreadPoolSize : 0,\n    wasmMemory: hasMultithread ? getWasmMemory() : null,\n    onAbort: function (reason) {\n      isAborted = true;\n      rpcFailAll();\n      // the reason can be an Error (for example a failed wasm instantiate)\n      const message = reason?.message ?? String(reason);\n      msg({ verb: 'signal.abort', args: ['abort', message, lastStack, null] });\n    },\n    onExit: function (code) {\n      isAborted = true;\n      const callstack = new Error().stack.toString();\n      msg({\n        verb: 'signal.abort',\n        args: ['abort', 'exit(' + code + ')', callstack, null],\n      });\n    },\n  };\n};\n\n// Get the memory to be used by wasm. (Only used in multi-thread mode)\n// Because we have a weird OOM issue on iOS, we need to try some values\n// See: https://github.com/emscripten-core/emscripten/issues/19144\n//      https://github.com/godotengine/godot/issues/70621\nconst getWasmMemory = () => {\n  let minBytes = 128 * 1024 * 1024;\n  let maxBytes = 4096 * 1024 * 1024;\n  let stepBytes = 128 * 1024 * 1024;\n  while (maxBytes > minBytes) {\n    try {\n      const wasmMemory = new WebAssembly.Memory({\n        initial: minBytes / 65536,\n        maximum: maxBytes / 65536,\n        shared: true,\n      });\n      return wasmMemory;\n    } catch (e) {\n      maxBytes -= stepBytes;\n      continue; // retry\n    }\n  }\n  throw new Error('Cannot allocate WebAssembly.Memory');\n};\n\n//////////////////////////////////////////////////////////////\n// MODEL FILES\n//////////////////////////////////////////////////////////////\n\n// name -> { size, blob }. The worker has the blob only without async read, see _wllama_js_file_read_sync\nconst fsFiles = {};\n\n// Called from EM_JS stub in cpp/wllama-patch.cpp, returns -1 if there is no such file\nconst _wllama_js_file_size = (path) =>\n  fsFiles[_stripModelsPrefix(path)]?.size ?? -1;\n\n//////////////////////////////////////////////////////////////\n// ASYNC FILE READ\n//////////////////////////////////////////////////////////////\n\nlet isAwaitReading = false;\nlet pendingReadPromise = null;\nlet pendingReadResolve = null;\nlet pendingReadReject = null;\n\nconst _stripModelsPrefix = (path) => path.replace(/^\\/?models\\//, '');\n\n// reads are split in chunks of READ_CHUNK at most (postMessage cannot send an ArrayBuffer bigger than 2GB).\n// Each chunk is a new ArrayBuffer, garbage once copied to the heap: small chunks keep that garbage small while loading.\n// llama.cpp uploads the weights to the GPU and to rpc workers in reads of 1MB, one round trip to the main thread each,\n// so sequential reads get a read-ahead that grows (8 times the read, then 4 times more each time) up to READ_CHUNK; other reads (small tensors, the loader jumps between them) get only what they ask for\nconst READ_CHUNK = 32 * 1024 * 1024;\nlet readAhead = null; // { name, offset, bytes }: the rest of the last chunk\nlet seqName = null; // the next sequential read is name at seqNext\nlet seqNext = -1;\nlet seqWindow = 0;\n\n// Files of the OPFS cache are read with a sync access handle, straight into the heap: no Blob, no round trip to the main thread\n// (12-25x faster on Android). It is opened when needed and closed after each wasm call, so the cache can change the file in between\nconst opfsFiles = {}; // name -> { path (in OPFS), size, access, failed }\n\n// returns the number of bytes read, or -1 to read the Blob instead\nconst opfsRead = async (name, offset, req_size, out_ptr) => {\n  const f = opfsFiles[name];\n  if (!f || f.failed) return -1;\n  try {\n    if (!f.access) {\n      let dir = await navigator.storage.getDirectory();\n      for (const d of f.path.slice(0, -1))\n        dir = await dir.getDirectoryHandle(d);\n      const handle = await dir.getFileHandle(f.path[f.path.length - 1]);\n      f.access = await handle.createSyncAccessHandle({ mode: 'read-only' });\n      if (f.access.getSize() !== f.size) {\n        throw new Error('the file in the cache changed');\n      }\n      if (!f.used) {\n        f.used = true;\n        msg({\n          verb: 'console.debug',\n          args: [`Reading ${name} with an OPFS sync access handle`],\n        });\n      }\n    }\n    return f.access.read(getHeapU8().subarray(out_ptr, out_ptr + req_size), {\n      at: offset,\n    });\n  } catch (err) {\n    // for example: another tab has the file open, or the browser does not have sync access handles\n    f.failed = true;\n    msg({\n      verb: 'console.warn',\n      args: [\n        `Cannot read ${name} with an OPFS sync access handle, reading the Blob instead: ${err}`,\n      ],\n    });\n    return -1;\n  }\n};\n\nconst opfsCloseAll = () => {\n  for (const f of Object.values(opfsFiles)) {\n    if (f.access) {\n      try {\n        f.access.close();\n      } catch {}\n      f.access = null;\n    }\n  }\n};\n\n// Called from EM_ASYNC_JS stub in cpp/wllama-patch.cpp (path is already a JS string)\nconst _wllama_js_file_read = async (path, offset, req_size, out_ptr) => {\n  const name = _stripModelsPrefix(path);\n  const n = await opfsRead(name, offset, req_size, out_ptr);\n  if (n >= 0) return n;\n  let total = 0;\n  while (total < req_size) {\n    const pos = offset + total;\n    const left = req_size - total;\n    const ra = readAhead;\n    if (\n      ra &&\n      ra.name === name &&\n      pos >= ra.offset &&\n      pos < ra.offset + ra.bytes.length\n    ) {\n      const start = pos - ra.offset;\n      const n = Math.min(left, ra.bytes.length - start);\n      getHeapU8().set(ra.bytes.subarray(start, start + n), out_ptr + total);\n      total += n;\n      seqName = name;\n      seqNext = pos + n;\n      continue;\n    }\n    const sequential = name === seqName && pos === seqNext;\n    seqWindow = sequential ? Math.max(seqWindow * 4, left * 8) : 0;\n    const size = Math.min(READ_CHUNK, Math.max(left, seqWindow));\n    const bytes = await readFileBytes(name, pos, size);\n    const n = Math.min(left, bytes.length);\n    getHeapU8().set(bytes.subarray(0, n), out_ptr + total);\n    total += n;\n    readAhead = bytes.length > n ? { name, offset: pos, bytes } : null;\n    seqName = name;\n    seqNext = pos + n;\n    if (n < left && bytes.length < size) break; // end of file\n  }\n  return total;\n};\n\nconst readFileBytes = async (name, offset, req_size) => {\n  pendingReadPromise = new Promise((res, rej) => {\n    pendingReadResolve = res;\n    pendingReadReject = rej;\n  });\n  isAwaitReading = true;\n\n  postMessage({ verb: 'fs.read_req', args: [name, offset, req_size] });\n\n  let data;\n  try {\n    data = await pendingReadPromise;\n  } finally {\n    isAwaitReading = false;\n    pendingReadPromise = null; // do not keep the read buffer alive\n    pendingReadResolve = null;\n    pendingReadReject = null;\n  }\n  return new Uint8Array(data);\n};\n\n// The scale offset uniquely identifies a PLE row in this file. Keep at most 4 MiB of packed data.\nconst _wllama_js_ple_read = async (path, offsets, count, dst) => {\n  const file = fsFiles[_stripModelsPrefix(path)];\n  const positions = new Float64Array(getHeapU8().buffer, offsets, 2 * count);\n  if (file.shards) {\n    const heap = getHeapU8();\n    const stride = file.shards[0].length;\n    for (let i = 0; i < count; i++) {\n      const scale = positions[i * 2];\n      const strip = positions[i * 2 + 1] % stride;\n      const shard = file.shards[Math.floor(scale / stride)];\n      heap.set(shard.subarray(scale % stride, (scale % stride) + 2), dst);\n      heap.set(shard.subarray(strip, strip + 128), dst + 2);\n      dst += 130;\n    }\n    return 1;\n  }\n  const cache = (file.pleRows ??= new Map());\n  const readRow = async (scale, strip) => {\n    const [s, b] = await Promise.all([\n      file.blob.slice(scale, scale + 2).arrayBuffer(),\n      file.blob.slice(strip, strip + 128).arrayBuffer(),\n    ]);\n    if (s.byteLength !== 2 || b.byteLength !== 128) {\n      throw new Error('Truncated Qwen4 PLE row');\n    }\n    const row = new Uint8Array(130);\n    row.set(new Uint8Array(s));\n    row.set(new Uint8Array(b), 2);\n    return row;\n  };\n  try {\n    // Limit outstanding file reads even for large prompts. Share in-flight reads of repeated n-grams.\n    for (let first = 0; first < count; first += 16) {\n      const pending = [];\n      for (let i = first; i < Math.min(first + 16, count); i++) {\n        const scale = positions[i * 2];\n        let row = cache.get(scale);\n        if (!row) {\n          if (cache.size >= 32768) cache.clear();\n          row = readRow(scale, positions[i * 2 + 1]);\n          cache.set(scale, row);\n        }\n        pending.push(row);\n      }\n      const rows = await Promise.all(pending);\n      const heap = getHeapU8();\n      for (const row of rows) {\n        heap.set(row, dst);\n        dst += row.length;\n      }\n    }\n    return 1;\n  } catch {\n    cache.clear();\n    return 0;\n  }\n};\n\n// Called from EM_JS stub in cpp/wllama-patch.cpp. Without async read (no JSPI, not compat), the wasm cannot wait for the main thread,\n// so the worker reads the Blob itself. Returns the number of bytes read, or -1 on error\nconst _wllama_js_file_read_sync = (path, offset, req_size, out_ptr) => {\n  const name = _stripModelsPrefix(path);\n  try {\n    const reader = new FileReaderSync();\n    const blob = fsFiles[name].blob;\n    let total = 0;\n    while (total < req_size) {\n      const pos = offset + total;\n      const size = Math.min(READ_CHUNK, req_size - total);\n      const bytes = new Uint8Array(\n        reader.readAsArrayBuffer(blob.slice(pos, pos + size))\n      );\n      getHeapU8().set(bytes, out_ptr + total);\n      total += bytes.length;\n      if (bytes.length < size) break; // end of file\n    }\n    return total;\n  } catch (err) {\n    msg({ verb: 'console.error', args: [`Cannot read ${name}: ${err}`] });\n    return -1;\n  }\n};\n\n//////////////////////////////////////////////////////////////\n// MAIN CODE\n//////////////////////////////////////////////////////////////\n\nconst callWrapper = (name, ret, args, isAsync) => {\n  const fn = Module.cwrap(\n    name,\n    ret,\n    args,\n    isAsync ? { async: true } : undefined\n  );\n  return async (action, req) => {\n    // console.log(`Calling ${name} with action:`, action, 'and req:', req);\n    let result;\n    try {\n      if (args.length === 2) {\n        result = isAsync ? await fn(action, req) : fn(action, req);\n      } else {\n        result = fn();\n      }\n    } catch (ex) {\n      console.error(ex);\n      throw ex;\n    }\n    return result;\n  };\n};\n\n// re-entering the wasm while a call is suspended (JSPI / asyncify) corrupts its state, so only one call runs at a time and the rest wait in the queue\nlet wasmCallBusy = false;\nconst wasmCallQueue = [];\n\nconst runWasmCall = async (callbackId, fn) => {\n  if (isAborted) {\n    // the wasm is dead, fail fast instead of calling into it\n    msg({ callbackId, err: 'wllama has crashed, please reload the module' });\n    return;\n  }\n  if (wasmCallBusy) {\n    wasmCallQueue.push({ callbackId, fn });\n    return;\n  }\n  wasmCallBusy = true;\n  try {\n    await fn();\n  } finally {\n    opfsCloseAll();\n    wasmCallBusy = false;\n    if (isAborted) {\n      // do not touch the wasm again after it aborted; the main thread already rejected the queued tasks\n      wasmCallQueue.length = 0;\n    } else {\n      const next = wasmCallQueue.shift();\n      if (next) runWasmCall(next.callbackId, next.fn);\n    }\n  }\n};\n\nconst runAction = async (data) => {\n  const { args, callbackId } = data;\n  const argAction = args[0];\n  const argEncodedMsg = args[1];\n  try {\n    // >>> 0: a wasm32 pointer above 2GB arrives as a negative number\n    const inputPtr = (await wllamaMalloc(argEncodedMsg.byteLength, 0)) >>> 0;\n    // copy data to wasm heap\n    const inputBuffer = new Uint8Array(\n      getHeapU8().buffer,\n      Number(inputPtr),\n      argEncodedMsg.byteLength\n    );\n    inputBuffer.set(argEncodedMsg, 0);\n    const outputPtr = (await wllamaAction(argAction, inputPtr)) >>> 0;\n    if (!Number(outputPtr)) {\n      msg({\n        callbackId,\n        err: `Action \"${argAction}\" failed, see the native log`,\n      });\n      return;\n    }\n    // length of output buffer is written at the first 4 bytes of input buffer\n    const outputLen = new Uint32Array(\n      getHeapU8().buffer,\n      Number(inputPtr),\n      1\n    )[0];\n    // copy the output buffer to JS heap\n    const outputBuffer = new Uint8Array(outputLen);\n    const outputSrcView = new Uint8Array(\n      getHeapU8().buffer,\n      Number(outputPtr),\n      outputLen\n    );\n    outputBuffer.set(outputSrcView, 0); // copy it\n    msg({ callbackId, result: outputBuffer }, [outputBuffer.buffer]);\n  } catch (err) {\n    handleError(err);\n  }\n};\n\nfunction handleError(err) {\n  // If WASM already aborted, onAbort already sent signal.abort; skip to avoid\n  // re-reporting the resulting WebAssembly.RuntimeError as a JS exception.\n  if (isAborted) return;\n\n  const message = err ? err.message || String(err) : 'Unknown error';\n  const stack = err ? err.stack || String(err) : '';\n  msg({\n    verb: 'signal.abort',\n    args: ['exception', message, stack, err],\n  });\n}\n\nonmessage = async (e) => {\n  if (!e.data) return;\n  const { verb, args, callbackId } = e.data;\n\n  // fs.read_res arrives while wasm is JSPI-suspended; resolve the pending promise.\n  if (verb === 'fs.read_res') {\n    if (pendingReadResolve) {\n      pendingReadResolve(args[0]);\n    }\n    return;\n  }\n\n  // Guard: while awaiting a file read, reject any other incoming task.\n  if (isAwaitReading) {\n    if (callbackId) {\n      msg({\n        callbackId,\n        err: 'Worker is suspended waiting for file data (JSPI)',\n      });\n    }\n    return;\n  }\n\n  if (!callbackId) {\n    msg({ verb: 'console.error', args: ['callbackId is required', e.data] });\n    return;\n  }\n\n  if (verb === 'module.init') {\n    const argMainScriptBlob = args[0];\n    const argUseAsyncFile = args[1];\n    const argWasmModule = args[2];\n    const argRpc = args[3]; // { env, channels } of the rpc workers\n    try {\n      Module = getWModuleConfig(argMainScriptBlob, argWasmModule);\n      if (argRpc) {\n        rpcSetChannels(argRpc.channels);\n        // ggml-rpc does its I/O in a thread per server: send the channels to the pthread workers, and add one thread per server (the exception to the pool size rule, see README-dev.md)\n        const BaseWorker = self.Worker;\n        self.Worker = class extends BaseWorker {\n          constructor(...a) {\n            super(...a);\n            this.postMessage({ cmd: 'wllamaRpc', channels: argRpc.channels });\n          }\n        };\n        if (Module.pthreadPoolSize) {\n          Module.pthreadPoolSize += argRpc.channels.length;\n        }\n      }\n      Module.preRun = () => {\n        if (argUseAsyncFile) {\n          Module.ENV['USE_ASYNC_FILE'] = '1';\n        }\n        Object.assign(Module.ENV, argRpc?.env ?? {});\n      };\n      Module.onRuntimeInitialized = () => {\n        // async call once module is ready\n        // init cwrap\n        const pointer = 'number';\n        // TODO: note sure why emscripten cannot bind if there is only 1 argument\n        wllamaMalloc = callWrapper('wllama_malloc', pointer, [\n          'number',\n          pointer,\n        ]);\n        wllamaStart = callWrapper('wllama_start', 'string', [], true);\n        wllamaAction = callWrapper(\n          'wllama_action',\n          pointer,\n          ['string', pointer],\n          true\n        );\n        wllamaExit = callWrapper('wllama_exit', 'string', []);\n        wllamaDebug = callWrapper('wllama_debug', 'string', []);\n        wllamaRpcServe = Module.cwrap(\n          'wllama_rpc_serve',\n          null,\n          ['number', 'number'],\n          { async: true }\n        );\n        msg({ callbackId, result: null });\n      };\n      wModuleInit();\n    } catch (err) {\n      handleError(err);\n    }\n    return;\n  }\n\n  if (verb === 'fs.add') {\n    const [argFilename, argSize, argBlob, argOpfsPath] = args;\n    const file = (fsFiles[argFilename] = { size: argSize, blob: argBlob });\n    if (argFilename === 'qwen4.ple' && RUN_OPTIONS.pleInRam) {\n      // qwen4Ple builds a blob of 128 equal shards. Each fits in a single ArrayBuffer.\n      const stride = argSize / 128;\n      file.shards = [];\n      try {\n        for (let pos = 0; pos < argSize; pos += stride) {\n          const buf = await argBlob.slice(pos, pos + stride).arrayBuffer();\n          if (buf.byteLength !== stride) throw new Error('Truncated Qwen4 PLE');\n          file.shards.push(new Uint8Array(buf));\n        }\n      } catch (e) {\n        delete file.shards;\n        msg({ callbackId, err: 'Cannot preload Qwen4 PLE: ' + e.message });\n        return;\n      }\n    }\n    if (argOpfsPath) {\n      opfsFiles[argFilename] = {\n        path: argOpfsPath,\n        size: argSize,\n        access: null,\n        failed: false,\n      };\n    }\n    msg({ callbackId, result: null });\n    return;\n  }\n\n  // rpc worker: serve the CPU backend to the main wasm, this call never returns\n  if (verb === 'rpc.serve') {\n    const [port, nThreads] = args;\n    msg({ callbackId, result: null });\n    wllamaRpcServe(port, nThreads).catch((err) => {\n      rpcFailAll();\n      handleError(err);\n    });\n    return;\n  }\n\n  if (verb === 'wllama.start') {\n    await runWasmCall(callbackId, async () => {\n      try {\n        const result = await wllamaStart();\n        msg({ callbackId, result });\n      } catch (err) {\n        handleError(err);\n      }\n    });\n    return;\n  }\n\n  if (verb === 'wllama.action') {\n    await runWasmCall(callbackId, () => runAction(e.data));\n    return;\n  }\n\n  if (verb === 'wllama.exit') {\n    await runWasmCall(callbackId, async () => {\n      try {\n        const result = await wllamaExit();\n        msg({ callbackId, result });\n      } catch (err) {\n        handleError(err);\n      }\n    });\n    return;\n  }\n\n  if (verb === 'wllama.debug') {\n    await runWasmCall(callbackId, async () => {\n      try {\n        const result = await wllamaDebug();\n        msg({ callbackId, result });\n      } catch (err) {\n        handleError(err);\n      }\n    });\n    return;\n  }\n};\n";
+var LLAMA_CPP_WORKER_CODE = "// Start the main llama.cpp\nlet wllamaMalloc;\nlet wllamaStart;\nlet wllamaAction;\nlet wllamaExit;\nlet wllamaDebug;\nlet wllamaRpcServe;\n\nlet Module = null;\nlet lastStack = '';\nlet isAborted = false;\nlet hasMultithread = false;\n\n//////////////////////////////////////////////////////////////\n// UTILS\n//////////////////////////////////////////////////////////////\n\n// send message back to main thread\nconst msg = (data, transfer) => postMessage(data, transfer);\n\n// Convert CPP log into JS log\nconst cppLogToJSLog = (line) => {\n  const matched = line.match(/@@(DEBUG|INFO|WARN|ERROR)@@(.*)/);\n  return !!matched\n    ? {\n        level: (matched[1] === 'INFO' ? 'debug' : matched[1]).toLowerCase(),\n        text: matched[2],\n      }\n    : { level: 'log', text: line };\n};\n\nconst getHeapU8 = () => {\n  const buffer = Module.wasmMemory.buffer;\n  return new Uint8Array(buffer);\n};\n\n// Get module config that forwards stdout/err to main thread\nconst getWModuleConfig = (_argMainScriptBlob, wasmModule) => {\n  var pathConfig = RUN_OPTIONS.pathConfig;\n  var pthreadPoolSize = RUN_OPTIONS.nbThread;\n  var argMainScriptBlob = _argMainScriptBlob;\n\n  hasMultithread = pthreadPoolSize > 1;\n\n  msg({\n    verb: 'console.debug',\n    args: [\n      `Multithread enabled: ${hasMultithread}, pthreadPoolSize: ${pthreadPoolSize}`,\n    ],\n  });\n\n  if (!pathConfig['wllama.wasm']) {\n    throw new Error('\"wllama.wasm\" is missing in pathConfig');\n  }\n  return {\n    noInitialRun: true,\n    // wasm is compiled by main thread; onSuccess needs the module to share it with pthreads\n    instantiateWasm: function (imports, onSuccess) {\n      WebAssembly.instantiate(wasmModule, imports)\n        .then((instance) => onSuccess(instance, wasmModule))\n        .catch(handleError);\n      return {};\n    },\n    print: function (text) {\n      if (arguments.length > 1)\n        text = Array.prototype.slice.call(arguments).join(' ');\n      msg({ verb: 'console.log', args: [text] });\n    },\n    printErr: function (text) {\n      if (arguments.length > 1)\n        text = Array.prototype.slice.call(arguments).join(' ');\n      if (text.startsWith('@@STACK@@')) {\n        lastStack = text.slice('@@STACK@@'.length);\n        return;\n      }\n      const logLine = cppLogToJSLog(text);\n      msg({ verb: 'console.' + logLine.level, args: [logLine.text] });\n    },\n    locateFile: function (filename, basePath) {\n      const p = pathConfig[filename];\n      const truncate = (str) =>\n        str.length > 128 ? `${str.substr(0, 128)}...` : str;\n      if (filename.match(/wllama\\.worker\\.js/)) {\n        msg({\n          verb: 'console.error',\n          args: [\n            '\"wllama.worker.js\" is removed from v2.2.1. Hint: make sure to clear browser\\'s cache.',\n          ],\n        });\n      } else {\n        msg({\n          verb: 'console.debug',\n          args: [`Loading \"${filename}\" from \"${truncate(p)}\"`],\n        });\n        return p;\n      }\n    },\n    mainScriptUrlOrBlob: hasMultithread\n      ? argMainScriptBlob\n      : 'throw new Error(\"Multithreading is not enabled\")',\n    pthreadPoolSize: hasMultithread ? pthreadPoolSize : 0,\n    wasmMemory: hasMultithread ? getWasmMemory() : null,\n    onAbort: function (reason) {\n      isAborted = true;\n      rpcFailAll();\n      // the reason can be an Error (for example a failed wasm instantiate)\n      const message = reason?.message ?? String(reason);\n      msg({ verb: 'signal.abort', args: ['abort', message, lastStack, null] });\n    },\n    onExit: function (code) {\n      isAborted = true;\n      const callstack = new Error().stack.toString();\n      msg({\n        verb: 'signal.abort',\n        args: ['abort', 'exit(' + code + ')', callstack, null],\n      });\n    },\n  };\n};\n\n// Get the memory to be used by wasm. (Only used in multi-thread mode)\n// Because we have a weird OOM issue on iOS, we need to try some values\n// See: https://github.com/emscripten-core/emscripten/issues/19144\n//      https://github.com/godotengine/godot/issues/70621\nconst getWasmMemory = () => {\n  let minBytes = 128 * 1024 * 1024;\n  let maxBytes = 4096 * 1024 * 1024;\n  let stepBytes = 128 * 1024 * 1024;\n  while (maxBytes > minBytes) {\n    try {\n      const wasmMemory = new WebAssembly.Memory({\n        initial: minBytes / 65536,\n        maximum: maxBytes / 65536,\n        shared: true,\n      });\n      return wasmMemory;\n    } catch (e) {\n      maxBytes -= stepBytes;\n      continue; // retry\n    }\n  }\n  throw new Error('Cannot allocate WebAssembly.Memory');\n};\n\n//////////////////////////////////////////////////////////////\n// MODEL FILES\n//////////////////////////////////////////////////////////////\n\n// name -> { size, blob }. The worker has the blob only without async read, see _wllama_js_file_read_sync\nconst fsFiles = {};\n\n// Called from EM_JS stub in cpp/wllama-patch.cpp, returns -1 if there is no such file\nconst _wllama_js_file_size = (path) =>\n  fsFiles[_stripModelsPrefix(path)]?.size ?? -1;\n\n//////////////////////////////////////////////////////////////\n// ASYNC FILE READ\n//////////////////////////////////////////////////////////////\n\nlet isAwaitReading = false;\nlet pendingReadPromise = null;\nlet pendingReadResolve = null;\nlet pendingReadReject = null;\n\nconst _stripModelsPrefix = (path) => path.replace(/^\\/?models\\//, '');\n\n// reads are split in chunks of READ_CHUNK at most (postMessage cannot send an ArrayBuffer bigger than 2GB).\n// Each chunk is a new ArrayBuffer, garbage once copied to the heap: small chunks keep that garbage small while loading.\n// llama.cpp uploads the weights to the GPU and to rpc workers in reads of 1MB, one round trip to the main thread each,\n// so sequential reads get a read-ahead that grows (8 times the read, then 4 times more each time) up to READ_CHUNK; other reads (small tensors, the loader jumps between them) get only what they ask for\nconst READ_CHUNK = 32 * 1024 * 1024;\nlet readAhead = null; // { name, offset, bytes }: the rest of the last chunk\nlet seqName = null; // the next sequential read is name at seqNext\nlet seqNext = -1;\nlet seqWindow = 0;\n\n// Files of the OPFS cache are read with a sync access handle, straight into the heap: no Blob, no round trip to the main thread\n// (12-25x faster on Android). It is opened when needed and closed after each wasm call, so the cache can change the file in between\nconst opfsFiles = {}; // name -> { path (in OPFS), size, access, failed }\n\n// returns the number of bytes read, or -1 to read the Blob instead\nconst opfsRead = async (name, offset, req_size, out_ptr) => {\n  const f = opfsFiles[name];\n  if (!f || f.failed) return -1;\n  try {\n    if (!f.access) {\n      let dir = await navigator.storage.getDirectory();\n      for (const d of f.path.slice(0, -1))\n        dir = await dir.getDirectoryHandle(d);\n      const handle = await dir.getFileHandle(f.path[f.path.length - 1]);\n      f.access = await handle.createSyncAccessHandle({ mode: 'read-only' });\n      if (f.access.getSize() !== f.size) {\n        throw new Error('the file in the cache changed');\n      }\n      if (!f.used) {\n        f.used = true;\n        msg({\n          verb: 'console.debug',\n          args: [`Reading ${name} with an OPFS sync access handle`],\n        });\n      }\n    }\n    return f.access.read(getHeapU8().subarray(out_ptr, out_ptr + req_size), {\n      at: offset,\n    });\n  } catch (err) {\n    // for example: another tab has the file open, or the browser does not have sync access handles\n    f.failed = true;\n    msg({\n      verb: 'console.warn',\n      args: [\n        `Cannot read ${name} with an OPFS sync access handle, reading the Blob instead: ${err}`,\n      ],\n    });\n    return -1;\n  }\n};\n\nconst opfsCloseAll = () => {\n  for (const f of Object.values(opfsFiles)) {\n    if (f.access) {\n      try {\n        f.access.close();\n      } catch {}\n      f.access = null;\n    }\n  }\n};\n\n// Called from EM_ASYNC_JS stub in cpp/wllama-patch.cpp (path is already a JS string)\nconst _wllama_js_file_read = async (path, offset, req_size, out_ptr) => {\n  const name = _stripModelsPrefix(path);\n  const n = await opfsRead(name, offset, req_size, out_ptr);\n  if (n >= 0) return n;\n  let total = 0;\n  while (total < req_size) {\n    const pos = offset + total;\n    const left = req_size - total;\n    const ra = readAhead;\n    if (\n      ra &&\n      ra.name === name &&\n      pos >= ra.offset &&\n      pos < ra.offset + ra.bytes.length\n    ) {\n      const start = pos - ra.offset;\n      const n = Math.min(left, ra.bytes.length - start);\n      getHeapU8().set(ra.bytes.subarray(start, start + n), out_ptr + total);\n      total += n;\n      seqName = name;\n      seqNext = pos + n;\n      continue;\n    }\n    const sequential = name === seqName && pos === seqNext;\n    seqWindow = sequential ? Math.max(seqWindow * 4, left * 8) : 0;\n    const size = Math.min(READ_CHUNK, Math.max(left, seqWindow));\n    const bytes = await readFileBytes(name, pos, size);\n    const n = Math.min(left, bytes.length);\n    getHeapU8().set(bytes.subarray(0, n), out_ptr + total);\n    total += n;\n    readAhead = bytes.length > n ? { name, offset: pos, bytes } : null;\n    seqName = name;\n    seqNext = pos + n;\n    if (n < left && bytes.length < size) break; // end of file\n  }\n  return total;\n};\n\nconst readFileBytes = async (name, offset, req_size) => {\n  pendingReadPromise = new Promise((res, rej) => {\n    pendingReadResolve = res;\n    pendingReadReject = rej;\n  });\n  isAwaitReading = true;\n\n  postMessage({ verb: 'fs.read_req', args: [name, offset, req_size] });\n\n  let data;\n  try {\n    data = await pendingReadPromise;\n  } finally {\n    isAwaitReading = false;\n    pendingReadPromise = null; // do not keep the read buffer alive\n    pendingReadResolve = null;\n    pendingReadReject = null;\n  }\n  return new Uint8Array(data);\n};\n\n// Keep each model's Q8_0 table in the worker. The loader reuses the wasm staging buffer.\nconst gemma4Ple = new Map();\nconst _wllama_js_gemma4_ple_store = (model, chunk, src, size) => {\n  if (!chunk) gemma4Ple.set(model, []);\n  const chunks = gemma4Ple.get(model);\n  const heap = getHeapU8();\n  if (chunks?.length !== chunk || src + size > heap.length) return 0;\n  try {\n    chunks.push(heap.slice(src, src + size));\n    return 1;\n  } catch {\n    gemma4Ple.delete(model);\n    return 0;\n  }\n};\n\nconst _wllama_js_gemma4_ple_read = (model, chunk, offset, dst, size) => {\n  const bytes = gemma4Ple.get(model)?.[chunk];\n  if (!bytes || offset < 0 || offset + size > bytes.length) return 0;\n  getHeapU8().set(bytes.subarray(offset, offset + size), dst);\n  return 1;\n};\n\n// The scale offset uniquely identifies a PLE row in this file. Keep at most 4 MiB of packed data.\nconst _wllama_js_ple_read = async (\n  path,\n  offsets,\n  count,\n  dst,\n  stripSize = 128\n) => {\n  const rowSize = stripSize + 2;\n  const maxRows = Math.floor((4 * 1024 * 1024) / rowSize);\n  const file = fsFiles[_stripModelsPrefix(path)];\n  const positions = new Float64Array(getHeapU8().buffer, offsets, 2 * count);\n  if (file.shards) {\n    const heap = getHeapU8();\n    const stride = file.shards[0].length;\n    for (let i = 0; i < count; i++) {\n      const scale = positions[i * 2];\n      const strip = positions[i * 2 + 1] % stride;\n      const shard = file.shards[Math.floor(scale / stride)];\n      heap.set(shard.subarray(scale % stride, (scale % stride) + 2), dst);\n      heap.set(shard.subarray(strip, strip + stripSize), dst + 2);\n      dst += rowSize;\n    }\n    return 1;\n  }\n  const cache = (file.pleRows ??= new Map());\n  const readRow = async (scale, strip) => {\n    // GGUF keeps each row in one contiguous block.\n    if (strip === scale + 2) {\n      const row = await file.blob.slice(scale, scale + rowSize).arrayBuffer();\n      if (row.byteLength !== rowSize)\n        throw new Error('Truncated Qwen4 PLE row');\n      return new Uint8Array(row);\n    }\n    const [s, b] = await Promise.all([\n      file.blob.slice(scale, scale + 2).arrayBuffer(),\n      file.blob.slice(strip, strip + stripSize).arrayBuffer(),\n    ]);\n    if (s.byteLength !== 2 || b.byteLength !== stripSize) {\n      throw new Error('Truncated Qwen4 PLE row');\n    }\n    const row = new Uint8Array(rowSize);\n    row.set(new Uint8Array(s));\n    row.set(new Uint8Array(b), 2);\n    return row;\n  };\n  try {\n    // Limit outstanding file reads even for large prompts. Share in-flight reads of repeated n-grams.\n    for (let first = 0; first < count; first += 16) {\n      const pending = [];\n      for (let i = first; i < Math.min(first + 16, count); i++) {\n        const scale = positions[i * 2];\n        let row = cache.get(scale);\n        if (!row) {\n          if (cache.size >= maxRows) cache.clear();\n          row = readRow(scale, positions[i * 2 + 1]);\n          cache.set(scale, row);\n        }\n        pending.push(row);\n      }\n      const rows = await Promise.all(pending);\n      const heap = getHeapU8();\n      for (const row of rows) {\n        heap.set(row, dst);\n        dst += row.length;\n      }\n    }\n    return 1;\n  } catch {\n    cache.clear();\n    return 0;\n  }\n};\n\n// Called from EM_JS stub in cpp/wllama-patch.cpp. Without async read (no JSPI, not compat), the wasm cannot wait for the main thread,\n// so the worker reads the Blob itself. Returns the number of bytes read, or -1 on error\nconst _wllama_js_file_read_sync = (path, offset, req_size, out_ptr) => {\n  const name = _stripModelsPrefix(path);\n  try {\n    const reader = new FileReaderSync();\n    const blob = fsFiles[name].blob;\n    let total = 0;\n    while (total < req_size) {\n      const pos = offset + total;\n      const size = Math.min(READ_CHUNK, req_size - total);\n      const bytes = new Uint8Array(\n        reader.readAsArrayBuffer(blob.slice(pos, pos + size))\n      );\n      getHeapU8().set(bytes, out_ptr + total);\n      total += bytes.length;\n      if (bytes.length < size) break; // end of file\n    }\n    return total;\n  } catch (err) {\n    msg({ verb: 'console.error', args: [`Cannot read ${name}: ${err}`] });\n    return -1;\n  }\n};\n\n//////////////////////////////////////////////////////////////\n// MAIN CODE\n//////////////////////////////////////////////////////////////\n\nconst callWrapper = (name, ret, args, isAsync) => {\n  const fn = Module.cwrap(\n    name,\n    ret,\n    args,\n    isAsync ? { async: true } : undefined\n  );\n  return async (action, req) => {\n    // console.log(`Calling ${name} with action:`, action, 'and req:', req);\n    let result;\n    try {\n      if (args.length === 2) {\n        result = isAsync ? await fn(action, req) : fn(action, req);\n      } else {\n        result = fn();\n      }\n    } catch (ex) {\n      console.error(ex);\n      throw ex;\n    }\n    return result;\n  };\n};\n\n// re-entering the wasm while a call is suspended (JSPI / asyncify) corrupts its state, so only one call runs at a time and the rest wait in the queue\nlet wasmCallBusy = false;\nconst wasmCallQueue = [];\n\nconst runWasmCall = async (callbackId, fn) => {\n  if (isAborted) {\n    // the wasm is dead, fail fast instead of calling into it\n    msg({ callbackId, err: 'wllama has crashed, please reload the module' });\n    return;\n  }\n  if (wasmCallBusy) {\n    wasmCallQueue.push({ callbackId, fn });\n    return;\n  }\n  wasmCallBusy = true;\n  try {\n    await fn();\n  } finally {\n    opfsCloseAll();\n    wasmCallBusy = false;\n    if (isAborted) {\n      // do not touch the wasm again after it aborted; the main thread already rejected the queued tasks\n      wasmCallQueue.length = 0;\n    } else {\n      const next = wasmCallQueue.shift();\n      if (next) runWasmCall(next.callbackId, next.fn);\n    }\n  }\n};\n\nconst runAction = async (data) => {\n  const { args, callbackId } = data;\n  const argAction = args[0];\n  const argEncodedMsg = args[1];\n  try {\n    // >>> 0: a wasm32 pointer above 2GB arrives as a negative number\n    const inputPtr = (await wllamaMalloc(argEncodedMsg.byteLength, 0)) >>> 0;\n    // copy data to wasm heap\n    const inputBuffer = new Uint8Array(\n      getHeapU8().buffer,\n      Number(inputPtr),\n      argEncodedMsg.byteLength\n    );\n    inputBuffer.set(argEncodedMsg, 0);\n    const outputPtr = (await wllamaAction(argAction, inputPtr)) >>> 0;\n    if (!Number(outputPtr)) {\n      msg({\n        callbackId,\n        err: `Action \"${argAction}\" failed, see the native log`,\n      });\n      return;\n    }\n    // length of output buffer is written at the first 4 bytes of input buffer\n    const outputLen = new Uint32Array(\n      getHeapU8().buffer,\n      Number(inputPtr),\n      1\n    )[0];\n    // copy the output buffer to JS heap\n    const outputBuffer = new Uint8Array(outputLen);\n    const outputSrcView = new Uint8Array(\n      getHeapU8().buffer,\n      Number(outputPtr),\n      outputLen\n    );\n    outputBuffer.set(outputSrcView, 0); // copy it\n    msg({ callbackId, result: outputBuffer }, [outputBuffer.buffer]);\n  } catch (err) {\n    handleError(err);\n  }\n};\n\nfunction handleError(err) {\n  // If WASM already aborted, onAbort already sent signal.abort; skip to avoid\n  // re-reporting the resulting WebAssembly.RuntimeError as a JS exception.\n  if (isAborted) return;\n\n  const message = err ? err.message || String(err) : 'Unknown error';\n  const stack = err ? err.stack || String(err) : '';\n  msg({\n    verb: 'signal.abort',\n    args: ['exception', message, stack, err],\n  });\n}\n\nonmessage = async (e) => {\n  if (!e.data) return;\n  const { verb, args, callbackId } = e.data;\n\n  // fs.read_res arrives while wasm is JSPI-suspended; resolve the pending promise.\n  if (verb === 'fs.read_res') {\n    if (pendingReadResolve) {\n      pendingReadResolve(args[0]);\n    }\n    return;\n  }\n\n  // Guard: while awaiting a file read, reject any other incoming task.\n  if (isAwaitReading) {\n    if (callbackId) {\n      msg({\n        callbackId,\n        err: 'Worker is suspended waiting for file data (JSPI)',\n      });\n    }\n    return;\n  }\n\n  if (!callbackId) {\n    msg({ verb: 'console.error', args: ['callbackId is required', e.data] });\n    return;\n  }\n\n  if (verb === 'module.init') {\n    const argMainScriptBlob = args[0];\n    const argUseAsyncFile = args[1];\n    const argWasmModule = args[2];\n    const argRpc = args[3]; // { env, channels } of the rpc workers\n    try {\n      Module = getWModuleConfig(argMainScriptBlob, argWasmModule);\n      if (argRpc) {\n        rpcSetChannels(argRpc.channels);\n        // ggml-rpc does its I/O in a thread per server: send the channels to the pthread workers, and add one thread per server (the exception to the pool size rule, see README-dev.md)\n        const BaseWorker = self.Worker;\n        self.Worker = class extends BaseWorker {\n          constructor(...a) {\n            super(...a);\n            this.postMessage({ cmd: 'wllamaRpc', channels: argRpc.channels });\n          }\n        };\n        if (Module.pthreadPoolSize) {\n          Module.pthreadPoolSize += argRpc.channels.length;\n        }\n      }\n      Module.preRun = () => {\n        if (argUseAsyncFile) {\n          Module.ENV['USE_ASYNC_FILE'] = '1';\n        }\n        Object.assign(Module.ENV, argRpc?.env ?? {});\n      };\n      Module.onRuntimeInitialized = () => {\n        // async call once module is ready\n        // init cwrap\n        const pointer = 'number';\n        // TODO: note sure why emscripten cannot bind if there is only 1 argument\n        wllamaMalloc = callWrapper('wllama_malloc', pointer, [\n          'number',\n          pointer,\n        ]);\n        wllamaStart = callWrapper('wllama_start', 'string', [], true);\n        wllamaAction = callWrapper(\n          'wllama_action',\n          pointer,\n          ['string', pointer],\n          true\n        );\n        wllamaExit = callWrapper('wllama_exit', 'string', []);\n        wllamaDebug = callWrapper('wllama_debug', 'string', []);\n        wllamaRpcServe = Module.cwrap(\n          'wllama_rpc_serve',\n          null,\n          ['number', 'number'],\n          { async: true }\n        );\n        msg({ callbackId, result: null });\n      };\n      wModuleInit();\n    } catch (err) {\n      handleError(err);\n    }\n    return;\n  }\n\n  if (verb === 'fs.add') {\n    const [argFilename, argSize, argBlob, argOpfsPath] = args;\n    const file = (fsFiles[argFilename] = { size: argSize, blob: argBlob });\n    if (argFilename === 'qwen4.ple' && RUN_OPTIONS.pleInRam) {\n      // qwen4Ple builds a blob of 128 equal shards. Each fits in a single ArrayBuffer.\n      const stride = argSize / 128;\n      file.shards = [];\n      try {\n        for (let pos = 0; pos < argSize; pos += stride) {\n          const buf = await argBlob.slice(pos, pos + stride).arrayBuffer();\n          if (buf.byteLength !== stride) throw new Error('Truncated Qwen4 PLE');\n          file.shards.push(new Uint8Array(buf));\n        }\n      } catch (e) {\n        delete file.shards;\n        msg({ callbackId, err: 'Cannot preload Qwen4 PLE: ' + e.message });\n        return;\n      }\n    }\n    if (argOpfsPath) {\n      opfsFiles[argFilename] = {\n        path: argOpfsPath,\n        size: argSize,\n        access: null,\n        failed: false,\n      };\n    }\n    msg({ callbackId, result: null });\n    return;\n  }\n\n  // rpc worker: serve the CPU backend to the main wasm, this call never returns\n  if (verb === 'rpc.serve') {\n    const [port, nThreads] = args;\n    msg({ callbackId, result: null });\n    wllamaRpcServe(port, nThreads).catch((err) => {\n      rpcFailAll();\n      handleError(err);\n    });\n    return;\n  }\n\n  if (verb === 'wllama.start') {\n    await runWasmCall(callbackId, async () => {\n      try {\n        const result = await wllamaStart();\n        msg({ callbackId, result });\n      } catch (err) {\n        handleError(err);\n      }\n    });\n    return;\n  }\n\n  if (verb === 'wllama.action') {\n    await runWasmCall(callbackId, () => runAction(e.data));\n    return;\n  }\n\n  if (verb === 'wllama.exit') {\n    await runWasmCall(callbackId, async () => {\n      try {\n        const result = await wllamaExit();\n        msg({ callbackId, result });\n      } catch (err) {\n        handleError(err);\n      }\n    });\n    return;\n  }\n\n  if (verb === 'wllama.debug') {\n    await runWasmCall(callbackId, async () => {\n      try {\n        const result = await wllamaDebug();\n        msg({ callbackId, result });\n      } catch (err) {\n        handleError(err);\n      }\n    });\n    return;\n  }\n};\n";
 var OPFS_UTILS_WORKER_CODE = "let accessHandle;\nlet fileHandler;\nlet writePos = 0;\nlet abortController = new AbortController();\n\n// keep the first `offset` bytes, the next writes go after them\nasync function openFile(filename, offset = 0) {\n  const opfsRoot = await navigator.storage.getDirectory();\n  const cacheDir = await opfsRoot.getDirectoryHandle('cache', { create: true });\n  fileHandler = await cacheDir.getFileHandle(filename, { create: true });\n  accessHandle = await fileHandler.createSyncAccessHandle();\n  accessHandle.truncate(offset);\n  writePos = offset;\n}\n\nasync function writeFile(buf) {\n  await writeFileAt(buf, writePos);\n  writePos += buf.byteLength;\n}\n\nasync function writeFileAt(buf, pos) {\n  let n;\n  try {\n    n = accessHandle.write(buf, { at: pos });\n  } catch (e) {\n    // iOS Safari can close the handle in the middle of a download, open a new one and try once more\n    if (e?.name !== 'InvalidStateError') throw e;\n    accessHandle = await fileHandler.createSyncAccessHandle();\n    n = accessHandle.write(buf, { at: pos });\n  }\n  // Chrome stops a file at 2000MB in an incognito window, the write returns a wrong count instead of throwing\n  if (n !== buf.byteLength) {\n    throw new DOMException(\n      `Cannot write past ${pos} bytes, the storage is full`,\n      'QuotaExceededError'\n    );\n  }\n}\n\nasync function closeFile() {\n  accessHandle.flush();\n  accessHandle.close();\n}\n\nasync function writeTextFile(filename, str) {\n  await openFile(filename);\n  await writeFile(new TextEncoder().encode(str));\n  await closeFile();\n}\n\nconst throttled = (func, delay) => {\n  let lastRun = 0;\n  return (...args) => {\n    const now = Date.now();\n    if (now - lastRun > delay) {\n      lastRun = now;\n      func.apply(null, args);\n    }\n  };\n};\n\nconst assertNonNull = (val) => {\n  if (val === null || val === undefined) {\n    throw new Error('OPFS Worker: Assertion failed');\n  }\n};\n\n// respond to main thread\nconst resOK = () => postMessage({ ok: true });\nconst resProgress = (loaded, total) =>\n  postMessage({ progress: { loaded, total } });\nconst resErr = (err) => postMessage({ err });\n\nonmessage = async (e) => {\n  try {\n    if (!e.data) return;\n\n    /**\n     * @param {Object} e.data\n     *\n     * Fine-control FS actions:\n     * - { action: 'open', filename: 'string', offset: number }\n     * - { action: 'write', buf: ArrayBuffer }\n     * - { action: 'close' }\n     *\n     * Simple write API:\n     * - { action: 'write-simple', filename: 'string', buf: ArrayBuffer }\n     *\n     * Download API:\n     * - { action: 'download', url: 'string', filename: 'string', options: Object, metadataFileName: 'string' }\n     * - { action: 'download-abort' }\n     */\n    const {\n      action,\n      filename,\n      buf,\n      url,\n      options,\n      metadataFileName,\n      metadataAdditional,\n    } = e.data;\n\n    if (action === 'open') {\n      assertNonNull(filename);\n      await openFile(filename, e.data.offset ?? 0);\n      return resOK();\n    } else if (action === 'write') {\n      assertNonNull(buf);\n      await writeFile(buf);\n      return resOK();\n    } else if (action === 'write-at') {\n      assertNonNull(buf);\n      await writeFileAt(buf, e.data.pos);\n      return resOK();\n    } else if (action === 'close') {\n      await closeFile();\n      return resOK();\n    } else if (action === 'write-simple') {\n      assertNonNull(filename);\n      assertNonNull(buf);\n      await openFile(filename);\n      await writeFile(buf);\n      await closeFile();\n      return resOK();\n    } else if (action === 'download') {\n      assertNonNull(url);\n      assertNonNull(filename);\n      assertNonNull(metadataFileName);\n      assertNonNull(options);\n      assertNonNull(options.aborted);\n      abortController = new AbortController();\n      if (options.aborted) abortController.abort();\n      const response = await fetch(url, {\n        ...options,\n        signal: abortController.signal,\n      });\n      const contentLength = response.headers.get('content-length');\n      const etag = (response.headers.get('etag') || '').replace(\n        /[^A-Za-z0-9]/g,\n        ''\n      );\n      const total = parseInt(contentLength, 10);\n      const reader = response.body.getReader();\n      await openFile(filename);\n      let loaded = 0;\n      const throttledProgress = throttled(resProgress, 100);\n      while (true) {\n        const { done, value } = await reader.read();\n        if (done) break;\n        loaded += value.byteLength;\n        await writeFile(value);\n        throttledProgress(loaded, total);\n      }\n      resProgress(total, total); // 100% done\n      await closeFile();\n      // make sure this is in-sync with CacheEntryMetadata\n      await writeTextFile(\n        metadataFileName,\n        JSON.stringify({\n          originalURL: url,\n          originalSize: total,\n          etag,\n          ...metadataAdditional,\n        })\n      );\n      return resOK();\n    } else if (action === 'download-abort') {\n      if (abortController) {\n        abortController.abort();\n      }\n      return;\n    }\n\n    throw new Error('OPFS Worker: Invalid action', e.data);\n  } catch (err) {\n    return resErr(err);\n  }\n};\n";
 var WEBGPU_POLL_PATCH_CODE = `// Firefox resolves WebGPU promises (onSubmittedWorkDone, mapAsync) only on a 100 ms timer: https://bugzilla.mozilla.org/show_bug.cgi?id=1870699
 // A read back of a WebGPU canvas makes Firefox poll the device at once, and the poll also resolves our pending promises.
@@ -5575,6 +5642,33 @@ var WllamaRealtimeSession = class {
     });
   }
 };
+function orderGemma4ToolResults(messages) {
+  var _a;
+  for (let i = 0; i < messages.length; i++) {
+    const assistant = messages[i];
+    if (assistant.role !== "assistant") continue;
+    const calls = assistant.tool_calls;
+    if (!calls || calls.length < 2) continue;
+    const start = i + 1;
+    while (((_a = messages[i + 1]) == null ? void 0 : _a.role) === "tool") i++;
+    if (i <= start) continue;
+    const positions = new Map(calls.map((call, index) => [call.id, index]));
+    if (positions.size !== calls.length || calls.some((call) => !call.id))
+      continue;
+    const ordered = [];
+    for (let j = start; j <= i; j++) {
+      const result = messages[j];
+      if (result.role !== "tool" || typeof result.content !== "string") break;
+      const position = positions.get(result.tool_call_id);
+      if (position === void 0 || ordered[position]) break;
+      ordered[position] = result;
+    }
+    const matched = ordered.filter(Boolean);
+    if (matched.length === i - start + 1) {
+      for (let j = 0; j < matched.length; j++) messages[start + j] = matched[j];
+    }
+  }
+}
 var _Wllama = class _Wllama {
   constructor(pathConfig, wllamaConfig = {}) {
     // The CacheManager and ModelManager are singleton, can be accessed by user
@@ -5876,8 +5970,14 @@ var _Wllama = class _Wllama {
           params.spec_draft_model,
           params.tarkh_indexer_top_k
         );
-        qwenPle = ple;
-        if (ple) {
+        modelFiles = yield prepareBlobs(
+          files,
+          !spec && params.spec_draft_model instanceof Blob ? params.spec_draft_model : void 0,
+          loraBlobs,
+          params.tarkh_indexer_top_k
+        );
+        qwenPle = ple != null ? ple : modelFiles.ple;
+        if (qwenPle) {
           if (params.tarkh_indexer_top_k !== void 0 && ((_d = params.kv_overrides) == null ? void 0 : _d["qwen4exp.attention.indexer.top_k"]) !== void 0) {
             throw new Error("Set the Qwen4 indexer budget only once");
           }
@@ -5886,7 +5986,8 @@ var _Wllama = class _Wllama {
             throw new Error("Qwen4 quantized V cache requires Flash Attention");
           params = __spreadValues(__spreadProps(__spreadValues({}, params), {
             n_parallel: (_e = params.n_parallel) != null ? _e : 1,
-            n_ctx_checkpoints: (_f = params.n_ctx_checkpoints) != null ? _f : 0
+            // Retrying a prompt requires rolling back Qwen4's recurrent state.
+            n_ctx_checkpoints: (_f = params.n_ctx_checkpoints) != null ? _f : 1
           }), quantizedV && { flash_attn: true });
         }
         if (spec) {
@@ -5901,11 +6002,6 @@ var _Wllama = class _Wllama {
           if (dspark) (_i = params.spec_draft_p_min) != null ? _i : params.spec_draft_p_min = 0.4;
           if (params.n_gpu_layers === 0) (_j = params.spec_draft_ngl) != null ? _j : params.spec_draft_ngl = 0;
         }
-        modelFiles = yield prepareBlobs(
-          files,
-          !spec && params.spec_draft_model instanceof Blob ? params.spec_draft_model : void 0,
-          loraBlobs
-        );
         if (qwenPle && modelFiles.mmproj) {
           (_k = params.n_ctx) != null ? _k : params.n_ctx = 4096;
           (_l = params.mmproj_offload) != null ? _l : params.mmproj_offload = params.n_gpu_layers !== 0;
@@ -5918,7 +6014,7 @@ var _Wllama = class _Wllama {
         }
         if (qwenPle && modelFiles.draft) {
           if (params.spec_type && !["draft-dflash", "draft-dflash2"].includes(params.spec_type)) {
-            throw new Error("Qwen4 Tarkh requires draft-dflash2");
+            throw new Error("Qwen4 requires draft-dflash2");
           }
           params.spec_type = "draft-dflash2";
           (_p = params.spec_draft_ngl) != null ? _p : params.spec_draft_ngl = (_o = params.n_gpu_layers) != null ? _o : -1;
@@ -6733,6 +6829,7 @@ var _Wllama = class _Wllama {
     });
   }
   prepareMultimodalInput(params) {
+    var _a;
     const msg = params.messages;
     const msgNew = [];
     const files = [];
@@ -6744,6 +6841,9 @@ var _Wllama = class _Wllama {
       } else {
         msgNew.push(m);
       }
+    }
+    if (((_a = this.metadata) == null ? void 0 : _a.meta["general.architecture"]) === "gemma4") {
+      orderGemma4ToolResults(msgNew);
     }
     return {
       params: __spreadProps(__spreadValues({}, params), {

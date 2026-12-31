@@ -582,7 +582,13 @@ export async function checkAssistant(page) {
   assert.ok(await page.isHidden("#ai-base"));
   assert.equal(await page.inputValue("#ai-key"), "");
   assert.equal(await page.inputValue('[name="miniContextK"]'), "64");
+  for (const name of ["Memory", "Reasoning", "Advanced"]) {
+    const group = page.locator("#aiMini" + name);
+    assert.ok(!(await group.evaluate(node => node.open)));
+    await group.locator("summary").click();
+  }
   await page.selectOption('[name="miniContextK"]', "128");
+  assert.match(await page.innerText("#aiMiniMemorySummary"), /128K/);
   assert.equal(await page.inputValue('[name="miniContextK"]'), "128");
   assert.equal(await page.inputValue('[name="miniMaxTokens"]'), "16384");
   const modelSelect = page.locator('[name="miniModel"]');
@@ -600,13 +606,13 @@ export async function checkAssistant(page) {
   const e2b = "gemma-4-E2B-it-Q4_K_M";
   const gemmaId = "gemma-4-E4B-it-Q4_K_M";
   const nanId = "Nanbeige4.3-3B-Q6_K", neutrino = "neutrino-2-packed";
-  const tarkh = "MiniCPM5-15B-A2.5B-Tarkh-v2";
+  const qwen = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q2_MSE";
   const modelNames = ["MiniCPM5-15B-A2.5B-MIX-Q4_K_M", "MiniCPM5-15B-A2.5B-MIX-IQ3_XS",
-    tarkh, gemmaId, neutrino, e2b, "Inkling-2-Mini-GSQ-RCO-IQ2_S", nanId];
+    qwen, "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q1", gemmaId, "Inkling-2-Mini-GSQ-RCO-IQ2_S", neutrino, e2b, nanId];
   assert.equal(await modelSelect.inputValue(), modelNames[0]);
-  const modelLabels = ["★ 4.3 MiniCPM5 Q4_K_M - 9,62 ГБ", "★ 4.2 MiniCPM5 IQ3_XS - 6,56 ГБ",
-    "★ 4.0 MiniCPM5-15B (Tarkh-v2) - 4,34 ГБ", "★ 4.5 Gemma 4 E4B - 4,98 ГБ",
-    "★ 3.9 Neutrino 2 - 5,23 ГБ", "★ 4.0 Gemma 4 E2B - 3,11 ГБ", "★ 4.1 Inkling 2 Mini IQ2_S - 8,98 ГБ", "★ 4.6 Nanbeige4.3 Q6_K - 3,72 ГБ"];
+  const modelLabels = ["★ 4.3 MiniCPM5-15B Q4_K_M - 9,62 ГБ", "★ 4.2 MiniCPM5-15B IQ3_XS - 6,56 ГБ",
+    "★ 4.6 Qwen4-35B-A3B (IQ2-S  ple=Q2-MSE) - 19,15 ГБ", "★ 4.4 Qwen4-35B-A3B (IQ2-S  ple=Q1) - 16,27 ГБ", "★ 4.5 Gemma 4 E4B - 4,98 ГБ",
+    "★ 4.5 Inkling 2 Mini IQ2_S - 8,98 ГБ", "★ 4.3 Neutrino 2 - 5,23 ГБ", "★ 4.0 Gemma 4 E2B - 3,11 ГБ", "★ 4.6 Nanbeige4.3 Q6_K - 3,72 ГБ"];
   assert.deepEqual(await modelSelect.locator("option").allTextContents(),
     [...modelLabels].sort((a, b) => parseFloat(b.slice(2)) - parseFloat(a.slice(2))));
   const thinking = page.locator('[name="miniThinking"]');
@@ -619,16 +625,17 @@ export async function checkAssistant(page) {
     assert.ok((await page.textContent("#aiMiniRating")).startsWith(modelLabels[i].slice(0, 5) + " / 5"));
     descriptions.add(await page.textContent("#aiMiniDescription"));
     assert.equal(await thinking.inputValue(), "true");
-    assert.equal(await outputLimit.inputValue(), "16384");
+    assert.equal(await outputLimit.inputValue(), id.startsWith("Qwen4") ? "65536" : "16384");
     const url = new URL(await download.getAttribute("href"));
     assert.equal(url.origin, "https://huggingface.co");
-    const ext = id.startsWith(tarkh) ? ".tarkh" : ".gguf";
-    assert.ok(url.pathname.endsWith("/" + id + ext));
+    const ext = ".gguf";
+    const filename = id + (id.startsWith("Qwen4") ? "-00001-of-00002" : "") + ext;
+    assert.ok(url.pathname.endsWith("/" + filename));
     assert.equal(await page.getAttribute("#aiMiniFile", "accept"), ext);
     const hint = await download.getAttribute("title");
     assert.equal(hint, await page.getAttribute("#aiMiniSize", "title"));
     assert.equal(await downloadTip.textContent(), hint);
-    if (id === tarkh) {
+    if (id === qwen) {
       await downloadHelp.hover();
       assert.ok(await downloadTip.isVisible());
       await downloadHelp.click();
@@ -637,7 +644,7 @@ export async function checkAssistant(page) {
     }
     assert.match(hint, /в кеше.*очистить кеш.*скачается заново/);
     assert.match(hint, /Локальный файл.*Файл на устройстве/);
-    assert.ok(hint.endsWith(id + ext));
+    assert.ok(hint.endsWith(filename));
     assert.ok(await page.isHidden("#aiMiniFile"));
     assert.ok(await page.isHidden('[name="miniCacheLocal"]'));
     assert.ok(await page.isVisible('[name="miniSource"]'));
@@ -738,12 +745,12 @@ export async function checkAssistant(page) {
   assert.ok(await variant.isHidden());
   await modelSelect.selectOption(neutrino);
   assert.equal(await variant.inputValue(), "BF16");
-  await modelSelect.selectOption(tarkh);
+  await modelSelect.selectOption(modelNames[1]);
   assert.ok(await vision.isHidden());
   await page.selectOption('[name="miniSource"]', "file");
   assert.ok(await page.isVisible("#aiMiniFile"));
   await page.click("#aiSave");
-  await page.locator("#aiMiniStatus").filter({hasText: "Tarkh-v2.tarkh"}).waitFor();
+  await page.locator("#aiMiniStatus").filter({hasText: "MIX-IQ3_XS.gguf"}).waitFor();
   await modelSelect.selectOption(gemmaId);
   assert.ok(await page.isHidden("#aiMiniAlternate"));
   assert.equal(await vision.inputValue(), "true");

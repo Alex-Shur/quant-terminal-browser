@@ -577,3 +577,100 @@ test("Pages distributes the same community terms, prior MIT grants and component
   assert.match(read("LICENSE-MIT"), /Copyright \(c\) 2026 Lewis Jackson/);
   assert.equal(JSON.parse(read("package.json")).license, "SEE LICENSE IN LICENSE");
 });
+
+test("CETS identifies the pre-open bucket by Moscow trading date and native interval", async () => {
+  const { candleTime, isOpeningAuction, openingSchedules } = await import("../public/browser/moex.js");
+  const check = (stamp, tf, high = 77) => isOpeningAuction({
+    time: candleTime(stamp + ":00", tf), open: 77, low: 77, high, close: 77,
+  }, tf, openingSchedules["currency/selt/CETS"]);
+  assert.ok(check("2026-09-11 09:59", "1m"));
+  assert.ok(check("2026-09-14 08:59", "1m"));
+  assert.ok(check("2026-12-29 08:50", "10m"));
+  assert.ok(check("2026-12-29 08:00", "1h"));
+  assert.ok(!check("2026-12-29 09:00", "1h"));
+  assert.ok(!check("2026-12-29 08:00", "1h", 78));
+  assert.ok(!check("2026-02-13 09:00", "1h"));
+});
+
+test("CETS filters before resampling and retains older daily history and non-CETS bars", async t => {
+  const { candles } = await import("../public/browser/moex.js");
+  const bar = (begin, open) => ({ begin, open, high: open, low: open, close: open, volume: 1 });
+  const hour = [bar("2026-12-29 08:00:00", 77.575), bar("2026-12-29 09:00:00", 82.7325),
+    bar("2026-12-29 10:00:00", 83.19)];
+  const day = [bar("2026-02-13 00:00:00", 80), { ...bar("2026-12-29 00:00:00", 77.575), high: 83.19, close: 83.19, volume: 3 }];
+  t.mock.method(globalThis, "fetch", async raw => {
+    const { pathname, searchParams: q } = new URL(raw);
+    const stock = pathname.includes("TESTSTOCK");
+    if (pathname.endsWith("candleborders.json")) return Response.json([{}, { borders: [
+      {interval: 60, begin: hour[0].begin, end: hour.at(-1).begin},
+      {interval: 24, begin: day[0].begin, end: day.at(-1).begin},
+    ] }]);
+    if (!pathname.endsWith("/candles.json")) return Response.json([{}, { boards: [
+      stock ? {engine:"stock",market:"shares",boardid:"TQBR"} : {engine:"currency",market:"selt",boardid:"CETS"},
+    ] }]);
+    const rows = q.get("interval") === "60" ? hour : day;
+    const matches = rows.filter(b => b.begin.slice(0,10) >= q.get("from") && b.begin.slice(0,10) <= q.get("till"));
+    return Response.json([{}, { candles: matches.slice(+q.get("start")) }]);
+  });
+  const load = async (tf, id = "USD000UTSTOM") => (await candles(id, tf, 300)).candles;
+  assert.deepEqual((await load("1h")).map(b => b.open), [82.7325, 83.19]);
+  for (const tf of ["1D", "1W", "1M"]) {
+    const bars = await load(tf);
+    assert.deepEqual(bars.map(b => b.open), [80, 82.7325]);
+    assert.equal(bars.at(-1).low, 82.7325);
+    assert.equal(bars.at(-1).close, 83.19);
+    assert.equal(bars.at(-1).volume, 2);
+  }
+  assert.equal((await load("1h", "TESTSTOCK"))[0].open, 77.575);
+});
+
+test("FORTS and TQBR opening schedules preserve trading dates and regular single-price trades", async t => {
+  const { candles, openingSchedules, isOpeningAuction, candleTime } = await import("../public/browser/moex.js");
+  const check = (stamp, base, key) => isOpeningAuction({
+    time: candleTime(stamp + ":00", base), open: 100, close: 100, high: 100, low: 100,
+  }, base, openingSchedules[key]);
+  const forts = "futures/forts/RFUD", shares = "stock/shares/TQBR";
+  assert.ok(check("2026-07-13 08:59", "1m", forts));
+  assert.ok(check("2026-07-14 06:59", "1m", forts));
+  assert.ok(!check("2026-07-14 08:59", "1m", forts));
+  assert.ok(check("2026-12-29 06:50", "10m", shares));
+  assert.ok(!check("2026-12-29 09:59", "1m", shares));
+  assert.ok(check("2026-12-26 09:59", "1m", shares));
+  const bar = (day, hour, price, volume) => ({
+    begin: `2026-12-${day} ${hour}:00:00`, open: price, high: price, low: price, close: price, volume,
+  });
+  const hour = [
+    bar(26,"09",82845,114), bar(26,"10",82845,584),
+    { ...bar(27,"09",82788,44), high:82820, close:82819 }, bar(27,"10",82817,142),
+    bar(28,"06",82819,92), bar(28,"07",82810,10),
+    bar(29,"06",83100,150), bar(29,"07",83188,2513),
+  ];
+  t.mock.method(globalThis, "fetch", async raw => {
+    const { pathname, searchParams: q } = new URL(raw);
+    const stock = pathname.includes("STOCKTEST");
+    const day = stock ? [26,27,28,29].map(d => {
+      const rows = hour.filter(x => x.begin.startsWith("2026-12-" + d));
+      return { ...bar(d,"00",rows[0].open,rows[0].volume + rows[1].volume), close: rows[1].close };
+    }) : [{ ...bar(28,"00",82845,986), close:82810, low:82788 },
+      { ...bar(29,"00",83100,2673), high:83188, close:83188 }];
+    if (pathname.endsWith("candleborders.json")) return Response.json([{}, { borders: [
+      {interval: 60, begin: hour[0].begin, end: hour.at(-1).begin},
+      {interval: 24, begin: day[0].begin, end: day.at(-1).begin},
+    ] }]);
+    if (!pathname.endsWith("/candles.json")) return Response.json([{}, { boards: [
+      stock ? {engine:"stock",market:"shares",boardid:"TQBR"} : {engine:"futures",market:"forts",boardid:"RFUD"},
+    ] }]);
+    const rows = q.get("interval") === "60" ? hour : day;
+    const matches = rows.filter(b => b.begin.slice(0,10) >= q.get("from") && b.begin.slice(0,10) <= q.get("till"));
+    return Response.json([{}, { candles: matches.slice(+q.get("start")) }]);
+  });
+  const load = async (tf, id = "SiH7") => (await candles(id, tf, 30)).candles;
+  assert.deepEqual((await load("1h")).map(b => b.volume), [584,44,142,10,2513]);
+  const days = await load("1D");
+  assert.deepEqual(days.map(b => b.volume), [780,2523]);
+  assert.equal(days[0].time, Date.UTC(2026,11,28)/1000);
+  assert.equal(days[0].close, 82810);
+  assert.equal(days[1].open, 83188);
+  assert.deepEqual((await load("1W")).map(b => b.volume), [3303]);
+  assert.deepEqual((await load("1D","STOCKTEST")).map(b => b.volume), [584,186,10,2513]);
+});

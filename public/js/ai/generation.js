@@ -45,10 +45,19 @@ export async function generate(runtime, request, interval, emit, signal, timeout
     reportedSpeed ||= !!stats.tg;
     return stats;
   }
+  let outputBytes = 0;
+  const encoder = new TextEncoder();
   function flush(now) {
     // Measure before batching, including when thought and answer arrive in the same UI update.
     const thinkingMs = startThinking == null ? undefined : Math.round((endThinking ?? now) - startThinking);
-    emit({ content, thinking, thinkingMs, stats: sample(now, true) });
+    let stats = sample(now, true);
+    // Older runtimes may stream text and speed without token counts.
+    // Estimate only the new batch, never rescan the accumulated reasoning.
+    if (!reason && stats?.steps == null && (thinking || content)) {
+      outputBytes += encoder.encode(thinking).length + encoder.encode(content).length;
+      stats = { ...stats, output: Math.ceil(outputBytes / 3), estimatedTokens: true };
+    }
+    emit({ content, thinking, thinkingMs, stats });
     content = thinking = "";
     activity = last = now;
   }

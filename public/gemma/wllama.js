@@ -29,7 +29,7 @@ async function download(file, cache, signal, progress, connections) {
   return blob;
 }
 
-export async function loadWllama({ id, file, weights, context, vision, cache, cpu, kvCache, connections = 2 }, signal, emit) {
+export async function loadWllama({ id, file, weights, context, vision, cache, cpu, runtimeOptions, kvCache, connections = 2 }, signal, emit) {
   const started = performance.now();
   emit("stage", { text: "Запуск wllama и WebAssembly…" });
   const { Wllama } = await wModule();
@@ -64,7 +64,7 @@ export async function loadWllama({ id, file, weights, context, vision, cache, cp
     else if (store && (await savedGGUF(store, entry))) blobs.push(await store.open(entry.url));
     else {
       via = "Сеть";
-      emit("stage", { projector: index > 0 && entry !== weights?.[0]?.ple, text: entry === weights?.[0]?.ple ? "Загрузка qwen4_ple.tarkh…" : index ? "Загрузка модуля изображений…" : "Подключение к Hugging Face…" });
+      emit("stage", { projector: index > 0 && entry !== weights?.[0]?.ple, text: entry === weights?.[0]?.ple ? "Загрузка второй части GGUF…" : index ? "Загрузка модуля изображений…" : "Подключение к Hugging Face…" });
       blobs.push(
         await download(entry, store, signal, (loaded) => {
           if (performance.now() - last < 140) return;
@@ -80,14 +80,15 @@ export async function loadWllama({ id, file, weights, context, vision, cache, cp
   const { batch, ubatch } = weights?.[0] ?? {};
   await runtime.loadModel(blobs, {
     n_ctx: context,
-    ...(weights?.[0]?.ple && { n_batch: 512, n_ubatch: 512, tarkh_ple_in_ram: true, tarkh_indexer_top_k: 2048 }),
+    ...(weights?.[0]?.ple && { n_batch: 512, n_ubatch: 512, n_ctx_checkpoints: 1, tarkh_ple_in_ram: true, tarkh_indexer_top_k: 2048 }),
     ...(batch && { n_batch: batch }),
     ...(ubatch && { n_ubatch: ubatch }),
     ...(kvCache && { cache_type_k: kvCache, cache_type_v: kvCache, flash_attn: true }),
     n_gpu_layers: cpu ? 0 : 999,
     // Shared WASM memory lets wllama allocate extra workers for the host
     // part of large models. Keep requesting all supported layers on WebGPU.
-    n_threads: cpu || (globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined") ? 4 : 1,
+    n_threads: cpu || (globalThis.crossOriginIsolated && typeof SharedArrayBuffer !== "undefined") ? (weights?.[0]?.threads ?? 4) : 1,
+    ...runtimeOptions,
     n_parallel: 1,
     jinja: true,
     reasoning_format: "deepseek",

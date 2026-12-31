@@ -1,3 +1,5 @@
+import { runtimeProfile } from "./ai/runtime-settings.js";
+import { samplingProfiles } from "./ai/sampling.js";
 import { readBonds, replaceBonds } from "../browser/bond-store.js";
 import { api, download, esc } from "./api.js";
 import { parseTf } from "../lib/series.js";
@@ -39,6 +41,8 @@ export function portableAI(source) {
   if (result.provider === "browser") check(result.protocol === "minicpm" && !result.base, "WebGPU");
   else validate(result, result.provider || "local");
   if (result.provider === "chatgpt") result.chatgpt = chatGPTProfile(source);
+  result.miniRuntime = runtimeProfile(source.miniRuntime);
+  result.samplingProfiles = samplingProfiles(source.samplingProfiles);
   result.profiles = {};
   if (source.miniProfiles) result.miniProfiles = browserProfiles(source.miniProfiles);
   for (const [provider, profile] of Object.entries(source.profiles || {})) {
@@ -60,7 +64,7 @@ function portableSources(config) {
     if (query && !/^\?[\w.-]+=\{url\}$/.test(query)) address = "";
   }
   return { preview, address, selected: config.selected.filter(k => sources.some(([id]) => id === k)),
-    moexPassport: config.moexPassport === true };
+    excludeMoexAuction: config.excludeMoexAuction !== false, moexPassport: config.moexPassport === true };
 }
 function portableAlerts(alerts) {
   return alerts.map(({ webhook, ...rest }) => ({ ...rest, webhook: "" }));
@@ -196,7 +200,7 @@ function localChanges(data) {
     "alert-log": data.alertLog,
     "qt-side-width": panels.sideWidth,
     "qt-bottom-height": panels.bottomHeight,
-    [proxyKey]: { address, selected: address ? config.selected : [], moexPassport: config.moexPassport },
+    [proxyKey]: { address, selected: address ? config.selected : [], moexPassport: config.moexPassport, excludeMoexAuction: config.excludeMoexAuction !== false },
   };
   return [
     ...Object.entries(values).map(([name, value]) => [prefix + name, JSON.stringify(value)]),

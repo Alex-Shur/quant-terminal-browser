@@ -3,7 +3,7 @@ import * as info from "./market-info.js";
 import * as alerts from "./alerts.js";
 import * as custom from "./custom.js";
 import * as store from "./store.js";
-import { marketURL, moexPassport, pageProxy } from "./sources.js";
+import { excludeMoexAuction, marketURL, moexPassport, pageProxy } from "./sources.js";
 import { importBars } from "./imports.js";
 import { conditionFn } from "../lib/backtest.js";
 import { t } from "../js/i18n.js";
@@ -11,7 +11,8 @@ import { t } from "../js/i18n.js";
 // Only full charts can use a saved snapshot. A price poll, scan, alert or paper fill
 // must never silently use stale candles when the market-data endpoint is down.
 async function candles(symbol, tf, limit = 3000, { signal, onProgress } = {}) {
-  const key = "chart:" + JSON.stringify([symbol, tf, limit]);
+  const filtered = excludeMoexAuction && /MOEX:/i.test(symbol);
+  const key = (filtered ? "chart:regular2:" : "chart:") + JSON.stringify([symbol, tf, limit]);
   const version = store.historyVersion;
   const snapshot = onProgress && !symbol.startsWith("CSV:");
   // Don't mix private MOEX charts (including spreads) with public offline history.

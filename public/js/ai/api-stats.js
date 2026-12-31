@@ -21,6 +21,7 @@ export function apiMeter(report, clock = () => performance.now()) {
       total += cached + (count(usage.cache_creation_input_tokens) ?? 0);
     if (total == null && cached != null && count(usage.prompt_cache_miss_tokens) != null)
       total = cached + usage.prompt_cache_miss_tokens;
+    if (total) stats.total = total;
     if (total && cached != null && cached <= total)
       Object.assign(stats, { total, cached, cache: 100 * cached / total });
     const output = count(timings.predicted_n) || count(usage.completion_tokens) || count(usage.output_tokens);
@@ -69,4 +70,15 @@ export function renderStats(row, stats, previous = false) {
     (stats.estimated ? tr("\n≈ includes latency and prompt processing", "\n≈ с учётом ожидания и обработки запроса") : "") +
     (stats.estimatedTokens ? tr("\nToken count estimated from the stream, including reasoning and tool arguments",
       "\nЧисло токенов оценено по потоку, включая рассуждения и аргументы инструментов") : "");
+}
+
+// Snapshots are cumulative within one request. Never add the previous sample
+// or count reasoning separately from the model's completion token count.
+export function streamContext(prompt, stats) {
+  const output = stats.output ?? (stats.steps == null ? 0 : stats.steps + 1);
+  const used = (stats.total || prompt.used) + output;
+  return {
+    used, capacity: prompt.capacity, percent: 100 * used / prompt.capacity,
+    estimated: !stats.total || !!stats.estimatedTokens,
+  };
 }

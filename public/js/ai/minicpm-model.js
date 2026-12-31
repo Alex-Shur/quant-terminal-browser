@@ -1,16 +1,33 @@
+import { runtimeProfile } from "./runtime-settings.js";
 import { gguf, ggufFiles } from "../../gemma/models.js";
 
 export const miniId = "MiniCPM5-15B-A2.5B-MIX-Q4_K_M";
 const iq3 = "MiniCPM5-15B-A2.5B-MIX-IQ3_XS";
 const nanbeige = "Nanbeige4.3-3B-Q6_K";
-const qwen = "Qwen4-35B-A3B-Tarkh-v2";
-const qwenRepo = "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/276a586d65045ffa7c8c62147c8b1e1a5e69d194/";
+const qwen = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q2_MSE";
+const qwenQ1 = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q1";
+const oldQwen = "Qwen4-35B-A3B-Tarkh-v2";
+const qwenRepo = "https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/resolve/1f196cdcc5aa980c4d1f6e91452da6897c043a77/";
+function qwenModel(id, folder, size, rating, ram) {
+  const url = qwenRepo + folder + "/" + id;
+  return {
+    label: "Qwen4-35B-A3B (IQ2-S  ple=" + (id === qwen ? "Q2-MSE" : "Q1") + ")", rating,
+    url: url + "-00001-of-00002.gguf", size: 13386391840,
+    ple: { url: url + "-00002-of-00002.gguf", size },
+    projector: { url: qwenRepo + "mmproj-Qwen4-35B-A3B-BF16.gguf", size: 902822048 },
+    kvCache: "q8_0", maxContextK: 256, thinking: true, threads: 6, batch: 512, ubatch: 512, mtpDraftTokens: 2,
+    efforts: ["off", "low", "high", "xhigh"], effort: "high", effortOff: "off",
+    defaultContextK: 128, defaultBudget: 8192, defaultOutput: 65536,
+    category: ["Tools and Vision", "Инструменты и Vision"],
+    description: [
+      "14/14 calculations correct. PLE uses " + ram + " GiB of RAM. May mix languages.",
+      "Верны 14 из 14 расчётов. Для PLE нужно " + String(ram).replace(".", ",") + " ГиБ ОЗУ. Может смешивать языки.",
+    ],
+  };
+}
 const inkling = "Inkling-2-Mini-GSQ-RCO-IQ2_S";
 const inklingRepo = "https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF/resolve/8b0c21abbd86a247864dfe7053506a0cd05441bb/";
 const neutrino = "neutrino-2-packed";
-const tarkh = "MiniCPM5-15B-A2.5B-Tarkh-v2";
-const tarkhRepo = "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/" +
-  "1dfb1378a539a4fe04ba398031af69d99e8419a2/";
 const neutrinoRepo = "https://huggingface.co/shurenberg23/Neutrino-2-GGUF/resolve/" +
   "e46a18d06103b83a066ded3bcf13d3b03342f135/";
 const e2b = gguf.E2B.name + "-Q4_K_M";
@@ -23,7 +40,7 @@ const xylolabs = "https://huggingface.co/Xylolabs/MiniCPM5-15B-A2.5B-GGUF/resolv
 export const browserModels = {
   [miniId]: {
     thinking: true,
-    label: "MiniCPM5 Q4_K_M", url: xylolabs + miniId + ".gguf", size: 9617339712, rating: 4.3,
+    label: "MiniCPM5-15B Q4_K_M", url: xylolabs + miniId + ".gguf", size: 9617339712, rating: 4.3,
     kvCache: "q8_0",
     category: ["Tool use", "Работа с инструментами"],
     description: ["Fast generation. All four follow-ups were correct, but the fund total was off by one ruble.",
@@ -31,20 +48,11 @@ export const browserModels = {
   },
   [iq3]: {
     thinking: true,
-    label: "MiniCPM5 IQ3_XS", url: xylolabs + iq3 + ".gguf", size: 6560175424, rating: 4.2,
+    label: "MiniCPM5-15B IQ3_XS", url: xylolabs + iq3 + ".gguf", size: 6560175424, rating: 4.2,
     kvCache: "q8_0",
     category: ["Smaller download", "Экономия места"],
     description: ["All four follow-ups were correct. Made an extra tool call and miscalculated the fund total.",
       "Четыре верных продолжения. Лишний вызов инструмента и ошибка в стоимости паёв."],
-  },
-  [tarkh]: {
-    thinking: true,
-    url: tarkhRepo + tarkh + ".tarkh",
-    label: "MiniCPM5-15B (Tarkh-v2)", extension: ".tarkh", size: 4342055296, rating: 4,
-    kvCache: "q8_0",
-    category: ["Compact MiniCPM5", "Компактная MiniCPM5"],
-    description: ["Selected all three tools correctly. Used the wrong divisor when updating SMA(3).",
-      "Верно выбрала все три инструмента. При обновлении SMA(3) разделила сумму на четыре."],
   },
   [gemma]: {
     label: "Gemma 4 E4B", thinking: true, ...gemmaWeights, projector, rating: 4.5,
@@ -56,8 +64,8 @@ export const browserModels = {
     label: "Inkling 2 Mini IQ2_S", url: inklingRepo + inkling + ".gguf",
     size: 8975863424, rating: 4.5,
     category: ["Multimodal", "Мультимодальная"],
-    description: ["Passed 14 of 14 local checks in Full mode. Reasoning can be slow. Optional BF16 Vision.",
-      "В режиме Full пройдены все 14 локальных проверок. Рассуждения могут занять время. Доступен Vision BF16."],
+    description: ["Full mode test: 14 of 14 calculations correct, two extra tool calls. Optional BF16 Vision.",
+      "В тесте с режимом Full верны 14 из 14 расчётов. Два лишних вызова инструментов. Доступен Vision BF16."],
     thinking: true, effort: "high",
     efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
     kvCache: "q8_0", batch: 512, ubatch: 512, defaultContextK: 128,
@@ -67,10 +75,10 @@ export const browserModels = {
   [neutrino]: {
     url: neutrinoRepo + neutrino + ".gguf",
     efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
-    label: "Neutrino 2", thinking: true, effort: "medium", size: 5230669216, rating: 3.9,
+    label: "Neutrino 2", thinking: true, effort: "medium", size: 5230669216, rating: 4.3,
     category: ["Multimodal", "Мультимодальная"],
-    description: ["Clear Russian explanation at medium effort. Misread the decimal separator in the follow-up.",
-      "Понятное объяснение на русском при уровне medium. В продолжении потеряла десятичную запятую в цене."],
+    description: ["Medium effort test: 14 of 14 calculations correct, one extra tool call.",
+      "В тесте на уровне Medium верны 14 из 14 расчётов. Один лишний вызов инструмента."],
     projector: { url: neutrinoRepo + "mmproj-Q8_0.gguf", size: 345911072 },
     alternateProjector: { url: neutrinoRepo + "mmproj-BF16.gguf", size: 641805760 },
     // Bound the WASM compute buffer for the hybrid model at 64k and 128k.
@@ -88,19 +96,8 @@ export const browserModels = {
     description: ["Compact model with Vision. Lost the previous closing price when calculating profit.",
       "Компактная модель с Vision. При расчёте прибыли потеряла цену предыдущего закрытия."],
   },
-  [qwen]: {
-    label: "Qwen4-35B-A3B (Tarkh-v2)", extension: ".tarkh", size: 9438519104, rating: 4.2,
-    url: qwenRepo + qwen + ".tarkh",
-    ple: { extension: ".tarkh", url: qwenRepo + "qwen4_ple.tarkh", size: 5440180992 },
-    projector: {
-      url: "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda/mmproj-BF16.gguf",
-      size: 902822144,
-    },
-    kvCache: "q8_0", maxContextK: 256, thinking: true,
-    category: ["Tools and Vision", "Инструменты и Vision"],
-    description: ["All 6 tool calls were correct in Tool calls mode. Verify arithmetic. PLE uses 5.1 GiB RAM.",
-      "В режиме «Вызовы инструментов» верны все 6 вызовов. Проверяйте расчёты. PLE занимает 5,1 ГиБ ОЗУ."],
-  },
+  [qwen]: qwenModel(qwen, "Q2-MSE", 5760129216, 4.6, 5.36),
+  [qwenQ1]: qwenModel(qwenQ1, "Q1_0", 2880064704, 4.4, 2.68),
   [nanbeige]: {
     label: "Nanbeige4.3 Q6_K", thinking: true, rating: 4.6, kvCache: "q4_0",
     category: ["Compact", "Компактная"],
@@ -112,7 +109,7 @@ export const browserModels = {
   },
 };
 export const miniWeights = browserModels[miniId];
-export const miniDefaults = { miniModel: miniId, miniSource: "hf", miniCacheLocal: false, miniContextK: 64, miniKVCache: "auto", miniMaxTokens: 8192, miniOutputOverride: null, miniVision: true, miniProjector: "Q8_0", miniThinking: null, miniPreserve: null, miniStreamSeconds: 3, miniEffort: "" };
+export const miniDefaults = { miniModel: miniId, miniSource: "hf", miniCacheLocal: false, miniBudget: 0, miniContextK: 64, miniRuntime: null, miniKVCache: "auto", miniMaxTokens: 8192, miniOutputOverride: null, miniVision: true, miniProjector: "Q8_0", miniThinking: null, miniPreserve: null, miniStreamSeconds: 3, miniEffort: "" };
 
 // Bytes per 32 values, including the scale for each quantized block.
 const kvBlockBytes = { f16: 64, q8_0: 34, q4_0: 18 };
@@ -127,23 +124,23 @@ export function kvCacheMiB(id, contextK, choice) {
   // Both K and V. Only full-attention layers scale with context.
   // The fixed terms include the sliding window and the padded microbatch.
   let fp16;
-  if (id === qwen) fp16 = 25 * contextK;
+  if (id === qwen || id === qwenQ1) fp16 = 25 * contextK;
   else if (id === inkling) fp16 = 32 * contextK + 240;
   else if (id === neutrino) fp16 = 32 * contextK + 200;
   else if (id === e2b) fp16 = 6 * contextK + 12;
   else if (id === gemma) fp16 = 16 * contextK + 40;
   else if (id === nanbeige) fp16 = 176 * contextK;
-  else fp16 = 28 * contextK; // MiniCPM5 and Tarkh
+  else fp16 = 28 * contextK; // MiniCPM5
   return fp16 * kvBlockBytes[browserKVCache(id, choice)] / kvBlockBytes.f16;
 }
 
 // Chrome WebGPU on RTX 4090 after warmup, excluding the KV cache and projector.
-// Gemma keeps part of its weights on the CPU. Tarkh expands weights on the GPU.
+// Gemma keeps part of its weights on the CPU. Qwen4 keeps its PLE table in system RAM.
 const baseVramMiB = {
-  [qwen]: 9635,
+  [qwen]: 13081,
+  [qwenQ1]: 13081,
   [miniId]: 9560,
   [iq3]: 6672,
-  [tarkh]: 4720,
   [gemma]: 3300,
   [e2b]: 1710,
   [nanbeige]: 3910,
@@ -156,7 +153,8 @@ const neutrinoFP16BaseMiB = { 8: 5800, 16: 6115, 32: 6744, 64: 8119, 128: 11036 
 export function estimatedVramMiB(id, contextK, choice, imageProjector) {
   const format = browserKVCache(id, choice);
   let base = baseVramMiB[id];
-  if (id === qwen) base += 2.5 * contextK + (imageProjector ? 248 : 0);
+  // MTP adds 464 MiB of weights and a separate 320 MiB KV cache at 128K.
+  if (id === qwen || id === qwenQ1) base += (2.5 + 2.5) * contextK + (imageProjector ? 248 : 0);
   if (id === inkling) {
     // WebGPU buffers at warmup. wllama limits the internal microbatch as context grows.
     const scratchMiB = { 8: 810, 16: 705, 32: 653, 64: 626, 128: 613 };
@@ -180,51 +178,84 @@ export function browserWeights(id, vision, variant) {
 
 // The output budget includes reasoning. Keep room for input on smaller windows.
 export const maxBrowserOutput = 65536;
-export function browserOutputLimit(contextK, thinking, override = 0) {
+export function browserOutputLimit(contextK, thinking, override = 0, model = miniId) {
   if (Number.isInteger(override) && override >= 64 && override <= maxBrowserOutput && override < contextK * 1024)
     return override;
+  const output = browserModels[model]?.defaultOutput;
+  if (output && output < contextK * 1024) return output;
   if (contextK === 8) return 2048;
   return thinking && contextK >= 32 ? 16384 : miniDefaults.miniMaxTokens;
 }
 
 // Keep optional history out of saved messages, exports, summaries and other providers.
 const reasoningByReply = new WeakMap();
-export function rememberReasoning(entry, model, text) {
-  if (entry?.role === "assistant" && typeof text === "string" && text)
-    reasoningByReply.set(entry, { model, text });
+export function rememberReasoning(entry, model, text, turn) {
+  if (entry?.role !== "assistant") return;
+  const reasoning = typeof text === "string" ? text : "";
+  // Only keep the original text prompt and completed tool exchanges in memory.
+  // Never replay images, interrupted requests or UI actions.
+  const steps = turn?.steps;
+  const keep = steps?.[0]?.role === "user" && typeof steps[0].content === "string" &&
+    steps.slice(1).every(m => !m.image && (m.role === "tool" || m.role === "assistant"));
+  const extra = keep ? steps : [];
+  const bytes = new TextEncoder().encode(reasoning + JSON.stringify(extra)).length;
+  if ((reasoning || keep) && bytes <= 1024 * 1024)
+    reasoningByReply.set(entry, { model, reasoning, steps: extra, scope: turn?.scope, bytes });
 }
 
-export function withReasoning(history, model, budget, entries = history) {
+export function withReasoning(history, model, budget, entries = history, scope) {
   const result = history.slice();
-  const encoder = new TextEncoder();
   for (let i = result.length - 1; i >= 0; i--) {
     const saved = reasoningByReply.get(entries[i]);
-    if (!saved || saved.model !== model || result[i].role !== "assistant") continue;
-    budget -= encoder.encode(saved.text).length;
+    if (!saved || saved.model !== model || result[i].role !== "assistant" || (saved.scope && saved.scope !== scope)) continue;
+    budget -= saved.bytes;
     if (budget < 0) break;
-    result[i] = { ...result[i], reasoning_content: saved.text };
+    if (saved.reasoning) result[i] = { ...result[i], reasoning_content: saved.reasoning };
+    if (saved.steps.length && result[i - 1]?.role === "user") {
+      result.splice(i - 1, 1, ...saved.steps);
+      i--;
+    }
   }
   return result;
 }
 
 function thinkingHistory(model, mode) {
   if (["off", "tools", "full"].includes(mode)) return mode;
-  return [miniId, iq3, tarkh, nanbeige, inkling].includes(model) ? "full" : "tools";
+  return [miniId, iq3, nanbeige, inkling, qwen, qwenQ1].includes(model) ? "full" : "tools";
+}
+
+export const budgetPresets = [4096, 8192, 16384, 32768, 49152];
+
+function normalizeBudget(value) {
+  const tokens = Number(value);
+  return Number.isInteger(tokens) && tokens > 0 && tokens < maxBrowserOutput ? tokens : 0;
+}
+
+// Leave room for closing tags and the answer, even for shorter summary requests.
+export function reasoningBudget(value, limit) {
+  if (!Number.isSafeInteger(limit) || limit < 2) return 0;
+  const reserve = Math.min(1024, Math.ceil(limit / 4));
+  return Math.min(normalizeBudget(value), limit - reserve);
 }
 
 export function browserProfile(id, data) {
+  if (id === oldQwen || id === oldQwen + "-M") id = qwen;
   const miniModel = id === "Inkling-2-Mini-GSQ-RCO-Q2_K_XL" ? inkling : Object.hasOwn(browserModels, id) ? id : miniId;
   const entry = browserModels[miniModel];
   const thinking = data?.miniThinking;
   const interval = data?.miniStreamSeconds;
   const miniStreamSeconds = ["0", "1", "3", "5"].includes(String(interval)) ? Number(interval) : miniDefaults.miniStreamSeconds;
-  const miniContextK = [8, 16, 32, 64, 128, entry.maxContextK ?? 128].includes(+data?.miniContextK)
+  // Upgrade the old automatic Qwen profile once. Keep later manual choices, including Auto.
+  const migrateQwen = (miniModel === qwen || miniModel === qwenQ1) && !data?.miniQwenLimits &&
+    data?.miniMaxTokens === 16384 && data.miniOutputOverride === 0;
+  const miniContextK = migrateQwen && data.miniContextK === 64 ? entry.defaultContextK :
+    [8, 16, 32, 64, 128, entry.maxContextK ?? 128].includes(+data?.miniContextK)
     ? +data.miniContextK : entry.defaultContextK ?? miniDefaults.miniContextK;
   const enabled = thinking == null ? !!entry.thinking : String(thinking) === "true";
   const miniEffort = entry.efforts
-    ? (entry.efforts.includes(data?.miniEffort) ? data.miniEffort : enabled ? entry.effort : "none")
+    ? (entry.efforts.includes(data?.miniEffort) ? data.miniEffort : enabled ? entry.effort : (entry.effortOff ?? "none"))
     : "";
-  const miniThinking = entry.efforts ? miniEffort !== "none" : enabled;
+  const miniThinking = entry.efforts ? miniEffort !== (entry.effortOff ?? "none") : enabled;
   // Older profiles only stored the effective limit. Migrate the former defaults to auto.
   const legacy = +data?.miniMaxTokens;
   const previousDefault = miniContextK === 8 ? 2048 : miniDefaults.miniMaxTokens;
@@ -232,19 +263,24 @@ export function browserProfile(id, data) {
   const miniOutputOverride = Number.isInteger(preferred) && preferred >= 64 && preferred <= maxBrowserOutput ? preferred : 0;
   return {
     miniModel, miniContextK,
+    miniRuntime: runtimeProfile(data?.miniRuntime),
     miniKVCache: cacheChoice(data?.miniKVCache),
     miniStreamSeconds,
+    ...((miniModel === qwen || miniModel === qwenQ1) && { miniQwenLimits: true }),
+    miniBudget: normalizeBudget(migrateQwen && !data.miniBudget ? entry.defaultBudget : data?.miniBudget ?? entry.defaultBudget),
     miniPreserve: thinkingHistory(miniModel, data?.miniPreserve),
     miniThinking, miniEffort, miniOutputOverride,
     miniVision: !!entry.projector && String(data?.miniVision ?? entry.defaultVision ?? miniDefaults.miniVision) === "true",
     miniProjector: entry.alternateProjector && data?.miniProjector === "BF16" ? "BF16" : miniDefaults.miniProjector,
     miniCacheLocal: String(data?.miniCacheLocal) === "true",
     miniSource: data?.miniSource === "file" ? "file" : miniDefaults.miniSource,
-    miniMaxTokens: browserOutputLimit(miniContextK, miniThinking, miniOutputOverride),
+    miniMaxTokens: browserOutputLimit(miniContextK, miniThinking, miniOutputOverride, miniModel),
   };
 }
 
 export function browserProfiles(saved) {
+  const legacy = saved?.[oldQwen] ?? saved?.[oldQwen + "-M"];
+  if (legacy && !saved[qwen]) saved = { ...saved, [qwen]: legacy };
   return Object.fromEntries(Object.keys(browserModels).filter(id => saved?.[id])
     .map(id => [id, browserProfile(id, saved[id])]));
 }
@@ -287,7 +323,8 @@ function contentPart(part) {
   return { type: "image", data: Uint8Array.from(bytes, c => c.charCodeAt(0)).buffer };
 }
 
-export function miniRequest({ messages, tools, max_tokens }, model = miniId, vision = false, thinking = !!browserModels[model].thinking, effort = browserModels[model].effort, preserve) {
+export function miniRequest({ messages, tools, max_tokens, miniBudget, overrides, seed }, model = miniId, vision = false, thinking = !!browserModels[model].thinking, effort = browserModels[model].effort, preserve) {
+  const budget = thinking && reasoningBudget(miniBudget, max_tokens);
   const history = thinking ? thinkingHistory(model, preserve) : "off";
   // A captured chart/page is delivered as an extra user message in the same tool loop.
   const lastUser = messages.findLastIndex((m, i) => m.role === "user" &&
@@ -308,21 +345,33 @@ export function miniRequest({ messages, tools, max_tokens }, model = miniId, vis
     })),
     ...(tools?.length && { tools }),
     max_tokens,
+    ...(budget && { reasoning_budget_tokens: budget }),
     stream: false,
     // Within a tool loop the next prompt repeats the tool schemas and the chart snapshot.
     cache_prompt: true,
     chat_template_kwargs: {
       enable_thinking: thinking,
       ...(history !== "off" && { preserve_thinking: true }),
-      ...(browserModels[model].efforts && { reasoning_effort: thinking ? effort : "none" }),
+      ...(browserModels[model].efforts && { reasoning_effort: thinking ? effort : (browserModels[model].effortOff ?? "none") }),
       ...(model === nanbeige && { tool_call_format: "xml" }),
     },
     ...sampling(model, thinking, !!tools?.length),
+    ...overrides,
+    ...(Number.isInteger(seed) && seed >= 0 && seed <= 2147483647 && { seed }),
   };
 }
 
-function sampling(model, thinking, tools) {
-  if (model === inkling || model === neutrino || model === qwen) return {};
+export function sampling(model, thinking, tools) {
+  if (model === inkling) return { temperature: 1, top_p: 1, top_k: 0, min_p: 0 };
+  if (model === neutrino) return { temperature: 0.6, top_p: 0.95, repeat_penalty: 1 };
+  if (model === qwen || model === qwenQ1) return {
+    temperature: thinking ? 1 : 0.7,
+    top_p: thinking ? 0.95 : 0.8,
+    top_k: 20,
+    min_p: 0,
+    presence_penalty: thinking ? 0 : 1.5,
+    repeat_penalty: 1,
+  };
   if (model === nanbeige) return { temperature: tools ? 1 : 0.6, top_p: 0.95 };
   if (model === gemma || model === e2b) return { temperature: 1, top_p: 0.95, top_k: 64 };
   return thinking

@@ -1,4 +1,6 @@
-import { renderStats } from "./api-stats.js";
+import { idleTimer } from "./runtime-settings.js";
+import { samplingEditor } from "./sampling.js";
+import { renderStats, streamContext } from "./api-stats.js";
 import { thinkingView, thinkingCard } from "./thinking.js";
 import { grant } from "../../browser/pages.js";
 /**
@@ -7,7 +9,7 @@ import { grant } from "../../browser/pages.js";
  * UI flow adapted from GoogleChromeLabs/webmcp-extension/extension/sidepanel/App.tsx.
  * Reworked for native DOM, a local model and scoped approvals.
  */
-import { rememberReasoning, activeModel, browserModels, browserProfile, browserProfiles, miniDefaults } from "./minicpm-model.js";
+import { sampling, rememberReasoning, activeModel, browserModels, browserProfile, browserProfiles, miniDefaults } from "./minicpm-model.js";
 import { attachMini, miniFields, miniHints } from "./minicpm.js";
 import { chatGPTFields, attachChatGPT } from "./chatgpt.js";
 import {
@@ -1023,7 +1025,9 @@ function buildPanel(root, tr) {
       '<small id="aiPlan" hidden>' + tr("Using ChatGPT plan", "План ChatGPT") +
       ' · <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">' +
       tr("Manage usage", "Управление лимитами") + '</a></small>' +
-      '<div class="ai-memory"><div class="ai-counts"><small id="aiUsage"></small><small id="aiGpuStats" hidden></small><small id="aiCallCount" hidden></small></div><progress id="aiMeter" max="100" value="0" aria-label="' +
+      '<div class="ai-memory"><div class="ai-counts"><small id="aiUsage"></small><small id="aiGpuStats" hidden></small><small id="aiCallCount" hidden></small>' +
+      '<button type="button" class="btn small" id="aiEject" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 3 2 15h20zM2 18h20v3H2z"/></svg></button>' +
+      '</div><progress id="aiMeter" max="100" value="0" aria-label="' +
       tr("Context usage", "Заполнение контекста") +
       '"></progress></div><div class="ai-status">' +
       '<span id="aiActivity" aria-hidden="true" hidden></span>' +
@@ -1217,6 +1221,7 @@ export function assistantPanel(app, api, restored) {
     return profile;
   }
   let config = {
+    samplingProfiles: {},
     provider: "local",
     base: localBase,
     connection: "auto",
@@ -1311,7 +1316,7 @@ export function assistantPanel(app, api, restored) {
   function applyFields(values) {
     // Cached settings modules can expose options absent from this version of the form.
     for (const [key, value] of Object.entries(values)) {
-      if (key === "chatgpt") continue;
+      if (key === "chatgpt" || key === "miniRuntime" || key === "samplingProfiles") continue;
       const field = controls.namedItem(key);
       if (field) field.value = value;
       else console.warn("AI settings field unavailable:", key);
@@ -1321,13 +1326,33 @@ export function assistantPanel(app, api, restored) {
   showRoute();
   config.rolePrompts = savedPrompts;
   const mini = attachMini(q, controls, miniProfiles);
+  const sampler = samplingEditor(q("Sampling"), tr, () => ({
+    provider: controls.provider.value, protocol: controls.protocol.value,
+    model: mini.selected() ? controls.miniModel.value : controls.model.value,
+    thinking: controls.miniThinking.value === "true",
+  }), sampling);
+  sampler.open(config.samplingProfiles);
+  const eject = q("Eject");
+  const idle = idleTimer(() => {
+    if (!busy && !mini.loading() && mini.ready()) eject.onclick();
+  });
+  eject.onclick = () => {
+    if (busy || !mini.ready()) return;
+    mini.unload();
+    mini.refresh();
+    update();
+    setStatus(q("State"), () => tr("WebGPU model unloaded", "Модель WebGPU выгружена"));
+  };
   let statsModel;
   const statsKey = () => JSON.stringify([config.provider, config.protocol, config.base, config.model]);
-  function sendApi(options, body, signal, receive, activity) {
+  function sendApi(options, body, signal, receive, activity, onSample) {
     statsModel = statsKey();
     const row = q("GpuStats");
     renderStats(row, {});
-    return request(options, body, signal, receive, activity, stats => renderStats(row, stats));
+    return request(options, body, signal, receive, activity, stats => {
+      renderStats(row, stats);
+      onSample?.(stats);
+    });
   }
   const chatGPT = attachChatGPT(q, controls, resetTest, () => {
     q("Plan").hidden = config.provider !== "chatgpt" || !chatGPT.connected();
@@ -1352,6 +1377,7 @@ export function assistantPanel(app, api, restored) {
       drafts.set(selectedProvider, old);
     }
     selectedProvider = controls.provider.value;
+    queueMicrotask(() => sampler.refresh());
     if (mini.selected()) {
       controls.key.value = "";
       refreshProvider({});
@@ -1630,6 +1656,7 @@ export function assistantPanel(app, api, restored) {
         chatGPT.refresh();
         chatModel.refresh();
       }
+      sampler.refresh();
       promptEditor.open(mode.value);
       updateGroups();
     }
@@ -1654,15 +1681,16 @@ export function assistantPanel(app, api, restored) {
   function contextLabel() {
     return config.provider === "chatgpt" ? tokenCount(contextCapacity(config)) : config.contextK + "k";
   }
+  let liveContext;
   function updateMeter() {
-    const { used, percent, estimated } = contextStats(conversation, config);
+    const { used, percent, estimated } = liveContext ?? contextStats(conversation, config);
     q("Usage").textContent =
       (estimated && used ? "≈ " : "") +
       used.toLocaleString(document.documentElement.lang) +
       " / " +
       contextLabel() +
       " · " +
-      Math.floor(percent) +
+      percent.toLocaleString(document.documentElement.lang, { maximumFractionDigits: 1 }) +
       "%";
     q("Meter").value = Math.min(100, percent);
     q("Meter").classList.toggle("ai-full", percent >= config.compactPercent);
@@ -1780,6 +1808,11 @@ export function assistantPanel(app, api, restored) {
     updateToolCount();
     q("Hint").textContent = hints[mode.selectedIndex];
     const unloaded = config.protocol === "minicpm" && !mini.ready();
+    eject.hidden = config.protocol !== "minicpm" || !mini.ready();
+    eject.disabled = !!busy;
+    idle(!busy && !eject.hidden ? config.miniRuntime?.idle : 0);
+    eject.title = tr("Unload WebGPU model from memory", "Выгрузить модель WebGPU из памяти");
+    eject.setAttribute("aria-label", eject.title);
     if (config.protocol === "minicpm") statsModel = null;
     if (unloaded || (config.protocol !== "minicpm" && statsModel !== statsKey())) q("GpuStats").hidden = true;
     q("Intro").textContent = unloaded
@@ -2171,6 +2204,8 @@ export function assistantPanel(app, api, restored) {
     }
     return activeModel({
       ...data,
+      miniRuntime: mini.selected() ? mini.runtime() : config.miniRuntime,
+      samplingProfiles: sampler.read(),
       ...readWebSettings(data),
       ...guardSettings(data),
       rolePrompts: promptEditor.read(),
@@ -2224,6 +2259,7 @@ export function assistantPanel(app, api, restored) {
       modelPicker.setModels(ids, unchanged && document.activeElement === q("Test"),
         new Map(models.filter(m => m.slug && m.display_name).map(m => [m.slug, m.display_name])));
       updateGroups();
+      sampler.refresh();
       const count = ids.length;
       setStatus(q("Status"), () => tr("Models: ", "Моделей: ") + count + (route.local ? " · Proxy" : " · Direct"));
     } catch (e) {
@@ -2244,6 +2280,7 @@ export function assistantPanel(app, api, restored) {
     // Reveal the first invalid field before invoking the browser's validation UI.
     const invalid = form.querySelector("input:invalid, select:invalid");
     if (invalid) {
+      invalid.closest(".ai-section").open = true;
       invalid.closest("details").open = true;
       invalid.focus();
       invalid.reportValidity();
@@ -2251,7 +2288,7 @@ export function assistantPanel(app, api, restored) {
     }
     try {
       const next = read();
-      if (mini.selected()) await mini.load();
+      if (mini.selected()) { idle(0); await mini.load(); }
       else {
         modelRoute(next, null);
         if (chatGPT.selected() && (!chatGPT.connected() || !next.model))
@@ -2306,7 +2343,7 @@ export function assistantPanel(app, api, restored) {
       update();
     } catch (e) {
       controls.base.closest("details").open = true;
-      if (mini.selected()) return mini.error(e);
+      if (mini.selected()) { update(); return mini.error(e); }
       controls.base.focus();
       q("Status").textContent = e.message;
     }
@@ -2448,6 +2485,7 @@ export function assistantPanel(app, api, restored) {
     updateMeter();
   }
   function finish(chart) {
+    liveContext = null;
     sessions.record(transcript.entries, conversation, chart);
     busy = null;
     q("State").textContent = "";
@@ -2549,7 +2587,7 @@ export function assistantPanel(app, api, restored) {
       const gpu = config.protocol === "minicpm";
       const entry = browserModels[config.miniModel];
       const choice = gpu && entry.efforts && level === "on" ? entry.effort
-        : gpu && entry.efforts && level === "off" ? "none" : level;
+        : gpu && entry.efforts && level === "off" ? (entry.effortOff ?? "none") : level;
       if (extra || !(gpu ? gpuLevels().includes(choice) : level === "server" || allowedReasoning(config).includes(level))) {
         state.textContent = tr("Choose a level with /reasoning", "Выберите уровень через /reasoning");
         return;
@@ -2711,11 +2749,31 @@ export function assistantPanel(app, api, restored) {
       if (!retry) setPrompt("");
       appendMessage("user", text);
       const turn = [...conversation.history, { role: "user", content: text }];
-      let usage = 0, reasoning;
+      let usage = 0, reasoning, replayTurn;
       const reply = await runAgent({
-        onReasoning: text => { reasoning = text; },
+        onReasoning: (text, saved) => { reasoning = text; replayTurn = saved; },
         config: { ...config, mode: mode.value },
-        send: config.protocol === "minicpm" ? mini.send : sendApi,
+        send(options, body, signal, receive, activity) {
+          const send = config.protocol === "minicpm" ? mini.send : sendApi;
+          // Recalculate the prompt once per tool round or retry, excluding image bytes.
+          let images = 0;
+          const content = JSON.stringify([body.system, body.messages, body.tools], (key, value) => {
+            if (value?.type === "image" || value?.type === "image_url") {
+              images++;
+              return "[image]";
+            }
+            return value;
+          });
+          const input = contextStats({ history: [{ content }] }, config);
+          input.used += images * 1024;
+          const sample = stats => {
+            if (signal.aborted) return;
+            liveContext = streamContext(input, stats);
+            updateMeter();
+          };
+          sample({});
+          return send(options, body, signal, receive, activity, sample);
+        },
         history: turn,
         recoveredResults: recovery?.results,
         previousRoute: lastRoute,
@@ -2743,7 +2801,7 @@ export function assistantPanel(app, api, restored) {
       clearTimeout(paint);
       pending = "";
       const full = [...turn, { role: "assistant", content: reply }];
-      if (reasoning) rememberReasoning(full.at(-1), config.model, reasoning);
+      if (reasoning || replayTurn) rememberReasoning(full.at(-1), config.model, reasoning, replayTurn);
       conversation = {
         summary: conversation.summary,
         usage,
@@ -2769,6 +2827,7 @@ export function assistantPanel(app, api, restored) {
       }
     } catch (e) {
       preview(null);
+      if (e.partialAnswer) appendMessage("notice", tr("Partial answer", "Неполный ответ") + "\n\n" + e.partialAnswer);
       if (config.provider === "chatgpt" && !busy.signal.aborted) chatGPT.check();
       appendMessage("error", busy.signal.aborted ? tr("Stopped", "Остановлено") : e.message);
       if (!retry) setPrompt(text);
@@ -2786,6 +2845,7 @@ export function assistantPanel(app, api, restored) {
     },
     translate() {
       translateLabels();
+      sampler.refresh(true);
       sessions.render();
       translateModes();
       translateCopies(stream);

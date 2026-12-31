@@ -2488,7 +2488,6 @@ test("WebGPU KV memory estimates account for the context and sliding windows", a
   const { kvCacheMiB, miniId } = await import("../public/js/ai/minicpm-model.js");
   const nan = "Nanbeige4.3-3B-Q6_K", gemma = "gemma-4-E4B-it-Q4_K_M", neo = "neutrino-2-packed";
   assert.equal(kvCacheMiB(miniId, 64, "auto"), 952);
-  assert.equal(kvCacheMiB("MiniCPM5-15B-A2.5B-Tarkh-v2", 128, "q4_0"), 1008);
   assert.equal(kvCacheMiB(nan, 64), 3168);
   assert.equal(kvCacheMiB(nan, 64, "q8_0"), 5984);
   assert.equal(kvCacheMiB(nan, 128, "f16"), 22528);
@@ -2503,13 +2502,13 @@ test("WebGPU KV memory estimates account for the context and sliding windows", a
 test("WebGPU VRAM includes weights, working buffers, KV cache and optional vision", async () => {
   const { browserModels, estimatedVramMiB, miniId } = await import("../public/js/ai/minicpm-model.js");
   const neo = "neutrino-2-packed", gemma = "gemma-4-E4B-it-Q4_K_M";
-  // Observed GPU memory in MiB after warmup in Chrome, with vision disabled.
+  // Reference GPU memory in MiB after warmup in Chrome, with vision disabled.
   const observed64k = {
     [miniId]: 10508,
     "Inkling-2-Mini-GSQ-RCO-IQ2_S": 10390,
-    "Qwen4-35B-A3B-Tarkh-v2": 10645,
+    "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q2_MSE": 14251,
+    "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q1": 14251,
     "MiniCPM5-15B-A2.5B-MIX-IQ3_XS": 7624,
-    "MiniCPM5-15B-A2.5B-Tarkh-v2": 5668,
     [gemma]: 4365,
     "gemma-4-E2B-it-Q4_K_M": 2105,
     [neo]: 7869,
@@ -2543,12 +2542,10 @@ test("WebGPU catalog keeps model-specific limits, sampling and tool templates", 
     "gemma-4-E4B-it-Q4_K_M": 4977171584,
     "gemma-4-E2B-it-Q4_K_M": 3106738272,
     "neutrino-2-packed": 5230669216,
-    "MiniCPM5-15B-A2.5B-Tarkh-v2": 4342055296,
   };
   const cacheTypes = {
     "MiniCPM5-15B-A2.5B-MIX-Q4_K_M": "q8_0",
     "MiniCPM5-15B-A2.5B-MIX-IQ3_XS": "q8_0",
-    "MiniCPM5-15B-A2.5B-Tarkh-v2": "q8_0",
     "Nanbeige4.3-3B-Q6_K": "q4_0",
     "neutrino-2-packed": "q8_0",
   };
@@ -2590,7 +2587,7 @@ test("WebGPU catalog keeps model-specific limits, sampling and tool templates", 
         const req = miniRequest({ messages: [] }, miniModel, true, profile.miniThinking, profile.miniEffort);
         assert.deepEqual(req.chat_template_kwargs, { enable_thinking: level !== "none", ...(level !== "none" && { preserve_thinking: true }), reasoning_effort: level });
       }
-      assert.equal(body.temperature, undefined);
+      assert.deepEqual([body.temperature, body.top_p, body.repeat_penalty], [0.6, 0.95, 1]);
     }
     if (miniModel.startsWith("gemma"))
       assert.deepEqual([body.temperature, body.top_p, body.top_k], [1, 0.95, 64]);
@@ -3133,7 +3130,7 @@ test("WebGPU reports live timings with existing thought and text batches, then u
       for (const ms of [100, 3000, 6000, 6500]) {
         time = ms;
         onData({
-          choices: [{ delta: ms <= 3000 ? { reasoning_content: "a" } : { content: "b" },
+          choices: [{ delta: ms <= 3000 ? { reasoning_content: "a" } : { content: "bb" },
             finish_reason: ms === 6500 ? "stop" : null }],
           timings: { prompt_n: 25, cache_n: 75, prompt_ms: 100, predicted_per_second: ms / 100 },
         });
@@ -3146,6 +3143,9 @@ test("WebGPU reports live timings with existing thought and text batches, then u
   }));
   assert.equal(batches.length, 3);
   assert.equal(batches[0].thinking, "aa");
+  assert.equal(batches[0].stats.estimatedTokens, true);
+  assert.equal(batches[0].stats.output, 1);
+  assert.equal(batches[1].stats.output, 2);
   assert.equal(batches[0].stats.pp, 250);
   assert.equal(batches[0].stats.cache, 75);
   assert.equal(batches[0].stats.tg, 30);
@@ -3354,18 +3354,73 @@ test("AI normalizes only web result sizes before approval and keeps WebMCP stric
   assert.equal(seen.length, 10);
 });
 
-test("Qwen4 v2 always loads PLE, only adds BF16 for Vision and supports up to 256k", async () => {
+test("Qwen4 WebGPU uses the model card sampling parameters with and without thinking", async () => {
+  const { miniRequest } = await import("../public/js/ai/minicpm-model.js");
+  const model = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q2_MSE";
+  for (const tools of [undefined, [{}]]) {
+    for (const thinking of [true, false]) {
+      const body = miniRequest({ messages: [], tools, max_tokens: 65536, miniBudget: 8192 }, model, false, thinking);
+      assert.deepEqual(
+        [body.temperature, body.top_p, body.top_k, body.min_p, body.presence_penalty, body.repeat_penalty],
+        thinking ? [1, 0.95, 20, 0, 0, 1] : [0.7, 0.8, 20, 0, 1.5, 1],
+      );
+      assert.equal(body.reasoning_budget_tokens, thinking ? 8192 : undefined);
+      assert.equal(body.max_tokens, 65536);
+    }
+  }
+});
+
+test("Qwen4 reasoning levels select the template effort and matching sampling mode", async () => {
+  const { browserModels, browserProfile, miniRequest } = await import("../public/js/ai/minicpm-model.js");
+  for (const variant of ["Q1", "Q2_MSE"]) {
+    const id = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_" + variant;
+    assert.deepEqual(browserModels[id].efforts, ["off", "low", "high", "xhigh"]);
+    assert.equal(browserProfile(id).miniEffort, "high");
+    assert.equal(browserProfile(id, { miniThinking: false }).miniEffort, "off");
+    for (const level of browserModels[id].efforts) {
+      const p = browserProfile(id, { miniEffort: level });
+      const req = miniRequest({ messages: [], max_tokens: p.miniMaxTokens, miniBudget: p.miniBudget },
+        id, false, p.miniThinking, p.miniEffort, p.miniPreserve);
+      assert.equal(req.chat_template_kwargs.reasoning_effort, level);
+      assert.equal(req.chat_template_kwargs.enable_thinking, level !== "off");
+      assert.equal(req.temperature, level === "off" ? 0.7 : 1);
+      assert.equal(req.reasoning_budget_tokens, level === "off" ? undefined : 8192);
+    }
+  }
+});
+
+test("Qwen4 GGUF always loads PLE, only adds BF16 for Vision and supports up to 256k", async () => {
   const { browserProfile, browserWeights, browserKVCache, kvCacheMiB } = await import("../public/js/ai/minicpm-model.js");
-  const id = "Qwen4-35B-A3B-Tarkh-v2";
+  const id = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q2_MSE";
   const [main, ple, projector] = browserWeights(id, true);
   assert.deepEqual(browserWeights(id, false), [main, ple]);
-  assert.ok(main.url.endsWith("/" + id + ".tarkh"));
-  assert.equal(main.size, 9438519104);
-  assert.ok(ple.url.endsWith("/qwen4_ple.tarkh"));
-  assert.ok(projector.url.endsWith("/mmproj-BF16.gguf"));
+  assert.ok(main.url.endsWith("/Q2-MSE/" + id + "-00001-of-00002.gguf"));
+  assert.equal(main.size, 13386391840);
+  assert.ok(ple.url.endsWith("/" + id + "-00002-of-00002.gguf"));
+  assert.equal(ple.size, 5760129216);
+  assert.equal(browserProfile(id).miniPreserve, "full");
+  const q1 = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q1";
+  const [first, second] = browserWeights(q1, false);
+  assert.ok(first.url.endsWith("/Q1_0/" + q1 + "-00001-of-00002.gguf"));
+  assert.ok(second.url.endsWith("/" + q1 + "-00002-of-00002.gguf"));
+  assert.equal(second.size, 2880064704);
+  assert.equal(first.threads, 6);
+  assert.equal(browserProfile(q1).miniPreserve, "full");
+  assert.ok(projector.url.endsWith("/mmproj-Qwen4-35B-A3B-BF16.gguf"));
   assert.equal(browserKVCache(id, "auto"), "q8_0");
   for (const miniContextK of [128, 256]) assert.equal(browserProfile(id, {miniContextK}).miniContextK, miniContextK);
-  assert.equal(browserProfile(id, {miniContextK:512}).miniContextK, 64);
+  assert.equal(browserProfile(id, {miniContextK:512}).miniContextK, 128);
+  const defaults = browserProfile(id);
+  assert.equal(defaults.miniBudget, 8192);
+  assert.equal(defaults.miniMaxTokens, 65536);
+  const previous = { miniContextK: 64, miniBudget: 0, miniOutputOverride: 0, miniMaxTokens: 16384 };
+  assert.deepEqual(browserProfile(id, previous), defaults);
+  const small = browserProfile(id, { ...defaults, miniContextK: 64, miniBudget: 0 });
+  assert.equal(small.miniMaxTokens, 16384);
+  assert.deepEqual(browserProfile(id, small), small);
+  const manual = browserProfile(id, { ...previous, miniOutputOverride: 4096, miniBudget: 1024 });
+  assert.equal(manual.miniMaxTokens, 4096);
+  assert.equal(manual.miniBudget, 1024);
   assert.deepEqual(["f16","q8_0","q4_0"].map(k => kvCacheMiB(id, 256, k)), [6400,3400,1800]);
 });
 
@@ -3374,7 +3429,11 @@ test("Removed WebGPU profiles fall back to the default model", async () => {
   const xl = "Inkling-2-Mini-GSQ-RCO-Q2_K_XL";
   assert.ok(!Object.hasOwn(browserModels, xl));
   assert.equal(activeModel({ provider: "browser", miniModel: xl }).model, "Inkling-2-Mini-GSQ-RCO-IQ2_S");
-  for (const retired of ["Qwen4-35B-A3B-Tarkh-v2-M", "MiniCPM5-15B-A2.5B-Tarkh-v2-L"]) {
+  for (const old of ["Qwen4-35B-A3B-Tarkh-v2", "Qwen4-35B-A3B-Tarkh-v2-M"]) {
+    assert.ok(!Object.hasOwn(browserModels, old));
+    assert.equal(activeModel({provider: "browser", miniModel: old}).model, "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q2_MSE");
+  }
+  for (const retired of ["MiniCPM5-15B-A2.5B-Tarkh-v2", "MiniCPM5-15B-A2.5B-Tarkh-v2-L"]) {
     assert.ok(!Object.hasOwn(browserModels, retired));
     assert.deepEqual(browserProfiles({ [retired]: { miniContextK: 256 } }), {});
     const config = activeModel({ provider: "browser", miniModel: retired, miniContextK: 256 });
@@ -3411,7 +3470,7 @@ test("WebGPU preserves reasoning only within the selected scope and model", asyn
   assert.deepEqual(fields(miniRequest({ messages }, nan, false, false)), ["", "", "", ""]);
   for (const miniPreserve of ["off", "tools"])
     assert.equal(browserProfile(nan, { miniPreserve }).miniPreserve, miniPreserve);
-  for (const variant of ["MIX-Q4_K_M", "MIX-IQ3_XS", "Tarkh-v2"]) {
+  for (const variant of ["MIX-Q4_K_M", "MIX-IQ3_XS"]) {
     const id = "MiniCPM5-15B-A2.5B-" + variant;
     assert.equal(browserProfile(id).miniPreserve, "full");
     assert.equal(browserProfile(id).miniThinking, true);
@@ -3438,7 +3497,7 @@ test("WebGPU preserves reasoning only within the selected scope and model", asyn
 
 test("Full browser reasoning stays scoped to the current model and does not change stored history", async () => {
   const { activeModel, rememberReasoning } = await import("../public/js/ai/minicpm-model.js");
-  const miniModel = "Qwen4-35B-A3B-Tarkh-v2";
+  const miniModel = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q2_MSE";
   const { tools } = fixture();
   const reply = { role: "assistant", content: "answer" };
   rememberReasoning(reply, miniModel, "saved");
@@ -3462,6 +3521,8 @@ test("Inkling IQ2_S defaults to 128K with 512 batches, quantized KV and an optio
   const { browserModels, browserProfile, browserWeights, browserKVCache, kvCacheMiB, miniRequest } =
     await import("../public/js/ai/minicpm-model.js");
   const id = "Inkling-2-Mini-GSQ-RCO-IQ2_S";
+  const sample = miniRequest({ messages: [] }, id);
+  assert.deepEqual([sample.temperature, sample.top_p, sample.top_k, sample.min_p], [1, 1, 0, 0]);
   const entry = browserModels[id];
   assert.deepEqual([entry.batch, entry.ubatch], [512, 512]);
   assert.equal(browserKVCache(id, "auto"), "q8_0");
@@ -3488,4 +3549,183 @@ test("Inkling IQ2_S defaults to 128K with 512 batches, quantized KV and an optio
   assert.ok(file.url.endsWith("/" + id + ".gguf"));
   assert.ok(projector.url.endsWith("/mmproj-Inkling-2-Mini-BF16.gguf"));
   assert.deepEqual([file.size, projector.size], [8975863424, 641806176]);
+});
+
+test("live context counts reasoning once, then switches to cumulative model counts", async () => {
+  const { streamContext } = await import("../public/js/ai/api-stats.js");
+  const input = { used: 300, capacity: 1000 };
+  const approx = streamContext(input, { output: 45, estimatedTokens: true });
+  assert.equal(approx.used, 345);
+  assert.equal(approx.estimated, true);
+  assert.deepEqual(streamContext(input, { total: 250, output: 100 }),
+    { used: 350, capacity: 1000, percent: 35, estimated: false });
+  assert.equal(streamContext(input, { total: 250, steps: 199 }).used, 450);
+  assert.equal(streamContext(input, { output: 10 }).used, 310);
+  assert.equal(input.used, 300);
+});
+
+test("WebGPU reasoning budget is optional, per model and bounded by each request", async () => {
+  const { browserProfile, miniId, miniRequest, reasoningBudget } = await import("../public/js/ai/minicpm-model.js");
+  assert.equal(browserProfile(miniId).miniBudget, 0);
+  assert.equal(browserProfile(miniId, { miniBudget: "1234" }).miniBudget, 1234);
+  assert.equal(browserProfile(miniId, { miniBudget: -2 }).miniBudget, 0);
+  const request = (miniBudget, thinking = true, max_tokens = 16384) =>
+    miniRequest({ messages: [], miniBudget, max_tokens }, miniId, false, thinking);
+  assert.equal(request(8192).reasoning_budget_tokens, 8192);
+  assert.equal(request(49152).reasoning_budget_tokens, 15360);
+  assert.equal(request(49152, true, 65536).reasoning_budget_tokens, 49152);
+  assert.equal(reasoningBudget(4096, 2048), 1536);
+  assert.ok(!("reasoning_budget_tokens" in request(8192, false)));
+  assert.ok(!("reasoning_budget_tokens" in request(0)));
+  assert.ok(!("miniBudget" in request(8192)));
+});
+
+test("sampling overrides isolate providers, thinking modes and model names", async () => {
+  const { samplingProfiles, samplingOverrides } = await import("../public/js/ai/sampling.js");
+  const profiles = samplingProfiles({
+    "local:m": { temperature: 0, top_k: 12, repeat_penalty: 1.1, min_p: 5, key: "ignored" },
+    "on:m": { top_p: 0.3 }, "off:m": { presence_penalty: -1 }, invalid: {},
+  });
+  const cfg = { model: "m", provider: "local", samplingProfiles: profiles };
+  assert.deepEqual(samplingOverrides(cfg), { temperature: 0, top_k: 12, repeat_penalty: 1.1 });
+  assert.deepEqual(samplingOverrides({ ...cfg, protocol: "anthropic" }), { temperature: 0, top_k: 12 });
+  assert.deepEqual(samplingOverrides({ ...cfg, model: "other" }), {});
+  assert.deepEqual(samplingOverrides({ ...cfg, provider: "openai" }), {});
+  cfg.provider = "browser";
+  assert.deepEqual(samplingOverrides(cfg, true), { top_p: 0.3 });
+  assert.deepEqual(samplingOverrides(cfg, false), { presence_penalty: -1 });
+  const { miniRequest } = await import("../public/js/ai/minicpm-model.js");
+  const r = miniRequest({ messages: [], overrides: samplingOverrides(cfg, true) }, "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q2_MSE", false, true);
+  assert.equal(r.top_p, 0.3);
+  assert.equal(r.top_k, 20);
+});
+
+test("local sampling survives backup and only opted-in parameters reach the API", async t => {
+  const { portableAI } = await import("../public/js/terminal-backup.js");
+  const { request } = await import("../public/js/ai/agent.js");
+  const config = portableAI({ provider: "local", model: "m", connection: "direct",
+    base: "http://127.0.0.1:8080/v1", samplingProfiles: { "local:m": { temperature: 0, top_k: 25, min_p: 0.1 } } });
+  t.mock.method(globalThis, "fetch", async (_, init) => Response.json(JSON.parse(init.body)));
+  const send = options => request({ ...config, ...options }, { model: "m" }, new AbortController().signal);
+  assert.deepEqual(await send({}), { model: "m", temperature: 0, top_k: 25, min_p: 0.1 });
+  assert.deepEqual(await send({ protocol: "anthropic" }), { model: "m", temperature: 0, top_k: 25 });
+  assert.deepEqual(await send({ samplingProfiles: {} }), { model: "m" });
+});
+
+test("Only Qwen4 Q1 and Q2-MSE use built-in MTP with two proposals", async () => {
+  const { runtimeOptions } = await import("../public/js/ai/runtime-settings.js");
+  const { browserModels } = await import("../public/js/ai/minicpm-model.js");
+  const enabled = [];
+  for (const [id, model] of Object.entries(browserModels)) {
+    const options = runtimeOptions(null, model, "q8_0");
+    if (options.spec_type) {
+      enabled.push(id);
+      assert.equal(options.spec_type, "draft-mtp");
+      assert.equal(options.spec_draft_n_max, 2);
+      assert.ok(!("spec_draft_model" in options));
+    } else assert.ok(!("spec_draft_n_max" in options));
+  }
+  assert.deepEqual(enabled.sort(), ["Q1", "Q2_MSE"].map(s => "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_" + s));
+});
+
+test("WebGPU load options, quantized KV, seed zero and saved runtime profiles", async () => {
+  const { runtimeOptions, runtimeProfile } = await import("../public/js/ai/runtime-settings.js");
+  const { browserProfile, browserProfiles, miniRequest } = await import("../public/js/ai/minicpm-model.js");
+  const id = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q2_MSE";
+  const entry = { ple: {} };
+  assert.deepEqual(runtimeOptions(null, entry, "q8_0"), { n_batch: 512, n_ubatch: 512, flash_attn: true });
+  const rt = { batch: 256, ubatch: 128, seed: 0, threads: 6, flash: false, idle: 5 };
+  const profile = browserProfile(id, { miniRuntime: rt });
+  assert.deepEqual(browserProfiles({ [id]: profile })[id].miniRuntime, rt);
+  const opts = runtimeOptions(rt, entry, "f16");
+  assert.deepEqual(opts, { n_batch: 256, n_ubatch: 128, n_threads: 6, flash_attn: false });
+  for (const kv of ["q8_0", "q4_0"]) assert.equal(runtimeOptions(rt, entry, kv).flash_attn, true);
+  assert.equal(runtimeOptions({ batch: 64 }, entry, "f16").n_ubatch, 64);
+  assert.deepEqual(runtimeProfile({ batch: -2, threads: 200, seed: -1, idle: 999 }), runtimeProfile());
+  assert.equal(miniRequest({ messages: [], seed: 0 }, id).seed, 0);
+  assert.ok(!("seed" in miniRequest({ messages: [], seed: null }, id)));
+  assert.deepEqual(runtimeOptions({ ...rt, seed: 42, idle: 30 }, entry, "f16"), opts);
+});
+
+test("WebGPU idle timeout does not run during requests or restart on UI refresh", async t => {
+  const { idleTimer } = await import("../public/js/ai/runtime-settings.js");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let calls = 0;
+  const idle = idleTimer(() => calls++);
+  idle(1);
+  t.mock.timers.tick(50000);
+  idle(0);
+  t.mock.timers.tick(120000);
+  assert.equal(calls, 0);
+  idle(1);
+  t.mock.timers.tick(30000);
+  idle(1);
+  t.mock.timers.tick(30000);
+  assert.equal(calls, 1);
+  idle(5);
+  idle(0);
+  t.mock.timers.tick(300000);
+  assert.equal(calls, 1);
+});
+
+test("Qwen4 Full restores completed tool exchanges without executing or serializing them", async () => {
+  const { activeModel, rememberReasoning } = await import("../public/js/ai/minicpm-model.js");
+  const config = activeModel({ provider: "browser", miniModel: "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q1", mode: "analyst" });
+  const { tools } = fixture();
+  const history = [{ role: "user", content: "chart context" }];
+  const common = { config, tools, history, signal: new AbortController().signal };
+  let saved, previous;
+  const content = await runAgent({ ...common, onReasoning: (...args) => { saved = args; },
+    send: async (_, body) => {
+      if (body.messages.at(-1).role === "tool") {
+        previous = body.messages.slice(1);
+        return { choices: [{ message: { content: "done", reasoning_content: "test-final" } }] };
+      }
+      return { choices: [{ message: { content: "", reasoning_content: "test-call", tool_calls: [
+        { id: "unique-id", type: "function", function: { name: "get_chart_context", arguments: "{}" } },
+      ] } }] };
+    },
+  });
+  const reply = { role: "assistant", content };
+  rememberReasoning(reply, config.model, ...saved);
+  history.push(reply, { role: "user", content: "next" });
+  await runAgent({ ...common, send: async (_, body) => {
+    assert.deepEqual(body.messages.slice(1, -2), previous);
+    assert.equal(body.messages.at(-3).tool_call_id, "unique-id");
+    assert.equal(body.messages.at(-2).reasoning_content, "test-final");
+    return { choices: [{ message: { content: "ok" } }] };
+  } });
+  assert.doesNotMatch(JSON.stringify(history), /unique-id|test-final|test-call/);
+});
+
+test("tool compaction preserves a parallel batch and original prompt without replaying earlier calls", async () => {
+  for (const autoCompact of [true, false]) {
+    const { tools } = fixture();
+    let rounds = 0, summaries = 0, executed = 0;
+    const call = id => ({ id, type: "function", function: { name: "get_chart_context", arguments: "{}" } });
+    const answer = await runAgent({
+      config: { ...compactConfig, autoCompact, loopGuard: false },
+      history: [{ role: "user", content: "Check the chart" }],
+      tools: { list: (...args) => tools.list(...args), execute: () => ({ value: ++executed }) },
+      signal: AbortSignal.timeout(2000),
+      send: async (_, body) => {
+        if (!body.tools) {
+          summaries++;
+          assert.match(body.messages.at(-1).content, /first/);
+          assert.doesNotMatch(body.messages.at(-1).content, /secret reasoning/);
+          return summaryReply("First result was 1");
+        }
+        if (++rounds === 1) return { choices: [{message: {tool_calls:[call("first")], reasoning_content:"secret reasoning"}}] };
+        if (rounds === 2) return { usage: {total_tokens:110000}, choices: [{message:{tool_calls:[call("second"),call("third")]}}] };
+        assert.deepEqual(body.messages.slice(-2).map(m => m.tool_call_id), ["second", "third"]);
+        assert.equal(body.messages.at(-3).tool_calls.length, 2);
+        assert.equal(body.messages.some(m => m.content === "First result was 1"), autoCompact);
+        assert.ok(body.messages.some(m => m.content === "Check the chart"));
+        return summaryReply("done");
+      },
+    });
+    assert.equal(answer, "done");
+    assert.equal(executed, 3);
+    assert.equal(summaries, Number(autoCompact));
+  }
 });

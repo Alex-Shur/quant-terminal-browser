@@ -9,6 +9,7 @@ import {
   localURL,
   previewSources,
   moexPassport,
+  excludeMoexAuction,
   checkPassport,
 } from "../../browser/sources.js";
 
@@ -35,6 +36,10 @@ export function sourceSettingsHtml() {
         </div>
         <div class="hint-text" id="passportResult" role="status" aria-live="polite"></div>
       </div>
+      <div class="passport-settings">
+        <label><input id="excludeMoexAuction" type="checkbox"> ${t("Exclude MOEX opening auction candles")}</label>
+        <p class="hint-text">${t("Currencies (CETS), futures (RFUD) and stocks (TQBR). Skip single-price bars just before opening. Daily and longer charts use hourly data and may load more slowly.")}</p>
+      </div>
       ${pagesHtml()}
       <p class="hint-text">${t("Requests go directly to each source unless selected below. Only use a proxy you trust. It can read and change market data.")}</p>
       <label class="field">${t("Proxy URL")}<input class="in" id="proxyUrl" type="url" autocomplete="off" placeholder="https://example.org/proxy?url={url}"></label>
@@ -54,6 +59,8 @@ export function bindSourceSettings(card) {
   const inputs = [...card.querySelectorAll("[data-proxy]")];
   const moex = inputs.find((input) => input.dataset.proxy === "moex");
   const moexRss = inputs.find((input) => input.dataset.proxy === "moexrss");
+  const auction = card.querySelector("#excludeMoexAuction");
+  auction.checked = excludeMoexAuction;
   passport.checked = moexPassport;
   url.value = proxy.address;
   for (const input of inputs) input.checked = proxy.selected.includes(input.dataset.proxy);
@@ -110,8 +117,8 @@ export function bindSourceSettings(card) {
         savePages() ||
         address !== proxy.address ||
         selected.join() !== proxy.selected.join() ||
-        passport.checked !== moexPassport;
-      if (changed) write(proxyKey, { address, selected, moexPassport: passport.checked });
+        auction.checked !== excludeMoexAuction || passport.checked !== moexPassport;
+      if (changed) write(proxyKey, { address, selected, moexPassport: passport.checked, excludeMoexAuction: auction.checked });
       return changed;
     } catch (error) {
       card.querySelector(".proxy-settings").open = true;
