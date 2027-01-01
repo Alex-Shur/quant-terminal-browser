@@ -262,13 +262,16 @@ Show SECID, issuer, weight, maturity, yield and duration. Calculate weighted ave
           `Портфель до 5 лет · доходность до 20%.
 Составь рублёвый портфель с погашениями в течение ближайших пяти лет. Постарайся подобрать по одному выпуску на каждый год, распределив вложения между разными эмитентами. Доходность к погашению каждого выпуска — до 20% годовых. Проверь графики выплат и расчётную доходность.
 Покажи SECID, эмитента, долю, дату погашения, доходность и дюрацию. Рассчитай средневзвешенную доходность и дюрацию. Отметь годы без погашений и риски реинвестирования. Возьми условный бюджет 100 000 ₽. Покажи количество бумаг и остаток денег с учётом НКД. Сохрани результат как новое предложение с понятным названием.`, "bonds"),
-        example("ofz-income", ["search_bonds", "get_bond_cashflow", "save_bond_proposal"],
+        example("ofz-income", ["build_bond_income_portfolio", "get_bonds_cashflow", "save_bond_proposal"],
           `5-year OFZ portfolio · monthly or quarterly coupons.
-Combine OFZ issues so the portfolio receives coupons every month for five years. If this is infeasible, propose a quarterly schedule. Screen by coupon months, then verify actual published dates for each issue through maturity. Exclude principal repayments from coupon income.
+Combine OFZ issues so the portfolio receives coupons every month for five years. If this is infeasible, propose a quarterly schedule. Start with build_bond_income_portfolio, then use get_bonds_cashflow to verify published dates for all selected SECIDs through maturity. Exclude principal repayments from coupon income.
 Show SECIDs, proposed weights and a year-by-month payment calendar. Distinguish periods without coupons from missing data. Use an illustrative budget of 100,000 RUB. Show planned whole units and remaining cash including accrued interest in costs. Save the result as a new named proposal.`,
           `ОФЗ на 5 лет · купоны каждый месяц или квартал.
-Подбери сочетание выпусков ОФЗ, чтобы портфель получал купоны каждый месяц в течение пяти лет. Если это невозможно, предложи вариант с выплатами каждый квартал. Отбери выпуски по месяцам купонов, затем проверь опубликованные даты выплат по каждому выпуску до погашения. Не учитывай возврат номинала как купонный доход.
+Подбери сочетание выпусков ОФЗ, чтобы портфель получал купоны каждый месяц в течение пяти лет. Если это невозможно, предложи вариант с выплатами каждый квартал. Начни с build_bond_income_portfolio. Проверь опубликованные даты выплат до погашения по списку SECID через get_bonds_cashflow. Не учитывай возврат номинала как купонный доход.
 Покажи SECID, предлагаемые доли и календарь выплат по годам и месяцам. Отдельно отметь периоды без купонов и периоды, для которых нет данных. Возьми условный бюджет 100 000 ₽. Покажи количество бумаг и остаток денег с учётом НКД. Сохрани результат как новое предложение с понятным названием.`, "bonds"),
+        example("portfolio-cashflow", ["get_portfolio_cashflow"],
+          "Show my portfolio payment calendar.\nUse get_portfolio_cashflow for all accounts. Show monthly coupons and principal separately by currency. Flag unknown amounts and incomplete schedules.",
+          "Покажи календарь выплат моего портфеля.\nВызови get_portfolio_cashflow для всех счетов. Покажи по месяцам и валютам отдельно купоны и возврат номинала. Отметь неизвестные суммы и неполные данные.", "bonds"),
         example("flows", ["get_bond_info", "get_bond_cashflow", "calculate_bond_yield"],
           "Review OFZ 26238.\nShow the next three payments for SU26238RMFS4 and compare the estimated yield to maturity with ISS.",
           "Разбери ОФЗ 26238.\nПокажи три ближайшие выплаты по SU26238RMFS4 и сравни расчётную доходность к погашению с данными ISS.", "bonds"),

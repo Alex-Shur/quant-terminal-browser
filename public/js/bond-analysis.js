@@ -362,10 +362,16 @@ export async function paymentSchedules(positions, cache, load, signal, progress 
   return errors;
 }
 
+export function paymentPeriod(date, groupBy) {
+  if (groupBy === "year") return date.slice(0, 4);
+  if (groupBy === "quarter") return date.slice(0, 4) + "-Q" + Math.ceil(+date.slice(5, 7) / 3);
+  return groupBy === "month" ? date.slice(0, 7) : date;
+}
+
 export function paymentCalendar(
   positions,
   schedules,
-  { today = moscowToday(), monthly = true, year = "", settlements } = {},
+  { today = moscowToday(), monthly = true, groupBy = monthly ? "month" : "day", year = "", settlements, details = true } = {},
 ) {
   const years = new Set(),
     periods = new Map(),
@@ -391,7 +397,7 @@ export function paymentCalendar(
       if (date < today || (settlement && date <= settlement)) continue;
       years.add(date.slice(0, 4));
       if (year && !date.startsWith(year + "-")) continue;
-      const period = monthly ? date.slice(0, 7) : date;
+      const period = paymentPeriod(date, groupBy);
       const row = bucket(periods, period + "/" + (currency || ""), period, currency);
       const total = bucket(totals, currency, "", currency);
       const amount =
@@ -401,7 +407,7 @@ export function paymentCalendar(
         if (amount === null) entry[coupon ? "unknownCoupons" : "unknownPrincipal"]++;
         else entry[coupon ? "coupons" : "principal"] += amount;
       }
-      row.details.push({
+      if (details) row.details.push({
         date,
         secid: p.secid,
         name: p.name,

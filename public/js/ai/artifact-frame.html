@@ -17,6 +17,19 @@
         data.source);
       document.close();
 
+      // document.createElement("rect") creates an invisible HTML node in SVG.
+      // Repair only misplaced leaf shapes in the preview, never foreignObject HTML.
+      for (const node of document.querySelectorAll("svg > *, svg g > *")) {
+        const parent = node.parentElement;
+        if (parent.namespaceURI !== "http://www.w3.org/2000/svg" ||
+            node.namespaceURI !== "http://www.w3.org/1999/xhtml" || node.childElementCount ||
+            !/^(rect|line|path|circle|ellipse|polygon|polyline|text)$/.test(node.localName)) continue;
+        const shape = document.createElementNS(parent.namespaceURI, node.localName);
+        for (const attr of node.attributes) shape.setAttributeNode(attr.cloneNode());
+        shape.textContent = node.textContent;
+        node.replaceWith(shape);
+      }
+
       // Without a viewBox an auto-sized SVG defaults to 150px high, even
       // when the plotted data extends well below it. Fit only clipped plots
       // in the preview, leaving sized SVGs, icons and downloaded source alone.

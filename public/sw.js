@@ -1,7 +1,7 @@
 // Only same-project application assets. Never intercept external market data or proxies.
 const scope = self.registration.scope;
 const prefix = "qt-shell:" + scope + ":";
-const version = prefix + "220";
+const version = prefix + "255";
 const assets = [
   "LICENSE",
   "LICENSE.ru.md",
@@ -14,6 +14,7 @@ const assets = [
   "js/components/strategy-layer.js",
   "js/ai/js-strategies.js",
   "js/ai/bonds.js",
+  "js/ai/bond-income.js",
   "HowTo.md",
   "HowTo.en.md",
   "browser/alerts.js",
@@ -54,6 +55,7 @@ const assets = [
   "js/ai/agent.js",
   "js/ai/sampling.js",
   "js/ai/runtime-settings.js",
+  "js/ai/qwen4-config.js",
   "js/ai/api-stats.js",
   "js/ai/tool-router.js",
   "js/ai/help.js",
@@ -154,7 +156,7 @@ const assets = [
 ];
 const checks = ["browser/quant-worker.js", "lib/strategy-checks.js"];
 // Cache the inference engine only when requested.
-const optional = ["vendor/wllama/index.js", "vendor/wllama/wllama.wasm"].map(path => path + "?v=4.1.0+11d11ca.9cf72ec5");
+const optional = ["vendor/wllama/index.js", "vendor/wllama/wllama.wasm"].map(path => path + "?v=4.1.0+3be7da8.90e0d523.7a8844fe");
 const files = new Set([...assets, ...checks, ...optional].map((path) => new URL(path, scope).href));
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
@@ -187,11 +189,14 @@ self.addEventListener("fetch", (event) => {
   // never store the opt-in page under the normal terminal cache key.
   const page = url.href === new URL("index.html", scope).href;
   const worker = url.href === new URL("js/ai/minicpm-worker.js", scope).href;
+  // Firefox also checks COEP on sandboxed subframes, including cached previews.
+  const sandbox = url.pathname.endsWith("-frame.html");
   function deliver(response) {
-    if (!response.ok || !(worker || (page && isolated))) return response;
+    if (!response.ok || !(worker || sandbox || (page && isolated))) return response;
     const headers = new Headers(response.headers);
     headers.set("Cross-Origin-Opener-Policy", "same-origin");
     headers.set("Cross-Origin-Embedder-Policy", "require-corp");
+    if (sandbox) headers.set("Cross-Origin-Resource-Policy", "cross-origin");
     return new Response(response.body, { status: response.status, headers });
   }
   event.respondWith((async () => {

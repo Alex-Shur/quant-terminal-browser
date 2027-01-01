@@ -359,12 +359,15 @@ test("crypto news requests only Cointelegraph and recovers after a failed reques
 test("model lab and workers use isolation, terminal pages opt in with webgpu=1", async (t) => {
   const { server, url } = await preview({ mount: "/quant-terminal-browser/" });
   t.after(() => server.close());
-  for (const path of ["gemma.html", "gemma/worker.js", "js/ai/minicpm-worker.js", "index.html", "?webgpu=1", "index.html?webgpu=1", "index.html?webgpu=0"]) {
+  for (const path of ["gemma.html", "gemma/worker.js", "js/ai/minicpm-worker.js",
+    "js/ai/artifact-frame.html", "js/ai/sandbox-frame.html", "js/ai/python-frame.html", "js/strategy-frame.html",
+    "index.html", "?webgpu=1", "index.html?webgpu=1", "index.html?webgpu=0"]) {
     const response = await fetch(url + path);
     assert.equal(response.status, 200);
     const isolated = path !== "index.html" && path !== "index.html?webgpu=0";
     assert.equal(response.headers.get("cross-origin-opener-policy"), isolated ? "same-origin" : null);
     assert.equal(response.headers.get("cross-origin-embedder-policy"), isolated ? "require-corp" : null);
+    assert.equal(response.headers.get("cross-origin-resource-policy"), path.endsWith("-frame.html") ? "cross-origin" : null);
     await response.text();
   }
 });
@@ -372,7 +375,6 @@ test("model lab and workers use isolation, terminal pages opt in with webgpu=1",
 test("wllama matches complete, versioned GGUF weights and keeps vision optional", async () => {
   assert.equal(ggufFiles("E4B", true).length, 2);
   assert.equal(ggufFiles("LFM2", true).length, 1);
-  assert.equal(ggufFiles("MiniCPM5", true).length, 1);
   const [file] = ggufFiles("E2B", false);
   const cache = {
     getNameFromURL: (url) => url,

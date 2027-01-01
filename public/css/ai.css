@@ -749,6 +749,40 @@
 #aiCompose:focus-within {
   border-color: var(--accent);
 }
+.ai-compose-footer {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, max-content) minmax(0, 1fr) auto;
+  container-type: inline-size;
+  align-items: center;
+  column-gap: 8px;
+}
+#aiMode {
+  min-width: 0;
+  max-width: 100%;
+}
+#aiRouterBadge {
+  white-space: nowrap;
+  color: var(--highlight);
+  background: var(--accent-soft);
+  padding: 2px 6px;
+  min-height: 22px;
+  height: auto;
+  font-size: 12px;
+}
+#aiCompose #aiRouteCount {
+  margin: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+#aiSend {
+  grid-column: -2;
+}
+@container (max-width: 380px) {
+  #aiCompose #aiHint { display: none; }
+}
+#aiCompose #aiHint {
+  margin: 0;
+}
 #aiSend:has(svg) {
   width: 36px;
   padding: 0;
@@ -805,7 +839,8 @@
   margin-top: 5px;
 }
 .qt-ai .ai-memory {
-  margin-bottom: 8px;
+  flex: none;
+  margin: 8px 12px 0;
 }
 .ai-counts {
   display: flex;
@@ -821,7 +856,7 @@
 }
 #aiEject svg { display: block; }
 #aiCallCount.ai-full { color: #d99731; }
-#aiCompose .ai-counts small {
+.ai-memory .ai-counts small {
   margin: 0 0 5px;
   font-variant-numeric: tabular-nums;
 }

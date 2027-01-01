@@ -1,5 +1,5 @@
 // Route only within the model's already filtered catalog. Never route on tool output.
-const base = new Set("get_help_contents search_help read_help_section get_chart_context get_indicator_values get_active_chart get_candles capture_chart search_bonds get_bond_portfolio".split(" "));
+const base = new Set("run_javascript get_help_contents search_help read_help_section get_chart_context get_indicator_values get_active_chart get_candles capture_chart search_bonds search_bonds_by_coupon get_bonds_cashflow get_bond_portfolio get_portfolio_cashflow build_bond_income_portfolio".split(" "));
 const routes = [
   ["candles", /свеч|таймфрейм|мультитайм|(?:^|\s)тф(?=\s|$)|\d+\s*(?:[mhdw]\b|мин|час|дн)|candle|timeframe|multi.?tf|ohlcv|видим|visible/i,
     "get_visible_candles get_multi_timeframe"],
@@ -23,7 +23,6 @@ const routes = [
     "compare_strategies optimize_parameters run_walk_forward run_monte_carlo"],
   ["js_strategies", /javascript|\bjs\b|стратег.*код|код.*стратег|strategy code/i,
     "get_js_strategy validate_js_strategy create_js_strategy update_js_strategy run_js_strategy optimize_js_strategy"],
-  ["javascript", /javascript|\bjs\b|песочниц|sandbox/i, "run_javascript"],
   ["python", /python|питон|пайтон|numpy|pandas|matplotlib|scipy/i, "run_python"],
   ["bond_details", /облигац|офз|выпуск|купон|доходност|выплат|амортиз|погаш|bond|coupon|yield|cashflow|isin|secid/i,
     "get_bond_info get_bond_cashflow calculate_bond_yield"],
@@ -34,6 +33,15 @@ const routes = [
   ["proposals", /предлож|вариант|подбер|состав|сформир|проект|proposal|suggest|build|construct/i,
     "list_bond_proposals get_bond_proposal save_bond_proposal"],
 ];
+
+const dispatcher = {
+  name: "call_tool",
+  description: "Run one loaded tool by exact name. Supply arguments matching its schema in the conversation.",
+  inputSchema: {
+    type: "object", additionalProperties: false, required: ["name", "arguments"],
+    properties: { name: { type: "string" }, arguments: { type: "object", additionalProperties: true } },
+  },
+};
 
 export function routeTools(catalog, mode, text = "", previous) {
   const groups = new Map(), selected = new Set(base);
@@ -56,7 +64,8 @@ export function routeTools(catalog, mode, text = "", previous) {
   const extra = prior.filter(name => !selected.has(name)).slice(-12);
   for (const name of extra) selected.add(name);
   const visible = () => catalog.filter(t => !grouped.has(t.name) || selected.has(t.name));
-  if (visible().length + 1 >= catalog.length) return { list: () => catalog };
+  const cached = mode === "hybridCache" && grouped.size > 0;
+  if (!cached && visible().length + 1 >= catalog.length) return { list: () => catalog };
   const helper = {
     name: "load_tools",
     description: "Load missing tools by group for this turn. Call first, then use the returned tools in the next step.",
@@ -69,9 +78,13 @@ export function routeTools(catalog, mode, text = "", previous) {
   // Keep the resolver and already exposed schemas in place on load_tools.
   const current = new Map(catalog.map(t => [t.name, t]));
   const ordered = new Map(catalog.filter(t => !grouped.has(t.name) || base.has(t.name)).map(t => [t.name, t]));
+  const native = cached ? [...ordered.values(), helper, dispatcher] : undefined;
+  const deferred = name => grouped.has(name) && !base.has(name);
   ordered.set(helper.name, helper);
   for (const name of prior) if (selected.has(name)) ordered.set(name, current.get(name));
   return {
+    native,
+    deferred,
     list() {
       if (!previous) return [...visible(), helper];
       for (const tool of visible()) ordered.set(tool.name, tool);

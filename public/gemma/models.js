@@ -72,7 +72,7 @@ export async function inspectGPU() {
 }
 
 // Keep the worker JS and WASM on the same local build, including in browser caches.
-export const wVersion = "4.1.0+11d11ca.9cf72ec5";
+export const wVersion = "4.1.0+3be7da8.90e0d523.7a8844fe";
 export const wAsset = file => new URL("../vendor/wllama/" + file + "?v=" + wVersion, import.meta.url).href;
 export const wModule = () => import(wAsset("index.js"));
 export const gguf = {
@@ -105,12 +105,6 @@ export const gguf = {
     fixedThinking: true,
     defaultOutput: 2048,
     sampling: { temperature: 0.2, top_k: 80, repeat_penalty: 1.05 },
-  },
-  MiniCPM5: {
-    repo: "openbmb/MiniCPM5-15B-A2.5B-GGUF",
-    name: "MiniCPM5-15B-A2.5B",
-    revision: "b88a7997e986940c7c55bb6f584ff73d2322ae66",
-    size: 9115883936,
   },
 };
 

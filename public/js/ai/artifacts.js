@@ -42,12 +42,67 @@ function download(source, svg) {
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 }
 
+// Markdown fences already take care of escaping. A previous, closed code
+// example should not prevent a later standalone document from becoming a card.
+function insideFence(prefix) {
+  let open;
+  for (const [, marker, tail] of prefix.matchAll(/^ {0,3}(`{3,}|~{3,})(.*)$/gm)) {
+    if (!open) open = marker;
+    else if (marker[0] === open[0] && marker.length >= open.length && !tail.trim()) open = null;
+  }
+  return !!open;
+}
+
+function fenced(source) {
+  let marker = "~~~";
+  for (const [run] of source.matchAll(/~{3,}/g))
+    if (run.length >= marker.length) marker = run + "~";
+  return marker + "html\n" + source + "\n" + marker + "\n";
+}
+
+// Recognize a single quoted srcdoc, even when it contains newlines and tags.
+// Never mount the supplied iframe, use its attributes or follow its URL.
+const frame = /^<iframe\b(?:[^"'>]|"[^"]*"|'[^']*')*>\s*<\/iframe\s*>/i;
+function embeddedDocument(source) {
+  const match = frame.exec(source);
+  if (!match || !/\ssrcdoc\s*=/i.test(match[0])) return;
+  const template = document.createElement("template");
+  template.innerHTML = match[0];
+  const html = template.content.firstElementChild?.getAttribute("srcdoc");
+  if (html?.trim()) return { html, length: match[0].length };
+}
+
+export function artifactMarkdown(text) {
+  // Some models start a document directly after an introductory colon.
+  // Require a document structure inline so prose about HTML tags stays prose.
+  const start = text.search(/^[ \t]*(?:<!doctype\s+html\b|<html(?=[\s>])|<iframe\b)|(?<=[:：])[ \t]*(?:<!doctype\s+html\b|<html\b[^>]*>\s*<(?:head|body)\b)/im);
+  if (start < 0 || insideFence(text.slice(0, start))) return text;
+  const rest = text.slice(start).trimStart();
+  if (/^<iframe\b/i.test(rest)) {
+    const doc = embeddedDocument(rest);
+    return doc ? text.slice(0, start) + fenced(doc.html) + rest.slice(doc.length) : text;
+  }
+  const before = text.slice(0, start);
+  let end = -1;
+  for (const match of text.matchAll(/<\/html>/gi)) end = match.index;
+  if (end < start || !/<html[\s>]/i.test(text.slice(start, end))) return text;
+  return before + (before && !before.endsWith("\n") ? "\n" : "") + fenced(text.slice(start, end + 7).trimStart()) + text.slice(end + 7);
+}
+
 export function artifacts(body) {
-  for (const code of body.querySelectorAll("pre > code:is(.language-html,.language-artifact,.language-svg)")) {
+  for (const code of body.querySelectorAll("pre > code")) {
     const pre = code.parentElement;
     if (pre.closest(".ai-artifact")) continue;
-    const source = code.textContent;
-    const svg = code.classList.contains("language-svg");
+    let source = code.textContent;
+    const language = code.className.toLowerCase().replace(/^language-/, "");
+    const svg = language === "svg";
+    const html = ["html", "html5", "htm"].includes(language);
+    if (html || !language || language === "artifact") {
+      const doc = embeddedDocument(source.trim());
+      if (doc && doc.length === source.trim().length) code.textContent = source = doc.html;
+    }
+    if (!svg && !html && language !== "artifact" &&
+        (language || !/^\s*(?:<!doctype\s+html\b|<html[\s>])[\s\S]*<\/html>\s*$/i.test(source))) continue;
     if (svg ? !/<svg[\s>]/i.test(source) : !source.trim()) continue;
     const copyBar = pre.previousElementSibling;
     const card = el("section", null, "ai-artifact");
@@ -143,7 +198,7 @@ export function artifacts(body) {
     }
     bar.append(expand);
     card.append(bar, warning, pre);
-    const snippet = code.classList.contains("language-html") && !/<(?:!doctype|html|body|script|svg|canvas|style)\b/i.test(source);
+    const snippet = html && !/<(?:!doctype|html|body|script|svg|canvas|style)\b/i.test(source);
     display(snippet ? "code" : "idle");
   }
 }

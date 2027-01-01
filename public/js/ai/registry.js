@@ -79,6 +79,7 @@ function normalizeWebLimit(name, args, schema) {
 
 export function registry(app, approve, report = () => {}, onGrant = () => {}) {
   const tools = new Map();
+  const bondVariants = new Map();
   const disabled = new Set();
   // Session grants are never stored in the model's settings or conversation.
   const sessions = new Map([
@@ -103,7 +104,13 @@ export function registry(app, approve, report = () => {}, onGrant = () => {}) {
       preview: options.preview,
       annotations: { readOnlyHint: !write, consequentialHint: write, untrustedContentHint: true },
     });
+    if (options.bondVariant) {
+      const { description, fields } = options.bondVariant;
+      const subset = Object.fromEntries(fields.map(key => [key, properties[key]]));
+      bondVariants.set(name, { ...tools.get(name), mode: "bonds", description, inputSchema: object(subset, required) });
+    }
   }
+  const forMode = (tool, mode) => mode === "bonds" ? bondVariants.get(tool?.name) ?? tool : tool;
   const isEnabled = (name) => tools.has(name) && !disabled.has(tools.get(name).permission);
   function setEnabled(name, enabled) {
     const tool = tools.get(name);
@@ -115,12 +122,12 @@ export function registry(app, approve, report = () => {}, onGrant = () => {}) {
     }
   }
   const list = (mode, { includeDisabled = false } = {}) =>
-    [...tools.values()].filter(
+    [...tools.values()].map(tool => forMode(tool, mode)).filter(
       (t) => allowed(t.mode, mode) && (includeDisabled || isEnabled(t.name)),
     );
   async function execute(name, input, { mode, signal, origin = "AI" } = {}) {
     signal?.throwIfAborted();
-    const tool = tools.get(name);
+    const tool = forMode(tools.get(name), mode);
     check(tool && allowed(tool.mode, mode), "Tool unavailable in this mode: " + name);
     check(isEnabled(name), "Tool disabled: " + name);
     const json = JSON.stringify(input);

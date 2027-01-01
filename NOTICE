@@ -48,9 +48,9 @@ https://github.com/ggml-org/llama.cpp
 The browser assistant and AI Lab use @wllama/wllama 4.1.0, copyright (c) 2024
 Xuan Son NGUYEN, under the MIT license (public/vendor/wllama/LICENCE).
 The distributed JavaScript and WebAssembly files come from a local build of
-https://github.com/smalinin/wllama at 11d11ca8cf92811207c72e84cb7ba307ae9bfcdc
+https://github.com/smalinin/wllama at 3be7da8853c73d7d4690746555399ef7a1a85662
 (esm/index.js and esm/wasm/wllama.wasm) with llama.cpp 08c00f2be including Inkling 2 Mini and Vision support.
-Qwen4 WebGPU MTP verification (JS SHA-256 prefix 9cf72ec5). WASM SHA-256: d9f64433773e362148b4ce448c1fc2add3fbcc2f15246bd61f04a6c66d6b8a91.
+Qwen4 WebGPU expert caching and MTP, WebGPU prefill optimizations for Nanbeige 4.3, Gemma 4 and MedGemma, reduced WASM memory use for Nanbeige KV state, Inkling Mini IQ2_S prefill and Flash Attention optimizations (JS SHA-256 prefix 90e0d523). WASM SHA-256: 7a8844febc7735109959cfe8e1a2be74d07d14c2bf146cbf55a105dc6b6e7f07.
 See also public/vendor/llama-cpp.LICENSE.
 Model weights are obtained separately and remain subject to their own terms.
 

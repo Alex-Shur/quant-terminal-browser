@@ -168,6 +168,12 @@ export function sandboxTool(add, sandboxNetwork, read, fields, candleLimit) {
       const data = barCount ? await read(pane, args, barCount, signal) : null;
       return runJavascript(args, pane, signal, sandboxNetwork?.(pane), data?.series);
     },
-    { privateData: true },
+    {
+      privateData: true,
+      bondVariant: {
+        fields: ["code", "timeout_ms"],
+        description: "Calculate with JavaScript using numbers from bond tools. Include inputs in code and return the result. Requires permission. No chart, network, storage or terminal APIs.",
+      },
+    },
   );
 }

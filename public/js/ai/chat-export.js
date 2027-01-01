@@ -28,6 +28,7 @@ export function chatTranscript(entries = []) {
   function markdown(date, partial = "") {
     const headings = {
       user: tr("You", "Вы"),
+      intermediate: tr("Trading Buddy · Progress", "Напарник · Ход работы"),
       reply: tr("Trading Buddy", "Напарник"),
       summary: tr("Conversation summary", "Резюме чата"),
       notice: tr("Notice", "Уведомление"),

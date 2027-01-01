@@ -166,6 +166,17 @@ class ProxyTest(unittest.TestCase):
         record["history"]["data"] = []
         self.assertFalse(proxy.candles.valid_page(json.dumps(record).encode(),False,history[0]))
 
+    def test_webgpu_sandbox_headers(self):
+        self.assertIsNone(self.request("").getheader("Cross-Origin-Embedder-Policy"))
+        for path in ("?webgpu=1", "js/ai/artifact-frame.html", "js/ai/sandbox-frame.html",
+                     "js/ai/python-frame.html", "js/strategy-frame.html"):
+            with self.subTest(path=path):
+                response = self.request(path)
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.getheader("Cross-Origin-Embedder-Policy"), "require-corp")
+                self.assertEqual(response.getheader("Cross-Origin-Resource-Policy"),
+                                 "cross-origin" if path.endswith("-frame.html") else None)
+
     def test_static(self):
         page = self.request("").read()
         self.assertIn(b'qt-local-model', page)

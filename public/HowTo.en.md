@@ -1621,40 +1621,53 @@ Choose **AI → ⚙ → Model and provider → Provider → Browser WebGPU**. Us
 
 **Browser WebGPU** and **Local LLM** keep separate settings. Trading Buddy checks the adapter automatically when you select Browser WebGPU. You need a hardware adapter with both `WebGPU: true` and `FP16: true`. A dash for FP16 means the adapter is unavailable. Before loading the weights, the page and the model worker repeat the check. If either check fails, Trading Buddy explains why and skips the download.
 
-The **Thinking** setting is saved per model along with the source, context and output limit. It defaults to on for all WebGPU models, including MiniCPM5 MIX (Neutrino 2 uses medium). Reasoning counts toward the output limit. If no tokens remain for the answer, turn Thinking off or increase the limit.
+The **Thinking** setting is saved per model along with the source, context and output limit. It defaults to on for all WebGPU models (Neutrino 2 uses medium). Reasoning counts toward the output limit. If no tokens remain for the answer, turn Thinking off or increase the limit.
 
 For **Neutrino 2** and **Inkling 2 Mini** on WebGPU, choose a level in model settings or type `/reasoning high`. Available levels are `none` (off), `minimal`, `low`, `medium` (Neutrino default), `high` (Inkling default), `xhigh` and `max`. The model template treats `xhigh` and `max` equally. For other WebGPU models use `/reasoning on` and `/reasoning off`.
 
 Use **KV cache quantization** below the context setting to choose a format for both keys and values. **Auto** shows the recommended format in parentheses. You can also choose **FP16** (highest precision), **Q8_0** (save memory) or **Q4_0** (lowest memory use). Lower precision can affect answer quality. Model weights and the image projector format stay the same.
 
-**VRAM required** below the WebGPU check estimates how much GPU memory the model needs at the selected context size. It includes weights on the GPU, working buffers, the KV cache and the image projector if enabled. The KV cache size shown below the selector is already part of this total. For example, MiniCPM5 Q4_K_M with a 64k context and Q8_0 cache needs about 10.3 GiB. Actual usage varies by browser and GPU. Leave some room for the operating system and other applications.
+**VRAM required** below the WebGPU check estimates how much GPU memory the model needs at the selected context size. It includes weights on the GPU, working buffers, the KV cache and the image projector if enabled. The KV cache size shown below the selector is already part of this total. The default model is Gemma 4 E4B. Actual usage varies by browser and GPU. Leave some room for the operating system and other applications.
 
 The companion saves your choice per model. If the format changes, click **Load and save**. Choose **Auto** to restore the recommendation.
 
 | Model | Auto | KV cache at 64k |
 |---|---|---:|
-| MiniCPM5-15B Q4_K_M, MiniCPM5-15B IQ3_XS | Q8_0 | 952 MiB |
-| Qwen4-35B-A3B (IQ2-S  ple=Q2-MSE), Qwen4-35B-A3B (IQ2-S  ple=Q1) | Q8_0 | 850 MiB |
+| Qwen4-35B-A3B (IQ2-S  ple=Q2-MSE), Qwen4-35B-A3B (IQ2-S  ple=Q1) | Q8_0 / Q4_0 | 935 MiB |
 | Inkling 2 Mini IQ2_S | Q8_0 | 1,215.5 MiB |
 | Neutrino 2 | Q8_0 | 1,194.25 MiB |
-| Nanbeige4.3 Q6_K | Q4_0 | 3,168 MiB |
 | Gemma 4 E2B | FP16 | 396 MiB |
 | Gemma 4 E4B | FP16 | 1,064 MiB |
 
 The preliminary WebGPU rating (★, out of 5) uses eight prompts in Terminal at 64K. Tool use accounts for 25%, calculations 20%, follow-up answers 20%, Russian 10%, generation speed 10%, KV cache reuse 5% and reliable completion 10%. The test used simulated market data on an RTX 4090. It did not assess Vision. Check calculations independently.
 
 1. Choose any model. The default **Hugging Face** source automatically downloads the selected model when you click **Load and save**. Later loads use the site cache. If the browser clears the cache, the model downloads again. To keep a separate copy on disk, click **Download model from Hugging Face**. To open it, choose **Model source → Local file → File on this device**.
-2. Select an 8k, 16k, 32k, 64k or 128k context. Qwen4 also offers 256k. The default is 64k, or 128k for Inkling. With a context of 32k or more, reasoning and the answer share a default output budget of 16,384 tokens with Thinking on or 8,192 with it off. A 16k window defaults to 8,192 tokens and an 8k window to 2,048. Manual limits are saved per model. Select a 128k context to allow up to 65,536 output tokens. Clear **Max output** and leave the field to restore automatic limits.
+2. Select an 8K, 16K, 32K, 64K, 128K, 160K, 192K, 224K or 256K context. Qwen4 also offers 512K and 1M on the 24 GiB profile. All WebGPU models default to 128K. With a context of 32k or more, reasoning and the answer share a default output budget of 16,384 tokens with Thinking on or 8,192 with it off. A 16k window defaults to 8,192 tokens and an 8k window to 2,048. Manual limits are saved per model. Select a 128k context to allow up to 65,536 output tokens. Clear **Max output** and leave the field to restore automatic limits.
 3. Click **Load and save**. Allow time for GPU initialization after download. Use the bottom button to cancel loading. Switching models starts a new chat.
 4. In **Analyst** mode, try “Call get_chart_context and tell me the current symbol and timeframe.” Roles, tool permissions and history compression work as usual. **WebGPU streaming** in model settings updates the chat every 3 seconds by default. Choose 1 or 5 seconds or turn streaming off. The last batch appears as soon as generation ends. Each model retains its own interval. Above the context bar, `pp` and `tg` show prompt processing and generation in tokens per second. The `cache` percentage shows how much of the input came from the KV cache. Counters update with each streaming batch of reasoning or reply text and show final values when the call ends. To compare speeds, repeat the same prompt in new chats with identical context size and Thinking settings. Inference runs in this tab. Market feeds and web tools still use the network.
 
-**[Qwen4-35B-A3B GSQ-RCO IQ2_S](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF)** comes in two variants. [Q2-MSE](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/tree/main/Q2-MSE) uses 19.15 GB of disk space and 5.36 GiB of RAM for PLE. [Q1](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/tree/main/Q1_0) uses 16.27 GB of disk space and 2.68 GiB of RAM for PLE. Both need about 12.5 GiB of VRAM for weights plus memory for context and computation.
+**[Qwen4-35B-A3B GSQ-RCO IQ2_S](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF)** comes in two variants. [Q2-MSE](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/tree/main/Q2-MSE) uses 19.15 GB of disk space and 5.36 GiB of RAM for PLE. [Q1](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/tree/main/Q1_0) uses 16.27 GB of disk space and 2.68 GiB of RAM for PLE.
 
-Hugging Face downloads the files automatically. For local loading, select both GGUF shards from the same folder. Choose the file ending in `00001-of-00002.gguf` in the first field and `00002-of-00002.gguf` in the second. For Vision also select [mmproj-Qwen4-35B-A3B-BF16.gguf](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/blob/main/mmproj-Qwen4-35B-A3B-BF16.gguf). Tarkh files are incompatible with these profiles. Both variants use built-in multi-token prediction (MTP) with up to two draft tokens per step. No separate draft model is needed.
+Hugging Face downloads the files automatically. For local loading, select both GGUF shards from the same folder. Choose the file ending in `00001-of-00002.gguf` in the first field and `00002-of-00002.gguf` in the second. For Vision also select [mmproj-Qwen4-35B-A3B-BF16.gguf](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/blob/main/mmproj-Qwen4-35B-A3B-BF16.gguf). Tarkh files are incompatible with these profiles.
+
+Under **Memory and context → VRAM profile** choose the memory available to Qwen4. The default is **Standard · 16 GiB** with a 128K context. This profile suits 64–256K. Saved profiles take precedence. Auto uses the wllama profiles for both variants.
+
+For 160K, 192K and 224K, Qwen4 uses the 256K allocation profile with the selected context length.
+
+| VRAM | Expert placement with MTP on Auto | Auto KV cache |
+|---|---|---|
+| Economy · 12 GiB | System RAM with a 7 GiB GPU cache at 64K or less and 6 GiB at 128K and 256K. MTP off | Q8_0 through 128K, Q4_0 at 256K |
+| Standard · 16 GiB | All experts on GPU, MTP on | Q8_0 through 128K, Q4_0 at 256K |
+| Max · 20 GiB | All experts on GPU, MTP on | Q8_0 through 256K |
+| Max · 24 GiB | All experts on GPU, MTP on | Q8_0 through 512K, Q4_0 at 1M |
+
+In **Memory and context**, set **Multi-token prediction (MTP)** to **Auto**, **On** or **Off**. Auto enables MTP from 16 GiB. On also works with cached experts. At 12 GiB and 128K, switching MTP on changes the expert cache from 6144 to 5376 MiB and the automatic batch sizes from 512/512 to 256/256. Save and reload the model to apply the profile. MTP may improve generation speed while slowing prompt processing.
+
+PLE stays in system RAM. Built-in MTP proposes up to two tokens per step. The VRAM estimate uses measurements for the selected MTP profile and accounts for optional Vision. With Q8_0 and Q4_0, MTP adds 10% to the KV cache. Leave room for other applications. Select Auto for KV, Batch and UBatch to follow the profile. Manual overrides can increase memory use. For windows below 64K, the 64K profile uses your actual context length.
 
 Choose the Qwen4 level under **Reasoning** or use `/reasoning high`. Use `high` for everyday tasks (default), `xhigh` for complex tasks and `low` for faster replies. Use `/reasoning off` to disable thinking.
 
-Defaults include 128k context (up to 256k), 65,536 output tokens, an 8,192-token reasoning budget and Q8_0 KV cache. Full mode keeps reasoning and text tool calls with results in memory for the current chat as context permits. Changing system instructions or the tool list may require recomputation. Unloading the model clears the KV cache.
+Defaults include 128k context (up to 1M on the 24 GiB profile), 65,536 output tokens, an 8,192-token reasoning budget and Q8_0 KV cache. Full mode keeps reasoning and text tool calls with results in memory for the current chat as context permits. Changing system instructions or the tool list may require recomputation. Unloading the model clears the KV cache.
 
 **Reasoning budget** appears when WebGPU Thinking is on. Auto (default) leaves the output limit shared between reasoning and the answer. Choose 4K, 8K, 16K, 32K, 48K or Custom (1–65,535 tokens) per model. With an explicit budget, the app reserves 25% of Max output, up to 1,024 tokens, for closing the reasoning block and answering. The displayed budget reflects this cap. For example, try 8K with 16K Max output. Enforcement depends on the model template. If generation stops at the output limit, reduce the budget or increase Max output.
 
@@ -1669,8 +1682,8 @@ If you previously selected local files, that choice is preserved. For **Local fi
 **Reuse reasoning** is saved per WebGPU model. It requires Thinking and a compatible model template.
 
 - **Off**. The model receives the conversation and tool calls without previous reasoning.
-- **Tool calls** (default except for Qwen4, Inkling 2 Mini, Nanbeige4.3 and MiniCPM5) includes reasoning from the current request when returning tool results to the model. A new question starts a new cycle.
-- **Full** (default for Qwen4, Inkling 2 Mini, Nanbeige4.3 and all MiniCPM5 variants) also reuses reasoning from completed replies by the same model in the open chat. Enable it before the conversation. Older blocks are skipped when context is limited. Reloading the app clears this memory. Showing Thinking in the chat is a separate setting.
+- **Tool calls** (default except for Qwen4 and Inkling 2 Mini) includes reasoning from the current request when returning tool results to the model. A new question starts a new cycle.
+- **Full** (default for Qwen4 and Inkling 2 Mini) also reuses reasoning from completed replies by the same model in the open chat. Enable it before the conversation. Older blocks are skipped when context is limited. Reloading the app clears this memory. Showing Thinking in the chat is a separate setting.
 
 **Gemma 4 E2B** (3.11 GB) and **E4B** (4.98 GB) have **Images** enabled by default. Each uses its own `mmproj-F16.gguf` (0.99 GB). Choose the projector from the same repository as the model. For local loading, download both files using the links below the model selector and select them in the two file fields. For text only, turn **Images** off before loading. To test it in **Analyst** mode, ask Trading Buddy to call `capture_chart` and describe the last few candles in the chart screenshot.
 
@@ -1896,6 +1909,8 @@ plt.show()
 - `df` holds up to the requested number of recent candles, oldest first. Columns are `time` (UTC seconds), `open`, `high`, `low`, `close` and `volume`. Without `--bars` the DataFrame is empty. Buddy settings control the candle limit.
 - Each run uses a fresh isolated Web Worker. Variables and files are discarded. Python has no access to the terminal page or network, even when JavaScript networking is enabled. Installing packages from the internet is unavailable. The execution limit defaults to 60 seconds, adjustable from 5 to 180 seconds, excluding download and startup. Click **Stop** to interrupt execution.
 
+In Hybrid mode, `run_javascript` is available from the first request in **Analyst**, **Agent**, **Developer** and **Bonds**. You can disable it in the tool list. Running code requires permission.
+
 **With Trading Buddy.** In **Analyst**, **Agent** or **Developer**, ask “Use run_python to compare volatility on 5m and 1h with 300 candles each and plot the results.” The tool accepts `code`, `barCount`, `symbol`, `tf` and `timeframes`. Multiple intervals are available as `frames["5m"]` and `frames["1h"]`. The `df` variable holds the `tf` interval or the first requested one. Replay restricts data to the active chart through the current candle.
 
 Review the code and candle count before approving. The model receives text output and, when image support is enabled, the generated plot. External WebMCP agents receive both text and any PNG. Approve once or allow subsequent calls in the chat. WebMCP has a separate grant covering all connected agents. Click **Revoke** beside **Python auto-run** to restore individual prompts. Turning Python off clears both grants.
@@ -1992,9 +2007,15 @@ Sample arguments for `draw_horizontal_line` at a specified price
 
 ### Bonds in AI
 
-Select **Bonds** in the AI mode selector or open the **Bonds** examples in a new chat. This role has its own prompt, HowTo and 15 dedicated tools. It has no chart, strategy or code execution access. WebMCP can use this mode independently.
+Select **Bonds** in the AI mode selector or open the **Bonds** examples in a new chat. This role includes the guide, bond tools and a JS sandbox for calculations on retrieved numbers. The sandbox in this role has no access to charts, strategies or the network. WebMCP can use this mode independently.
 
 - `search_bonds` accepts `query`, `issuer` (name or INN), `type`, `currency`, `rating`, `risk`, ranges `minYield/maxYield`, `minPrice/maxPrice`, `minDays/maxDays` (duration), `minCoupon/maxCoupon` and `from/to` (maturity as YYYY-MM-DD). Use `minTrades: 30` and `tradeDays: 5` to check each of five sessions. `includeCouponMonths` loads months for the returned page. Use `sortBy`, `ascending`, `offset` and `limit` to order and page results. Load the local issuer directory and approve access for local filters. `includeIssuer` includes issuer fields in results.
+- `search_bonds_by_coupon` searches published MOEX ISS coupon dates. For example, `{"query":"ОФЗ","months":[3,9],"matchAll":true}` finds OFZ issues paying in both March and September. The default matches any listed month. Use months, dates or both. Months are checked across the entire range without requiring a match every year. Optional filters include `currency` and `type` (BONDTYPE). Each call checks 30 issues by default, up to 50. Results include coupon months within the range, the first matching date and the match count.
+- `get_bonds_cashflow` returns the payment calendar per bond for 1–20 SECIDs. Try `{"secids":["SU26238RMFS4","SU26240RMFS0"],"from":"2027-01-01","to":"2027-12-31","type":"coupons"}`. Omit `type` to include both coupons and principal or use `"type":"amortizations"` for principal repayments including redemption. The default page contains up to 200 payments, maximum 500.
+- Both tools use inclusive payment dates `from` and `to`, defaulting to today in Moscow through the end of the published schedule. Pass a non-null `nextOffset` as `offset` with the same filters. Search pages cover candidates before matching, so an empty page can have a continuation. Check `errors` for failed requests, `noSchedule` for empty ISS schedules and `amount: null` for unknown amounts. Check settlement dates when estimating payments on a new purchase.
+- `get_portfolio_cashflow` totals future payments using the quantities held. Use `{}` for all accounts or `{"account":"Broker 1","groupBy":"quarter"}` for one account. For a saved proposal, supply its `proposalId` from `list_bond_proposals` instead of `account`. Portfolio access requires permission. Set `groupBy` to `day`, `month` (default), `quarter` or `year`. Totals cover the entire `from`–`to` interval by currency. Proposals count only payments strictly after settlement. Issues without a settlement date appear in `missingSettlement` and are excluded from totals.
+- `build_bond_income_portfolio` drafts a portfolio using published coupons. For example, `{"budget":1000000}` searches RUB-denominated OFZ bonds for 60 calendar months including the current month. If monthly coverage is incomplete, it tries quarterly coverage. Use `"frequency":"quarterly"` to start with quarters. Optional filters include `secids`, yield bounds, `maxIssues` (default 12), and either `years` or an end date `to`.
+- The search considers up to 100 eligible issues ranked by today's trade count. Each step picks the issue covering the most remaining periods with confirmed positive coupons. This is a heuristic. Costs include whole lots and accrued interest, excluding fees and taxes. Principal repayments are separate. Check `missingMonths` for gaps in confirmed positive income, `unknownMonths` for coupons with unknown amounts and `monthsWithoutPublishedCoupons` for months without published coupon dates among selected issues. No trades are placed. To save the draft, pass `positions` to `save_bond_proposal` and confirm.
 - `get_bond_info` returns the issue, issuer and tax ID (INN). Check the quote time and price source. The previous close may be used when the last trade is missing.
 - `get_bond_cashflow` lists coupons and principal payments after settlement. `calculate_bond_yield` estimates effective annual yield to maturity on ACT/365 without taxes, fees or early redemption. Unknown future amounts prevent calculation. Update and restart the proxy if you use it for payment data.
 - `get_bond_issuers`, `get_bond_issuer` and `update_bond_issuer` handle manual assessments by INN. Optional fields include rating, risk, agency, date, source and notes.
@@ -2054,12 +2075,13 @@ Prompts stay in this browser and can contain up to 16,000 characters per role. T
 
 ### Choosing AI tools
 
-Choose a mode under **AI → ⚙ → Context and output → Tool router**.
+Choose a mode under **AI → ⚙ → Context and output → Tool router**. Click the button to the left of the role to jump to this setting.
 
 - **Hybrid** is the default. For each message the terminal selects core tools and relevant groups locally. For example, “Draw support levels” in Agent mode loads drawing tools immediately. The model can request additional groups with `load_tools` and use them on the next step. This costs one tool call. Browser WebGPU keeps up to 12 additional recently selected tools in the open chat to help reuse the KV cache. Switching chats or roles, changing tool settings, or compressing the chat resets this selection. Server models start fresh with each message. The cache percentage refers to the last model call and can fall when the prompt, tool list or history changes.
+- **Hybrid Cache** keeps the native tool list stable across topics. Additional schemas appear in conversation when selected locally or in a `load_tools` result. The model calls these tools through `call_tool`. Up to 12 extra tools carry over from the previous request in the open chat, including on server models. This can improve KV cache reuse. Switch back to Hybrid if the model confuses direct calls and `call_tool`.
 - **All tools** sends every enabled tool for the role from the first step. Use this mode if your model struggles with `load_tools`.
 
-After a Hybrid request the counter shows selected tools out of the total available for the role. Hover to see their names. The count excludes `load_tools`. Both modes respect permissions and confirmations. Routing does not affect WebMCP.
+In both hybrid modes the counter shows selected tools out of the total available for the role. Hover to see their names. The count excludes `load_tools` and `call_tool`. Each call consumes one unit of the tool call limit. All modes respect permissions and confirmations. Routing does not affect WebMCP.
 
 Open **AI → Tools**. Select a name to inspect its description and parameters. Use the switch on the right to turn a tool off or back on. Changes take effect immediately and persist in this browser.
 
@@ -2163,12 +2185,12 @@ Call `validate_indicator` without arguments for a template and the available `ta
 
 ## WebGPU settings
 
-Select Browser WebGPU under **Model and provider**. The model, source, main file picker and VRAM estimate remain visible. Expand a heading to change its settings.
+Select Browser WebGPU under **Model and provider**. The model, source, main file picker and VRAM estimate remain visible. For supported models, enable **Vision** below the model source to select or download the image projector (mmproj). Expand a heading to change its settings.
 
 - **Memory and context** includes context size, maximum output, KV format and estimated cache size. The heading shows the effective KV format even in Auto mode.
 - **Reasoning** includes Thinking or effort level, token budget and reasoning reuse. The heading reflects the budget after applying the output limit.
 - **Sampling parameters** selects Auto or manual overrides for the current Thinking mode.
-- **Advanced settings** includes streaming interval, Vision and projector files for supported models, local file links and model cache management.
+- **Advanced settings** includes streaming interval, local file links and model cache management.
 
 ### Advanced WebGPU settings
 
@@ -2176,7 +2198,7 @@ Each model has its own settings, included in exports. Start with Auto. Changing 
 
 | Parameter | Usage |
 |---|---|
-| Batch size | Prompt batch size in tokens. Try reducing 512 to 256 if memory runs low. |
+| Batch size | Prompt batch size in tokens. For Gemma 4, Auto sets both batch sizes to 1024. Reduce them to 512 or 256 if memory runs low. |
 | UBatch size | Physical compute batch size. It cannot exceed Batch size. |
 | Flash Attention | Enabled by default. Choose FP16 KV cache to disable it. Q8_0 and Q4_0 require it. |
 | CPU threads | WASM worker threads. Multiple threads require shared memory. More threads may not improve speed. |

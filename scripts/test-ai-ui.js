@@ -372,8 +372,8 @@ export async function checkAssistant(page) {
   }
   assert.equal(await sections.count(), 10);
   assert.equal(await page.locator("#aiSections details[open]").count(), 0);
-  assert.match(await sections.first().locator("summary").textContent(), /deepseek-v4.1-flash/);
-  const firstHeading = sections.first().locator("summary");
+  assert.match(await sections.first().locator(":scope > summary").textContent(), /deepseek-v4.1-flash/);
+  const firstHeading = sections.first().locator(":scope > summary");
   await firstHeading.press("Enter");
   assert.ok(await page.locator('[name="base"]').isVisible());
   await firstHeading.press("Space");
@@ -458,7 +458,7 @@ export async function checkAssistant(page) {
       .evaluateAll((options) => options.map((o) => o.value)),
     ["server", "low", "medium", "high", "xhigh", "max"],
   );
-  assert.equal(await page.locator("#aiConfig .ai-help").count(), 62);
+  assert.equal(await page.locator("#aiConfig .ai-help").count(), 67);
   const provider = page.locator("#ai-provider");
   assert.equal(await provider.inputValue(), "local");
   assert.equal(await provider.locator("option").count(), 11);
@@ -581,7 +581,7 @@ export async function checkAssistant(page) {
   assert.ok(await page.isHidden("#ai-protocol"));
   assert.ok(await page.isHidden("#ai-base"));
   assert.equal(await page.inputValue("#ai-key"), "");
-  assert.equal(await page.inputValue('[name="miniContextK"]'), "64");
+  assert.equal(await page.inputValue('[name="miniContextK"]'), "128");
   for (const name of ["Memory", "Reasoning", "Advanced"]) {
     const group = page.locator("#aiMini" + name);
     assert.ok(!(await group.evaluate(node => node.open)));
@@ -595,24 +595,24 @@ export async function checkAssistant(page) {
   const kvCache = page.locator('[name="miniKVCache"]');
   const kvSize = page.locator("#aiMiniKVSize");
   const vram = page.locator("#aiMiniInfo");
-  assert.equal(await vram.textContent(), "Требуется VRAM ≈ 11,2 ГиБ");
+  assert.equal(await vram.textContent(), "Требуется VRAM ≈ 6,2 ГиБ");
   assert.equal(await kvCache.inputValue(), "auto");
   assert.deepEqual(await kvCache.locator("option").evaluateAll(options => options.map(o => o.value)),
     ["auto", "f16", "q8_0", "q4_0"]);
-  assert.match(await kvSize.textContent(), /128k ≈ 1\s?904 МиБ/);
+  assert.match(await kvSize.textContent(), /128k ≈ 2\s?088 МиБ/);
   const download = page.locator("#aiMiniDownload");
   const downloadHelp = page.locator('button[aria-describedby="aiMiniDownload-description"]');
   const downloadTip = page.locator("#aiMiniDownload-description");
   const e2b = "gemma-4-E2B-it-Q4_K_M";
   const gemmaId = "gemma-4-E4B-it-Q4_K_M";
-  const nanId = "Nanbeige4.3-3B-Q6_K", neutrino = "neutrino-2-packed";
+  const neutrino = "neutrino-2-packed";
   const qwen = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q2_MSE";
-  const modelNames = ["MiniCPM5-15B-A2.5B-MIX-Q4_K_M", "MiniCPM5-15B-A2.5B-MIX-IQ3_XS",
-    qwen, "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q1", gemmaId, "Inkling-2-Mini-GSQ-RCO-IQ2_S", neutrino, e2b, nanId];
-  assert.equal(await modelSelect.inputValue(), modelNames[0]);
-  const modelLabels = ["★ 4.3 MiniCPM5-15B Q4_K_M - 9,62 ГБ", "★ 4.2 MiniCPM5-15B IQ3_XS - 6,56 ГБ",
+  const modelNames = [
+    qwen, "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q1", gemmaId, "Inkling-2-Mini-GSQ-RCO-IQ2_S", neutrino, e2b];
+  assert.equal(await modelSelect.inputValue(), gemmaId);
+  const modelLabels = [
     "★ 4.6 Qwen4-35B-A3B (IQ2-S  ple=Q2-MSE) - 19,15 ГБ", "★ 4.4 Qwen4-35B-A3B (IQ2-S  ple=Q1) - 16,27 ГБ", "★ 4.5 Gemma 4 E4B - 4,98 ГБ",
-    "★ 4.5 Inkling 2 Mini IQ2_S - 8,98 ГБ", "★ 4.3 Neutrino 2 - 5,23 ГБ", "★ 4.0 Gemma 4 E2B - 3,11 ГБ", "★ 4.6 Nanbeige4.3 Q6_K - 3,72 ГБ"];
+    "★ 4.5 Inkling 2 Mini IQ2_S - 8,98 ГБ", "★ 4.3 Neutrino 2 - 5,23 ГБ", "★ 4.0 Gemma 4 E2B - 3,11 ГБ"];
   assert.deepEqual(await modelSelect.locator("option").allTextContents(),
     [...modelLabels].sort((a, b) => parseFloat(b.slice(2)) - parseFloat(a.slice(2))));
   const thinking = page.locator('[name="miniThinking"]');
@@ -620,7 +620,9 @@ export async function checkAssistant(page) {
   const descriptions = new Set();
   for (const [i, id] of modelNames.entries()) {
     await modelSelect.selectOption(id);
-    const format = id === gemmaId || id === e2b ? "FP16" : id === nanId ? "Q4_0" : "Q8_0";
+    assert.equal(await page.inputValue('[name="miniContextK"]'), "128");
+    assert.equal(await page.isVisible('#aiMini [name="miniVision"]'), true);
+    const format = id === gemmaId || id === e2b ? "FP16" : "Q8_0";
     assert.ok((await kvCache.locator("option:checked").textContent()).startsWith("Auto (" + format + ")"));
     assert.ok((await page.textContent("#aiMiniRating")).startsWith(modelLabels[i].slice(0, 5) + " / 5"));
     descriptions.add(await page.textContent("#aiMiniDescription"));
@@ -635,7 +637,27 @@ export async function checkAssistant(page) {
     const hint = await download.getAttribute("title");
     assert.equal(hint, await page.getAttribute("#aiMiniSize", "title"));
     assert.equal(await downloadTip.textContent(), hint);
+    const card = page.locator("#gpuRuntime-vram");
+    assert.equal(await card.isVisible(), id.startsWith("Qwen4"));
     if (id === qwen) {
+      assert.equal(await card.inputValue(), "16");
+      assert.deepEqual(await card.locator("option").allTextContents(),
+        ["Эконом · 12 ГиБ", "Стандарт · 16 ГиБ", "Max · 20 ГиБ", "Max · 24 ГиБ"]);
+      await card.selectOption("12");
+      assert.match(await page.textContent("#aiMiniMemory"), /6144 МиБ · MTP выкл/);
+      const mtp = page.locator("#gpuRuntime-mtp");
+      await mtp.selectOption("on");
+      assert.match(await page.textContent("#aiMiniMemory"), /5376 МиБ · MTP вкл/);
+      assert.match(await kvSize.textContent(), /1\s?870 МиБ/);
+      await mtp.selectOption("0");
+      await card.selectOption("24");
+      await page.selectOption('[name="miniContextK"]', "1024");
+      assert.match(await page.textContent("#aiMiniMemorySummary"), /1024K · Q4_0/);
+      await card.selectOption("16");
+      assert.match(await page.textContent("#aiMiniMemorySummary"), /256K · Q4_0/);
+      assert.match(await page.textContent("#aiMiniMemory"), /MTP вкл/);
+      await page.selectOption('[name="miniContextK"]', "128");
+      await card.selectOption("12");
       await downloadHelp.hover();
       assert.ok(await downloadTip.isVisible());
       await downloadHelp.click();
@@ -657,12 +679,16 @@ export async function checkAssistant(page) {
     assert.equal(await download.isVisible(), true);
   }
   assert.equal(descriptions.size, modelNames.length);
-  assert.match(await kvSize.textContent(), /64k ≈ 3\s?168 МиБ/);
-  assert.equal(await vram.textContent(), "Требуется VRAM ≈ 6,9 ГиБ");
-  await kvCache.selectOption("f16");
-  assert.match(await kvSize.textContent(), /64k ≈ 11\s?264 МиБ/);
-  assert.equal(await vram.textContent(), "Требуется VRAM ≈ 14,8 ГиБ");
+  await modelSelect.selectOption(e2b);
+  await page.selectOption('[name="miniContextK"]', "64");
+  await page.locator('[name="miniVision"]').setChecked(false);
+  assert.match(await kvSize.textContent(), /64k ≈ 396 МиБ/);
+  assert.equal(await vram.textContent(), "Требуется VRAM ≈ 2,1 ГиБ");
+  await kvCache.selectOption("q8_0");
+  assert.match(await kvSize.textContent(), /64k ≈ 210,38 МиБ/);
+  assert.equal(await vram.textContent(), "Требуется VRAM ≈ 1,9 ГиБ");
   await modelSelect.selectOption(neutrino);
+  await page.selectOption('[name="miniContextK"]', "64");
   const effort = page.locator('[name="miniEffort"]');
   assert.ok(await thinking.isHidden());
   assert.equal(await effort.inputValue(), "medium");
@@ -676,17 +702,17 @@ export async function checkAssistant(page) {
   assert.match(await kvSize.textContent(), /64k ≈ 1\s?194,25 МиБ/);
   await kvCache.selectOption("q4_0");
   assert.match(await kvSize.textContent(), /632,25 МиБ/);
-  await modelSelect.selectOption(nanId);
-  assert.equal(await kvCache.inputValue(), "f16");
+  await modelSelect.selectOption(e2b);
+  assert.equal(await kvCache.inputValue(), "q8_0");
   await thinking.selectOption("false");
   assert.equal(await outputLimit.inputValue(), "8192");
   await thinking.selectOption("true");
   assert.equal(await outputLimit.inputValue(), "16384");
   await page.selectOption('[name="miniContextK"]', "16");
-  assert.match(await kvSize.textContent(), /16k ≈ 2\s?816 МиБ/);
-  assert.equal(await vram.textContent(), "Требуется VRAM ≈ 6,6 ГиБ");
+  assert.match(await kvSize.textContent(), /16k ≈ 57,38 МиБ/);
+  assert.equal(await vram.textContent(), "Требуется VRAM ≈ 1,7 ГиБ");
   await kvCache.selectOption("auto");
-  assert.match(await kvSize.textContent(), /16k ≈ 792 МиБ/);
+  assert.match(await kvSize.textContent(), /16k ≈ 108 МиБ/);
   assert.equal(await outputLimit.inputValue(), "8192");
   await page.selectOption('[name="miniContextK"]', "64");
   assert.equal(await outputLimit.inputValue(), "16384");
@@ -701,7 +727,7 @@ export async function checkAssistant(page) {
   await thinking.selectOption("false");
   assert.equal(await outputLimit.inputValue(), "23000");
   await modelSelect.selectOption(gemmaId);
-  await modelSelect.selectOption(nanId);
+  await modelSelect.selectOption(e2b);
   await thinking.selectOption("true");
   assert.equal(await outputLimit.inputValue(), "23000");
   await outputLimit.fill("");
@@ -709,15 +735,18 @@ export async function checkAssistant(page) {
   assert.equal(await outputLimit.inputValue(), "16384");
   await modelSelect.selectOption(gemmaId);
   const vision = page.locator('[name="miniVision"]');
+  await page.locator("#aiMiniAdvanced > summary").click();
+  assert.ok(await page.isHidden('[name="miniStreamSeconds"]'));
+  assert.ok(await vision.isVisible());
   const projector = page.locator("#aiMiniProjectorDownload");
   await modelSelect.selectOption(neutrino);
   const variant = page.locator('[name="miniProjector"]');
   assert.equal(await page.inputValue('[name="miniSource"]'), "hf");
   assert.ok(await variant.isHidden());
   assert.match(await page.textContent("#aiMiniMode"), /high/);
-  assert.equal(await vision.inputValue(), "false");
+  assert.equal(await vision.isChecked(), false);
   assert.ok(await projector.isHidden());
-  await vision.selectOption("true");
+  await vision.setChecked(true);
   assert.match(await projector.getAttribute("href"), /mmproj-Q8_0\.gguf\?download=true$/);
   assert.ok(await variant.isVisible());
   assert.equal(await variant.inputValue(), "Q8_0");
@@ -729,11 +758,11 @@ export async function checkAssistant(page) {
   assert.match(await projector.getAttribute("href"), /mmproj-BF16\.gguf\?download=true$/);
   assert.notEqual(await vram.textContent(), q8VisionVRAM);
   const bf16VisionVRAM = await vram.textContent();
-  await vision.selectOption("false");
+  await vision.setChecked(false);
   assert.ok(await variant.isHidden());
   assert.equal(await vram.textContent(), "Требуется VRAM ≈ 7,1 ГиБ");
   assert.notEqual(bf16VisionVRAM, await vram.textContent());
-  await vision.selectOption("true");
+  await vision.setChecked(true);
   await page.selectOption('[name="miniSource"]', "file");
   assert.ok(await variant.isHidden());
   assert.equal(await vram.textContent(), q8VisionVRAM);
@@ -745,28 +774,29 @@ export async function checkAssistant(page) {
   assert.ok(await variant.isHidden());
   await modelSelect.selectOption(neutrino);
   assert.equal(await variant.inputValue(), "BF16");
-  await modelSelect.selectOption(modelNames[1]);
-  assert.ok(await vision.isHidden());
+  await modelSelect.selectOption(e2b);
+  assert.ok(await vision.isVisible());
   await page.selectOption('[name="miniSource"]', "file");
   assert.ok(await page.isVisible("#aiMiniFile"));
   await page.click("#aiSave");
-  await page.locator("#aiMiniStatus").filter({hasText: "MIX-IQ3_XS.gguf"}).waitFor();
+  await page.locator("#aiMiniStatus").filter({hasText: "gemma-4-E2B-it-Q4_K_M.gguf"}).waitFor();
   await modelSelect.selectOption(gemmaId);
   assert.ok(await page.isHidden("#aiMiniAlternate"));
-  assert.equal(await vision.inputValue(), "true");
+  assert.equal(await vision.isChecked(), true);
   assert.ok(await projector.isVisible());
   assert.match(await projector.getAttribute("href"), /\/mmproj-F16\.gguf\?download=true$/);
   assert.ok(await page.isHidden("#aiMiniProjector"));
   await page.selectOption('[name="miniSource"]', "file");
   assert.ok(await page.isVisible("#aiMiniProjector"));
-  await vision.selectOption("false");
+  await vision.setChecked(false);
   assert.ok(await page.isHidden("#aiMiniProjector"));
   assert.ok(await projector.isHidden());
-  await modelSelect.selectOption(nanId);
-  assert.ok(await vision.isHidden());
+  await modelSelect.selectOption(e2b);
+  assert.ok(!await vision.isChecked());
   await modelSelect.selectOption(gemmaId);
-  assert.equal(await vision.inputValue(), "false");
-  await modelSelect.selectOption(nanId);
+  assert.equal(await vision.isChecked(), false);
+  await page.selectOption('[name="miniSource"]', "hf");
+  await modelSelect.selectOption(e2b);
   assert.equal(await page.inputValue('[name="miniContextK"]'), "64");
   assert.match(await page.textContent("#aiMiniMode"), /лимит вывода/);
   await thinking.selectOption("false");
@@ -774,16 +804,16 @@ export async function checkAssistant(page) {
   await page.selectOption('[name="miniContextK"]', "32");
   await page.selectOption('[name="miniSource"]', "file");
   assert.ok(await download.isVisible());
-  await modelSelect.selectOption(modelNames[0]);
+  await modelSelect.selectOption(gemmaId);
   assert.equal(await page.inputValue('[name="miniContextK"]'), "128");
   assert.equal(await page.inputValue('[name="miniSource"]'), "hf");
-  await modelSelect.selectOption(nanId);
+  await modelSelect.selectOption(e2b);
   assert.equal(await thinking.inputValue(), "false");
   await modelSelect.selectOption(gemmaId);
   assert.equal(await thinking.inputValue(), "true");
-  await modelSelect.selectOption(nanId);
+  await modelSelect.selectOption(e2b);
   assert.equal(await page.inputValue('[name="miniContextK"]'), "32");
-  await modelSelect.selectOption(modelNames[0]);
+  await modelSelect.selectOption(gemmaId);
   const gpu = page.locator("#aiMiniGPU");
   await gpu.filter({ hasText: "dom.webgpu.enabled" }).waitFor();
   assert.match(await gpu.textContent(), /WebGPU: false · FP16: —/);
@@ -792,6 +822,7 @@ export async function checkAssistant(page) {
   });
   await page.click("#aiSave");
   await page.locator("#aiMiniStatus").filter({ hasText: "shader-f16" }).waitFor();
+  assert.match(await page.innerText("#toasts .gpu-error:last-child"), /Не удалось загрузить модель.*Gemma 4 E4B/);
   assert.match(await gpu.textContent(), /WebGPU: true · FP16: false/);
   assert.ok(await page.isVisible("#aiConfig"));
   await page.evaluate(() => { navigator.gpu.requestAdapter = async () => null; });
@@ -822,7 +853,7 @@ export async function checkAssistant(page) {
   await page.selectOption('[name="miniContextK"]', "8");
   assert.equal(await page.inputValue('[name="miniMaxTokens"]'), "2048");
   await page.selectOption('[name="miniContextK"]', "32");
-  assert.equal(await page.inputValue('[name="miniMaxTokens"]'), "8192");
+  assert.equal(await page.inputValue('[name="miniMaxTokens"]'), "16384");
   await page.selectOption('[name="miniSource"]', "file");
   await page.setInputFiles("#aiMiniFile", { name: "bad.gguf", mimeType: "application/octet-stream", buffer: Buffer.from("GGUF") });
   async function switchLanguage(language) {
@@ -832,7 +863,7 @@ export async function checkAssistant(page) {
     assert.equal(await page.getAttribute("html", "lang"), language);
   }
   await switchLanguage("en");
-  assert.match(await page.textContent("#aiMiniReview"), /Tool use/);
+  assert.match(await page.textContent("#aiMiniReview"), /Multimodal/);
   assert.match(await download.getAttribute("title"), /clear the cache.*download the model again/);
   assert.match(await downloadHelp.getAttribute("aria-label"), /Download model from Hugging Face/);
   await downloadHelp.focus();
@@ -841,7 +872,7 @@ export async function checkAssistant(page) {
   await downloadHelp.press("Escape");
   assert.match(await modelSelect.getAttribute("title"), /preliminary rating/);
   assert.deepEqual(await modelSelect.locator("option").allTextContents(),
-    modelLabels.map(label => label.replace(",", ".").replace("ГБ", "GB")));
+    [...modelLabels].sort((a, b) => parseFloat(b.slice(2)) - parseFloat(a.slice(2))).map(label => label.replace(",", ".").replace("ГБ", "GB")));
   assert.equal(await page.textContent("#aiSave"), "Load and save");
   assert.equal(await page.textContent("#aiNew").then(s => s.trim()), "New");
   assert.equal(await page.textContent('#aiMode option[value="analyst"]'), "Analyst");
@@ -857,9 +888,9 @@ export async function checkAssistant(page) {
   assert.match(await page.getAttribute("#aiPrompt", "placeholder"), /Ask about the chart/);
   assert.match(await page.getAttribute('[name="miniContextK"]', "title"), /GPU memory/);
   assert.match(await kvCache.getAttribute("title"), /recommended format/);
-  assert.match(await kvCache.locator("option:checked").textContent(), /Auto \(Q8_0\) — Recommended/);
-  assert.equal(await kvSize.textContent(), "KV cache at 32k ≈ 476 MiB");
-  assert.equal(await vram.textContent(), "VRAM required ≈ 9.8 GiB");
+  assert.match(await kvCache.locator("option:checked").textContent(), /Auto \(FP16\) — Recommended/);
+  assert.equal(await kvSize.textContent(), "KV cache at 32k ≈ 552 MiB");
+  assert.equal(await vram.textContent(), "VRAM required ≈ 3.8 GiB");
   assert.match(await vram.getAttribute("title"), /KV cache/);
   assert.equal(await page.textContent('label[for="ai-webLimit"]'), "Results");
   assert.equal(await page.textContent('label[for="ai-loopGuard"]'), "Protection");
@@ -875,7 +906,7 @@ export async function checkAssistant(page) {
   assert.equal(await page.locator("#aiMiniFile").evaluate(el => el.files[0].name), "bad.gguf");
   assert.doesNotMatch(await page.innerHTML(".qt-ai"), /\{\{qt\d+/);
   await page.click("#aiSave");
-  await page.waitForFunction(() => document.querySelector("#aiMiniStatus").textContent.includes("MIX-Q4_K_M.gguf"));
+  await page.waitForFunction(() => document.querySelector("#aiMiniStatus").textContent.includes("gemma-4-E4B-it-Q4_K_M.gguf"));
   assert.ok(await page.locator("#aiConfig").isVisible());
   await provider.selectOption("local");
   await page.evaluate(() => { delete navigator.gpu; });

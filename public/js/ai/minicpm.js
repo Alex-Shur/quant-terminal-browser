@@ -84,6 +84,14 @@ export function miniFields(tr) {
     </select></label>
     <label>${tr("File on this device", "Файл на устройстве")}<input type="file" id="aiMiniFile" accept=".gguf"></label>
     <label>GGUF 2/2 (PLE)<input type="file" id="aiMiniPle" accept=".gguf"></label>
+    <label>Vision<input type="checkbox" name="miniVision" value="true"></label>
+    <label>${tr("Vision projector", "Модуль изображений")}<select class="in" name="miniProjector">
+      <option value="Q8_0">Q8_0</option>
+      <option value="BF16">BF16</option>
+    </select></label>
+    <p id="aiMiniProjectorInfo" hidden><a id="aiMiniProjectorDownload" target="_blank" rel="noopener noreferrer">${tr("Download mmproj-F16.gguf", "Скачать mmproj-F16.gguf")}</a> · <span id="aiMiniProjectorSize"></span>
+      <a id="aiMiniAlternate" target="_blank" rel="noopener noreferrer" hidden></a></p>
+    <label>${tr("Image projector (mmproj)", "Файл для изображений (mmproj)")}<input type="file" id="aiMiniProjector" accept=".gguf"></label>
     <p id="aiMiniMode"></p>
     <div id="aiMiniGPU" role="status"></div>
     <p id="aiMiniInfo" aria-live="polite" title="${tr(
@@ -134,23 +142,12 @@ export function miniFields(tr) {
     <details class="gpu-section" id="aiMiniAdvanced" hidden>
       <summary>${tr("Advanced settings", "Дополнительные настройки")} <small id="aiMiniAdvancedSummary"></small></summary>
       <div id="aiMiniRuntime" class="gpu-runtime"></div>
-      <label>${tr("Images", "Изображения")}<select class="in" name="miniVision">
-        <option value="true">${tr("On · Text and images", "Вкл. · Текст и изображения")}</option>
-        <option value="false">${tr("Off · Text only", "Выкл. · Только текст")}</option>
-      </select></label>
-      <label>${tr("Vision projector", "Модуль изображений")}<select class="in" name="miniProjector">
-        <option value="Q8_0">Q8_0</option>
-        <option value="BF16">BF16</option>
-      </select></label>
-      <p id="aiMiniProjectorInfo" hidden><a id="aiMiniProjectorDownload" target="_blank" rel="noopener noreferrer">${tr("Download mmproj-F16.gguf", "Скачать mmproj-F16.gguf")}</a> · <span id="aiMiniProjectorSize"></span>
-        <a id="aiMiniAlternate" target="_blank" rel="noopener noreferrer" hidden></a></p>
       <label>${tr("WebGPU streaming", "Потоковый ответ WebGPU")}<select class="in" name="miniStreamSeconds">
         <option value="1">${tr("Every second", "Каждую секунду")}</option>
         <option value="3">${tr("Every 3 seconds", "Каждые 3 секунды")}</option>
         <option value="5">${tr("Every 5 seconds", "Каждые 5 секунд")}</option>
         <option value="0">${tr("Off", "Выкл.")}</option>
       </select></label>
-      <label>${tr("Image projector (mmproj)", "Файл для изображений (mmproj)")}<input type="file" id="aiMiniProjector" accept=".gguf"></label>
       <label>${tr("Save model in browser cache", "Сохранить модель в кеше браузера")}<select class="in" name="miniCacheLocal">
         <option value="false">${tr("Off", "Выкл.")}</option>
         <option value="true">${tr("On", "Вкл.")}</option>
@@ -181,14 +178,14 @@ async function validFile(file, entry) {
   return await file.slice(0, magic.length).text() === magic;
 }
 
-export function attachMini(q, controls, saved) {
+export function attachMini(q, controls, saved, toast) {
   const drafts = browserProfiles(saved);
   const picker = controls.miniModel;
   let model = picker.value;
   const weights = () => browserModels[model];
-  const kvFormat = () => browserKVCache(model, controls.miniKVCache.value);
-  const runtime = runtimeEditor(q("MiniRuntime"), tr, refresh);
-  const loadKey = () => JSON.stringify(runtimeOptions(runtime.read(), weights(), kvFormat()));
+  const kvFormat = (choice = controls.miniKVCache.value) => browserKVCache(model, choice, +controls.miniContextK.value, runtime.read());
+  const runtime = runtimeEditor(q("MiniRuntime"), tr, refresh, controls.miniContextK);
+  const loadKey = () => JSON.stringify(runtimeOptions(runtime.read(), weights(), kvFormat(), +controls.miniContextK.value));
   const file = q("MiniFile"), status = q("MiniStatus"), save = q("Save");
   const selected = () => controls.provider.value === "browser";
   const local = () => controls.miniSource.value === "file";
@@ -197,7 +194,7 @@ export function attachMini(q, controls, saved) {
   const ple = q("MiniPle");
   const pleFile = () => local() && weights().ple ? ple.files[0] : null;
   const projector = q("MiniProjector");
-  const vision = () => !!weights().projector && controls.miniVision.value === "true";
+  const vision = () => !!weights().projector && controls.miniVision.checked;
   const variant = () => !local() && vision() && weights().alternateProjector ? controls.miniProjector.value : null;
   const entriesForSelection = () => browserWeights(model, vision(), variant());
   const imageFile = () => local() && vision() ? projector.files[0] : null;
@@ -322,7 +319,8 @@ export function attachMini(q, controls, saved) {
     q("MiniDownload-description").textContent = link.title;
     file.accept = entry.extension ?? ".gguf";
     q("MiniSize").textContent = fileSize(entry.size);
-    controls.miniKVCache.options[0].textContent = "Auto (" + kvLabel(browserKVCache(model)) + ") — " +
+    runtime.contexts(entry);
+    controls.miniKVCache.options[0].textContent = "Auto (" + kvLabel(kvFormat("auto")) + ") — " +
       tr("Recommended", "Рекомендуется");
     const contextK = +controls.miniContextK.value;
     const selectedProjector = vision() ? entriesForSelection().at(-1) : null;
@@ -333,10 +331,11 @@ export function attachMini(q, controls, saved) {
       link.textContent = tr("Required", "Обязательно") + " · GGUF 2/2 (PLE) · " + fileSize(entry.ple.size);
     }
     const localBF16 = entry.alternateProjector && imageFile()?.size === entry.alternateProjector.size;
-    const vram = estimatedVramMiB(model, contextK, kvFormat(), localBF16 ? entry.alternateProjector : selectedProjector);
+    const vram = estimatedVramMiB(model, contextK, kvFormat(), localBF16 ? entry.alternateProjector : selectedProjector, runtime.read());
     const gib = (vram / 1024).toLocaleString(tr("en-US", "ru-RU"), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-    q("MiniInfo").textContent = tr("VRAM required ≈ ", "Требуется VRAM ≈ ") + gib + tr(" GiB", " ГиБ");
-    const mib = kvCacheMiB(model, contextK, controls.miniKVCache.value)
+    q("MiniInfo").textContent = tr("VRAM required ≈ ", "Требуется VRAM ≈ ") + gib + tr(" GiB", " ГиБ") +
+      (entry.ple && vram > runtime.read().vram * 1024 ? tr(" · exceeds profile", " · превышает профиль") : "");
+    const mib = kvCacheMiB(model, contextK, kvFormat(), runtime.read())
       .toLocaleString(tr("en-US", "ru-RU"), { maximumFractionDigits: 2 });
     q("MiniKVSize").textContent = tr("KV cache at ", "KV-кеш при ") + contextK + "k ≈ " + mib + tr(" MiB", " МиБ");
     controls.miniProjector.closest(".ai-field").hidden = !variant();
@@ -398,9 +397,9 @@ export function attachMini(q, controls, saved) {
   }
 
   let lastStats;
-  function showStats(stats, previous = false) {
+  function showStats(stats) {
     lastStats = stats;
-    renderStats(q("GpuStats"), stats, previous);
+    renderStats(q("GpuStats"), stats);
   }
   function unload(error = new Error(needLoad())) {
     lastStats = null;
@@ -480,7 +479,7 @@ export function attachMini(q, controls, saved) {
       if (local() && weights().ple && !(await validFile(table, weights().ple)))
         throw Error(tr("Choose ", "Выберите ") + fileName(weights().ple));
       if (local() && vision() && !(await validFile(extra, weights().projector)) && !(await validFile(extra, weights().alternateProjector))) {
-        q("MiniAdvanced").open = true;
+        projector.focus();
         throw Error(tr("Choose ", "Выберите ") + projectorNames(weights()));
       }
       const problem = miniGPUProblem(await checkGPU());
@@ -515,12 +514,21 @@ export function attachMini(q, controls, saved) {
         unload();
         throw error;
       }
+    } catch (error) {
+      signal.throwIfAborted();
+      toast(tr("Could not load model", "Не удалось загрузить модель") + " · " + weights().label, "gpu-error", 3000);
+      // A worker can abort independently of the user's Cancel button.
+      if (/^abort(ed)?[.!]?$/i.test(error.message?.trim()) || error.name === "AbortError")
+        throw Error(tr("WebGPU interrupted model loading. Try a smaller context or reload the page.",
+          "Загрузка модели WebGPU прервалась. Попробуйте уменьшить контекст или перезагрузить страницу."));
+      throw error;
     } finally {
       loading = null;
       q("Sections").inert = false;
       buttons.forEach((button, i) => button.disabled = disabled[i]);
       refresh();
     }
+    toast(tr("Model loaded", "Модель загружена") + " · " + weights().label, "gpu-success", 2000);
   }
 
   q("MiniUnload").onclick = () => { unload(); refresh(); };
@@ -558,7 +566,7 @@ export function attachMini(q, controls, saved) {
     const level = weights().efforts ? controls.miniEffort.value : tr("On", "Вкл.");
     const tokens = limit && limit % 1024 === 0 ? limit / 1024 + "K" : limit || "Auto";
     q("MiniReasoningSummary").textContent = on ? level + " · " + tokens : off;
-    q("MiniAdvancedSummary").textContent = (stream ? stream + tr(" s", " с") : off) + (vision() ? " · Vision" : "");
+    q("MiniAdvancedSummary").textContent = stream ? stream + tr(" s", " с") : off;
     info.hidden = !on;
     info.textContent = limit ? tr("Thinking up to ", "Рассуждения до ") + limit + tr(" of ", " из ") + output.value
       : tr("Auto · shared output limit", "Auto · общий лимит вывода");
@@ -592,15 +600,12 @@ export function attachMini(q, controls, saved) {
   }
   function applyProfile(profile) {
     runtime.apply(profile.miniRuntime);
-    const context = controls.miniContextK;
-    context.querySelector('option[value="256"]')?.remove();
-    if (weights().maxContextK === 256) context.add(new Option("256", "256"));
-    context.value = profile.miniContextK;
+    runtime.contexts(weights(), profile.miniContextK);
     controls.miniStreamSeconds.value = profile.miniStreamSeconds;
     controls.miniKVCache.value = profile.miniKVCache;
     controls.miniSource.value = profile.miniSource;
     controls.miniCacheLocal.value = profile.miniCacheLocal;
-    controls.miniVision.value = profile.miniVision;
+    controls.miniVision.checked = profile.miniVision;
     controls.miniProjector.value = profile.miniProjector;
     const levels = weights().efforts;
     controls.miniThinking.closest(".ai-field").hidden = !!levels;
@@ -678,8 +683,7 @@ export function attachMini(q, controls, saved) {
       statusText(error.message);
     },
     async send(config, body, signal, preview, activity, onSample) {
-      if (lastStats) showStats(lastStats, true);
-      else showStats({});
+      showStats(lastStats ?? {});
       const result = await call({
         type: "complete", body: { ...body, seed: config.miniRuntime?.seed, overrides: samplingOverrides(config, config.miniThinking), miniBudget: config.miniBudget }, thinking: config.miniThinking, preserve: config.miniPreserve, effort: config.miniEffort,
         interval: config.miniStreamSeconds, timeout: config.modelTimeout,

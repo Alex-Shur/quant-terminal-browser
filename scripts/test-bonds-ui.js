@@ -597,6 +597,20 @@ export async function checkBonds(browser, url) {
     assert.match((await page.textContent(".bd-info")).replace(/\s/g, ""), /6060RUB/);
     await checkAlignment("proposals");
     testingCalendar = true;
+    await page.evaluate(async () => {
+      const { registry } = await import("./js/ai/registry.js");
+      const { bondTools } = await import("./js/ai/bonds.js");
+      const tools = registry({}, async () => true);
+      bondTools(tools.add);
+      const call = (name, args = {}) => tools.execute(name, args, { mode: "bonds" });
+      const proposalId = (await call("list_bond_proposals")).find(p => p.name === "План А").id;
+      const plan = await call("get_portfolio_cashflow", { proposalId, groupBy: "quarter" });
+      const bought = await call("get_portfolio_cashflow", { account: "ВТБ-счет1", groupBy: "day" });
+      if (plan.rows[0].period !== "2099-Q1" || plan.rows[0].unknownCoupons !== 1 ||
+          plan.totals[0].principal !== 6000 || bought.rows[0].period !== "2099-01-01" ||
+          bought.totals[0].principal !== 3000 || bought.totals[0].coupons !== 300)
+        throw Error("Portfolio and proposal cash flows differ from UI");
+    });
     await action("payments");
     await calendar.locator("tfoot").waitFor();
     assert.equal(await portfolioChoice.locator("option:checked").textContent(), "План А");

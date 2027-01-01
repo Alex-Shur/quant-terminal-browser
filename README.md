@@ -22,7 +22,7 @@ The **AI** tab offers [Trading Buddy and WebMCP](public/HowTo.en.md#ai-and-webmc
 
 **Python in Trading Buddy is off by default.** Enable the [Python sandbox](public/HowTo.en.md#python-sandbox) under **AI → ⚙**. The browser loads Pyodide with NumPy, Pandas and Matplotlib from jsDelivr on demand (about 23 MB). Use `/python` for local work or approve `run_python` calls from Trading Buddy and WebMCP. Python code runs in the browser without network access.
 
-Open **AI → ⚙ → Model and provider → Provider** and select **Local LLM** for a local model server such as Maya or **Browser WebGPU** for MiniCPM5, Qwen4, Inkling 2 Mini, Nanbeige, Neutrino 2 or Gemma 4 (E2B or E4B) in the tab. Cloud options include OpenRouter, OpenAI, DeepSeek, Anthropic, Google Gemini, Groq, Mistral or Custom. For server models, click **Load models** or enter a model ID manually. Auto routes cloud requests through the local proxy when available. On GitHub Pages without a paired proxy, the browser connects directly if the provider allows CORS. Set an environment variable such as `QT_OPENROUTER_API_KEY` before starting the proxy to keep the key on the server. Keys entered in the browser stay in tab memory until reload. See [cloud provider setup](public/HowTo.en.md#cloud-providers).
+Open **AI → ⚙ → Model and provider → Provider** and select **Local LLM** for a local model server such as Maya or **Browser WebGPU** for Qwen4, Inkling 2 Mini, Neutrino 2 or Gemma 4 (E2B or E4B) in the tab. Cloud options include OpenRouter, OpenAI, DeepSeek, Anthropic, Google Gemini, Groq, Mistral or Custom. For server models, click **Load models** or enter a model ID manually. Auto routes cloud requests through the local proxy when available. On GitHub Pages without a paired proxy, the browser connects directly if the provider allows CORS. Set an environment variable such as `QT_OPENROUTER_API_KEY` before starting the proxy to keep the key on the server. Keys entered in the browser stay in tab memory until reload. See [cloud provider setup](public/HowTo.en.md#cloud-providers).
 
 To write a custom JavaScript indicator, start with the [indicator editor guide](public/HowTo.en.md#indicator-editor) and the [reference for all 60 methods of `ta`](public/HowTo.en.md#ta-methods).
 
@@ -82,7 +82,7 @@ Open [AI Lab](https://alex-shur.github.io/quant-terminal-browser/gemma.html) in 
 
 ### Start Chrome with Vulkan on NVIDIA
 
-If Chrome finds no adapter or shows **FP16 · нет** (no), check that graphics acceleration is enabled in `chrome://settings/system`. The following flags worked in the MiniCPM5 test on Linux with Chrome 159.0.8154.112, NVIDIA Lovelace and driver 580.159.04. Run this command in a Linux terminal.
+If Chrome finds no adapter or shows **FP16 · нет** (no), check that graphics acceleration is enabled in `chrome://settings/system`. The following flags worked in the WebGPU test on Linux with Chrome 159.0.8154.112, NVIDIA Lovelace and driver 580.159.04. Run this command in a Linux terminal.
 
 ```bash
 google-chrome \
@@ -101,14 +101,27 @@ google-chrome \
 
 1. Open the [terminal](https://alex-shur.github.io/quant-terminal-browser/) in the same profile. For local hosting, run `npm run serve` or `uv run --project proxy proxy/proxy.py` from the project directory and open `http://127.0.0.1:4173/`. Diagnostics are available in [local AI Lab](http://127.0.0.1:4173/gemma.html).
 2. Select **AI → ⚙ → Model and provider → Provider → Browser WebGPU**.
-3. Choose any model. The default **Hugging Face** source automatically downloads the selected model when you click **Load and save**. Later loads use the site cache. If the browser clears the cache, the model downloads again. To keep a separate copy on disk, click **Download model from Hugging Face**. To open it, choose **Model source → Local file → File on this device**. GitHub Pages and the local URL use separate caches. The **Thinking** setting is saved per model along with the source, context and output limit. It defaults to on for all WebGPU models, including MiniCPM5 MIX (Neutrino 2 uses medium). With a context of 32k or more, reasoning and the answer share a default output budget of 16,384 tokens with Thinking on or 8,192 with it off. A 16k window defaults to 8,192 tokens and an 8k window to 2,048. A manual limit of up to 32,768 is saved per model. Clear **Max output** and leave the field to restore automatic limits.
+3. Choose any model. The default **Hugging Face** source automatically downloads the selected model when you click **Load and save**. Later loads use the site cache. If the browser clears the cache, the model downloads again. To keep a separate copy on disk, click **Download model from Hugging Face**. To open it, choose **Model source → Local file → File on this device**. GitHub Pages and the local URL use separate caches. The **Thinking** setting is saved per model along with the source, context and output limit. It defaults to on for all WebGPU models (Neutrino 2 uses medium). With a context of 32k or more, reasoning and the answer share a default output budget of 16,384 tokens with Thinking on or 8,192 with it off. A 16k window defaults to 8,192 tokens and an 8k window to 2,048. A manual limit of up to 32,768 is saved per model. Clear **Max output** and leave the field to restore automatic limits.
 4. Click **Load and save**. If GPU memory runs low, free some VRAM and reduce the context from 64k to 32k, 16k or 8k. After loading, try a short prompt in **Chat** mode.
 
-**[Qwen4-35B-A3B GSQ-RCO IQ2_S](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF)** comes in two variants. [Q2-MSE](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/tree/main/Q2-MSE) uses 19.15 GB of disk space and 5.36 GiB of RAM for PLE. [Q1](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/tree/main/Q1_0) uses 16.27 GB of disk space and 2.68 GiB of RAM for PLE. Both need about 12.5 GiB of VRAM for weights plus memory for context and computation.
+**[Qwen4-35B-A3B GSQ-RCO IQ2_S](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF)** comes in two variants. [Q2-MSE](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/tree/main/Q2-MSE) uses 19.15 GB of disk space and 5.36 GiB of RAM for PLE. [Q1](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/tree/main/Q1_0) uses 16.27 GB of disk space and 2.68 GiB of RAM for PLE.
 
-Hugging Face downloads the files automatically. For local loading, select both GGUF shards from the same folder. Choose the file ending in `00001-of-00002.gguf` in the first field and `00002-of-00002.gguf` in the second. For Vision also select [mmproj-Qwen4-35B-A3B-BF16.gguf](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/blob/main/mmproj-Qwen4-35B-A3B-BF16.gguf). Tarkh files are incompatible with these profiles. Both variants use built-in multi-token prediction (MTP) with up to two draft tokens per step. No separate draft model is needed.
+Hugging Face downloads the files automatically. For local loading, select both GGUF shards from the same folder. Choose the file ending in `00001-of-00002.gguf` in the first field and `00002-of-00002.gguf` in the second. For Vision also select [mmproj-Qwen4-35B-A3B-BF16.gguf](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/blob/main/mmproj-Qwen4-35B-A3B-BF16.gguf). Tarkh files are incompatible with these profiles.
 
-Defaults include 128k context (up to 256k), 65,536 output tokens, an 8,192-token reasoning budget and Q8_0 KV cache. Full mode keeps reasoning and text tool calls with results in memory for the current chat as context permits. Changing system instructions or the tool list may require recomputation. Unloading the model clears the KV cache.
+Under **Memory and context → VRAM profile** choose the memory available to Qwen4. The default is **Standard · 16 GiB** with a 128K context. This profile suits 64–256K. Saved profiles take precedence. Auto uses the wllama profiles for both variants.
+
+| VRAM | Expert placement with MTP on Auto | Auto KV cache |
+|---|---|---|
+| Economy · 12 GiB | System RAM with a 7 GiB GPU cache at 64K or less and 6 GiB at 128K and 256K. MTP off | Q8_0 through 128K, Q4_0 at 256K |
+| Standard · 16 GiB | All experts on GPU, MTP on | Q8_0 through 128K, Q4_0 at 256K |
+| Max · 20 GiB | All experts on GPU, MTP on | Q8_0 through 256K |
+| Max · 24 GiB | All experts on GPU, MTP on | Q8_0 through 512K, Q4_0 at 1M |
+
+In **Memory and context**, set **Multi-token prediction (MTP)** to **Auto**, **On** or **Off**. Auto enables MTP from 16 GiB. On also works with cached experts. At 12 GiB and 128K, switching MTP on changes the expert cache from 6144 to 5376 MiB and the automatic batch sizes from 512/512 to 256/256. Save and reload the model to apply the profile. MTP may improve generation speed while slowing prompt processing.
+
+PLE stays in system RAM. Built-in MTP proposes up to two tokens per step. The VRAM estimate uses measurements for the selected MTP profile and accounts for optional Vision. With Q8_0 and Q4_0, MTP adds 10% to the KV cache. Leave room for other applications. Select Auto for KV, Batch and UBatch to follow the profile. Manual overrides can increase memory use. For windows below 64K, the 64K profile uses your actual context length.
+
+Defaults include 128k context (up to 1M on the 24 GiB profile), 65,536 output tokens, an 8,192-token reasoning budget and Q8_0 KV cache. Full mode keeps reasoning and text tool calls with results in memory for the current chat as context permits. Changing system instructions or the tool list may require recomputation. Unloading the model clears the KV cache.
 
 **[Inkling 2 Mini IQ2_S](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF/tree/main)** (8.98 GB) loads from Hugging Face or the local file `Inkling-2-Mini-GSQ-RCO-IQ2_S.gguf`. For images, enable Vision and use `mmproj-Inkling-2-Mini-BF16.gguf` (0.64 GB). Vision is off by default. The default profile uses High reasoning, a 128K context and Q8_0 KV cache. Both `n_batch` and `n_ubatch` are set to 512. The runtime can reduce the internal microbatch to fit working memory. Saved context settings take precedence.
 
@@ -130,7 +143,6 @@ Run `npm run serve` and open [AI Lab](http://127.0.0.1:4173/gemma.html). On HTTP
 | Gemma 4 E4B | 3.36 GB | 4.98 GB |
 | LFM2-8B-A1B (MoE) | — | 5.04 GB |
 | [LFM2.5-8B-A1B](https://huggingface.co/LiquidAI/LFM2.5-8B-A1B-GGUF) (MoE) | — | 5.16 GB |
-| MiniCPM5-15B-A2.5B (MoE) | — | 9.12 GB |
 
 1. Select the engine and model. For a speed comparison use 8k context, 512 output tokens, streaming on and images, thinking and tools off. Click **Загрузить**, then **Запустить**. Run the same prompt twice and record both runs.
 2. Use **Выгрузить** to switch engines. The comparison table and JSON export include the backend. The two engines use different weight formats and report their own decoding speeds. Export before closing the page.
@@ -138,7 +150,7 @@ Run `npm run serve` and open [AI Lab](http://127.0.0.1:4173/gemma.html). On HTTP
 
 LFM2.5 always uses Thinking. Its output limit includes reasoning tokens. The default for this model is 2,048 tokens. For UD-Q4_K_S, select the same model card and load your local file. The comparison table and JSON show the quantization detected from the file name. LFM2 has Thinking disabled. Compare both decoding speed and total time to a complete answer.
 
-Trading Buddy and AI Lab share a local build of wllama 4.1.0 (based on `11d11ca` with WebGPU MTP verification for Qwen4, WASM build `d9f64433`). The JavaScript and WASM files ship together. Use a browser with JSPI and relaxed SIMD for WebGPU. The terminal does not load the compatibility build from a CDN. LiteRT comes from jsDelivr. Hugging Face weights are cached separately by engine, profile and site address. A selected local file is read directly. Prompts and images are processed locally. The Tools preset uses simulated quotes.
+Trading Buddy and AI Lab share a local build of wllama 4.1.0 (based on `3be7da8` with WebGPU expert caching and MTP for Qwen4, WASM build `7a8844fe`). The JavaScript and WASM files ship together. Use a browser with JSPI and relaxed SIMD for WebGPU. The terminal does not load the compatibility build from a CDN. LiteRT comes from jsDelivr. Hugging Face weights are cached separately by engine, profile and site address. A selected local file is read directly. Prompts and images are processed locally. The Tools preset uses simulated quotes.
 
 Check the WebGPU badge and FP16 status. LiteRT uses WebGPU. Without WebGPU FP16, the lab uses CPU for wllama. Large CPU models need cross-origin isolation and multithreaded WebAssembly. The local preview sets the required headers only for the lab and its worker. GitHub Pages does not provide these headers by default.
 

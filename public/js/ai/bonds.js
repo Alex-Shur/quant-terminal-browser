@@ -4,7 +4,10 @@ import {
   filterBonds,
   checkLiquidity,
   couponMonths,
+  moscowToday,
+  paymentSchedules,
 } from "../bond-analysis.js";
+import { calendarReport, calendarSource, incomeCandidates, incomePlan, incomeRange } from "./bond-income.js";
 import { readBonds, updateBonds } from "../../browser/bond-store.js";
 export { readBonds };
 import { array, check, integer, number, object, randomId, str } from "./registry.js";
@@ -23,7 +26,7 @@ const price = {
   description: "Clean price as percent of face value",
 };
 const fields =
-  "SECID,BOARDID,ISIN,SHORTNAME,SECNAME,FACEVALUE,FACEUNIT,CURRENCYID,ACCRUEDINT,COUPONVALUE,COUPONPERCENT,NEXTCOUPON,MATDATE,OFFERDATE,PREVLEGALCLOSEPRICE,PREVPRICE,SETTLEDATE,BONDTYPE";
+  "SECID,BOARDID,ISIN,SHORTNAME,SECNAME,LOTSIZE,FACEVALUE,FACEUNIT,CURRENCYID,ACCRUEDINT,COUPONVALUE,COUPONPERCENT,NEXTCOUPON,MATDATE,OFFERDATE,PREVLEGALCLOSEPRICE,PREVPRICE,SETTLEDATE,BONDTYPE";
 const quotes = "SECID,BOARDID,LAST,YIELD,DURATION,NUMTRADES,SYSTIME";
 const unit = (value) => (value === "SUR" ? "RUB" : value);
 const positive = (value) => Number.isFinite(value) && value > 0;
@@ -149,6 +152,7 @@ export async function bondMarket(signal, progress) {
       type: s.BONDTYPE,
       currency,
       settlementCurrency: unit(s.CURRENCYID),
+      lotSize: s.LOTSIZE,
       face: s.FACEVALUE,
       pricePct,
       priceSource: source ?? null,
@@ -222,11 +226,16 @@ async function info({ secid }, signal) {
   };
 }
 export async function cashflow(bond, signal, from) {
+  const rows = await publishedCashflow(bond.secid, signal);
+  return rows.filter(p => from ? p.date >= from : p.date > bond.settlement);
+}
+
+async function publishedCashflow(secid, signal) {
   const payments = [];
   let start = 0;
   while (true) {
     const result = await iss(
-      "statistics/engines/stock/markets/bonds/bondization/" + bond.secid,
+      "statistics/engines/stock/markets/bonds/bondization/" + secid,
       {
         start,
         "iss.only": "coupons,coupons.cursor,amortizations,amortizations.cursor",
@@ -250,14 +259,8 @@ export async function cashflow(bond, signal, from) {
       );
       for (const row of page) {
         const date = type === "coupons" ? row.COUPONDATE : row.AMORTDATE;
-        check(/^\d{4}-\d{2}-\d{2}$/.test(date) && (!row.SECID || row.SECID === bond.secid), "Invalid ISS payment");
-        if (from ? date >= from : date > bond.settlement)
-          payments.push({
-            date,
-            type,
-            amount: row.VALUE,
-            currency: unit(row.FACEUNIT),
-          });
+        check(/^\d{4}-\d{2}-\d{2}$/.test(date) && (!row.SECID || row.SECID === secid), "Invalid ISS payment");
+        payments.push({ date, type, amount: row.VALUE ?? null, currency: unit(row.FACEUNIT) });
       }
       more ||= start + page.length < cursor.TOTAL;
     }
@@ -618,6 +621,81 @@ export function portfolioPerformance(state, market, { account, secid, offset = 0
   };
 }
 
+const paymentRange = {
+  from: { ...date, description: "First payment date inclusive, YYYY-MM-DD. Default today in Moscow." },
+  to: { ...date, description: "Last payment date inclusive, YYYY-MM-DD. Default through maturity." },
+};
+function paymentWindow(args) {
+  const from = args.from ?? moscowToday(), to = args.to;
+  for (const value of [from, to]) {
+    if (value == null) continue;
+    check(Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value,
+      "Invalid payment date. Use YYYY-MM-DD.");
+  }
+  check(!to || from <= to, "Invalid payment date range");
+  return { from, to };
+}
+
+// Reuse the calendar's bounded parallelism, retries and ISS cache keys. A failed
+// request or an unpublished schedule must not be reported as zero income.
+async function publishedPayments(issues, range, signal) {
+  const schedules = new Map();
+  const errors = await paymentSchedules(issues, schedules,
+    (secid, _, abort) => publishedCashflow(secid, abort), signal ?? new AbortController().signal);
+  const noSchedule = [];
+  for (const [secid, rows] of schedules) {
+    if (!rows.length) noSchedule.push(secid);
+    schedules.set(secid, rows.filter(p => p.date >= range.from && (!range.to || p.date <= range.to)));
+  }
+  return { schedules, errors, noSchedule };
+}
+
+async function searchByCoupon(args, signal) {
+  check(args.months || args.from || args.to, "Provide months (1–12), from or to for coupon dates");
+  const range = paymentWindow(args);
+  const { query, type, currency, offset = 0, limit = 30 } = args;
+  const months = new Set(args.months);
+  const market = filterBonds(await bondMarket(signal), { query, type, currency });
+  const distinct = new Map();
+  for (const bond of market) if (!distinct.has(bond.secid)) distinct.set(bond.secid, bond);
+  const candidates = [...distinct.values()].sort((a, b) => a.secid.localeCompare(b.secid));
+  const page = candidates.slice(offset, offset + limit);
+  const { schedules, errors, noSchedule } = await publishedPayments(page, range, signal);
+  const bonds = [];
+  for (const { secid, name, maturity, currency, yieldPct } of page) {
+    const coupons = schedules.get(secid)?.filter(p => p.type === "coupons");
+    if (!coupons?.length) continue;
+    const month = p => Number(p.date.slice(5, 7));
+    const matching = coupons.filter(p => !months.size || months.has(month(p)));
+    if (!matching.length) continue;
+    if (args.matchAll && months.size && new Set(matching.map(month)).size !== months.size) continue;
+    bonds.push({ secid, name, maturity, currency, yieldPct,
+      couponMonths: [...new Set(coupons.map(month))].sort((a, b) => a - b),
+      firstMatch: matching[0].date, matchingCount: matching.length });
+  }
+  const end = offset + page.length;
+  return { ...range, candidates: candidates.length, scanned: page.length,
+    nextOffset: end < candidates.length ? end : null, errors, noSchedule, bonds };
+}
+
+async function batchCashflow(args, signal) {
+  const range = paymentWindow(args);
+  const secids = [...new Set(args.secids.map(id => id.toUpperCase()))];
+  const { schedules, errors, noSchedule } = await publishedPayments(secids.map(secid => ({ secid })), range, signal);
+  const payments = [];
+  for (const secid of secids) {
+    for (const p of schedules.get(secid) ?? []) {
+      if (!args.type || p.type === args.type)
+        payments.push({ secid, ...p });
+    }
+  }
+  payments.sort((a, b) => a.date.localeCompare(b.date) || a.secid.localeCompare(b.secid));
+  const { offset = 0, limit = 200 } = args;
+  return { ...range, secids, errors, noSchedule, total: payments.length,
+    nextOffset: offset + limit < payments.length ? offset + limit : null,
+    payments: payments.slice(offset, offset + limit) };
+}
+
 export function bondTools(add) {
   function tool(name, description, schema, required, run, options = {}) {
     add(name, description, schema, required, (args, _, signal) => run(args, signal), {
@@ -713,6 +791,28 @@ export function bondTools(add) {
       return { total: results.length, offset, dates, directoryLoaded, bonds };
     },
     { approveWhen: localScreen },
+  );
+  tool(
+    "search_bonds_by_coupon",
+    "Find MOEX bonds by published coupon dates. Supply months and/or payment dates, not maturity. Filter by query (e.g. ОФЗ). Pages count candidates before matching. Follow nextOffset even for empty pages. Get exact dates with get_bonds_cashflow.",
+    {
+      query: str(), currency: str(5), type: { ...str(), description: "MOEX BONDTYPE" },
+      months: { ...array(integer(1, 12), 12), description: "Calendar months, e.g. [3,9]. Match any by default." },
+      matchAll: { type: "boolean", description: "Require a coupon in every listed month within the range." },
+      ...paymentRange, offset: integer(0, 100000), limit: integer(1, 50),
+    },
+    [], searchByCoupon,
+  );
+  tool(
+    "get_bonds_cashflow",
+    "MOEX ISS payment calendar for 1–20 SECIDs. Per bond, coupons are income, amortizations are principal including redemption. Null amount means unknown. Follow nextOffset for more payments. Check errors and noSchedule.",
+    {
+      secids: array({ ...code, description: "MOEX SECID, e.g. SU26238RMFS4" }, 20),
+      ...paymentRange,
+      type: { ...str(16), enum: ["coupons", "amortizations"], description: "Omit for both." },
+      offset: integer(0, 1000000), limit: integer(1, 500),
+    },
+    ["secids"], batchCashflow,
   );
   tool("get_bond_info", "Get ISS bond details, price, issuer and INN.", identifier, ["secid"], info);
   for (const calc of [false, true]) {
@@ -882,6 +982,55 @@ export function bondTools(add) {
   edit("favorites", "add", "add_bond_favorite", "Add a bond to local favorites.", identifier, ["secid"]);
   const exact = { secid: { ...code, description: "Exact SECID from local records" } };
   const token = { ...str(32), pattern: "^[a-f0-9]{32}$" };
+  tool(
+    "get_portfolio_cashflow",
+    "Upcoming gross payments for actual bonds (all or one account), or a saved proposalId after settlement. Totals by currency over the entire interval, rows only for published payments. Coupons exclude principal. Check unknown counts and errors.",
+    {
+      account: accountSchema, proposalId: token, ...paymentRange,
+      groupBy: { ...str(7), enum: ["day", "month", "quarter", "year"], description: "Default month" },
+      offset: integer(0, 1000000), limit: integer(1, 500),
+    },
+    [],
+    async (args, signal) => {
+      const range = paymentWindow(args);
+      check(range.from >= moscowToday(), "Portfolio cash flow starts today or later");
+      check(!args.proposalId || args.account === undefined, "Choose either account or proposalId");
+      const state = await readBonds();
+      const market = args.proposalId ? await bondMarket(signal) : [];
+      const { positions, settlements, proposal, missingSettlement } = calendarSource(state, args, market);
+      const { schedules, errors, noSchedule } = await publishedPayments(positions, range, signal);
+      return { proposal, account: args.account, positionCount: positions.length,
+        missingSettlement, errors, noSchedule, ...calendarReport(positions, schedules, range, args, settlements) };
+    },
+    sensitive,
+  );
+  tool(
+    "build_bond_income_portfolio",
+    "Build a draft bond portfolio with monthly or quarterly coupons using ISS schedules and dirty lot costs. Default RUB OFZ, 5 years including current month. Up to 100 eligible issues by trades today. Never buys or saves. To save on request pass positions to save_bond_proposal.",
+    {
+      budget: { ...number, minimum: 0.01, maximum: 1e12, description: "Budget including accrued interest" },
+      frequency: { ...str(9), enum: ["monthly", "quarterly"], description: "Default monthly" },
+      quarterlyFallback: { type: "boolean", description: "Try quarterly if monthly coverage is incomplete. Default true." },
+      years: integer(1, 10), from: paymentRange.from,
+      to: { ...date, description: "Inclusive horizon end YYYY-MM-DD, instead of years." },
+      query: { ...str(), description: "Issue name or code. Defaults to ОФЗ unless type or secids provided." },
+      type: { ...str(), description: "MOEX BONDTYPE" }, currency: str(5),
+      secids: array({ ...code, description: "Exact SECID" }, 100),
+      minYield: number, maxYield: number, maxIssues: integer(1, 20),
+    },
+    ["budget"],
+    async (args, signal) => {
+      check(!(args.to && args.years), "Supply either years or to");
+      const { from, to } = paymentWindow(args);
+      const range = incomeRange(from, to, args.years);
+      const { candidates, eligible, excludedSecids } = incomeCandidates(await bondMarket(signal), args);
+      const { schedules, errors, noSchedule } = await publishedPayments(candidates, range, signal);
+      const unknownCoupons = candidates.filter(b => schedules.get(b.secid)?.some(p =>
+        p.type === "coupons" && p.date > b.settlement && p.amount == null)).map(b => b.secid);
+      return { ...range, eligible, scanned: candidates.length, excludedSecids, errors, noSchedule, unknownCoupons,
+        ...incomePlan(candidates, schedules, range, args) };
+    },
+  );
   tool(
     "list_bond_proposals",
     "List saved model portfolios with IDs, revisions and notes. Actual holdings are separate.",

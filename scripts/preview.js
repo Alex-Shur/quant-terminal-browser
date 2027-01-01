@@ -173,7 +173,10 @@ export async function preview({ port = 0, mount = "/", proxy = false, chatgpt = 
       if (cache && relative === "index.html")
         body = body.toString().replace("<head>", '<head><meta name="qt-ohlcv-cache" content="1">');
       // Opt in for the terminal because isolation affects external resources and popups.
-      if (relative === "gemma.html" || relative === "gemma/worker.js" ||
+      const sandbox = ["js/ai/artifact-frame.html", "js/ai/sandbox-frame.html",
+        "js/ai/python-frame.html", "js/strategy-frame.html"].includes(relative);
+      if (sandbox) res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+      if (sandbox || relative === "gemma.html" || relative === "gemma/worker.js" ||
           relative === "js/ai/minicpm-worker.js" ||
           (relative === "index.html" && url.searchParams.get("webgpu") === "1")) {
         res.setHeader("Cross-Origin-Opener-Policy", "same-origin");

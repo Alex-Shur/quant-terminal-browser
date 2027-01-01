@@ -1020,6 +1020,15 @@ table.t tbody tr:hover {
 .toast.err {
   border-left-color: var(--down);
 }
+.toast.gpu-error,
+.toast.gpu-success {
+  color: var(--down);
+  border-left-color: currentColor;
+  pointer-events: none;
+}
+.toast.gpu-success {
+  color: var(--up);
+}
 .toast.alert {
   border-left-color: #f7a600;
 }

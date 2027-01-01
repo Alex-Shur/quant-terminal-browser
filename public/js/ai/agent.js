@@ -281,6 +281,28 @@ function functionSpec({ name, description, inputSchema }) {
   return { type: "function", function: { name, description, parameters: inputSchema } };
 }
 
+// Only remember names and positions in live history. Regenerate schemas from
+// the current role on every request. Never persist routing text in chat logs.
+const schemaPositions = new WeakMap();
+function schemaBlock(tools) {
+  return tools.length ? "\n\nLoaded tool schemas (invoke via call_tool):\n" +
+    JSON.stringify(tools.map(t => functionSpec(t).function)) : "";
+}
+
+function resolveCall(fn, router, exposed) {
+  const input = JSON.parse(fn.arguments);
+  if (!router.native) return { name: fn.name, input };
+  if (fn.name !== "call_tool") {
+    check(!router.deferred(fn.name), "Use call_tool with name and arguments for " + fn.name);
+    return { name: fn.name, input };
+  }
+  check(input && typeof input.name === "string" && Object.keys(input).length === 2 &&
+    input.arguments && typeof input.arguments === "object" && !Array.isArray(input.arguments),
+    "Expected call_tool with name and arguments object");
+  check(router.deferred(input.name) && exposed.has(input.name), "Use load_tools first or call a native tool directly");
+  return { name: input.name, input: input.arguments };
+}
+
 // Model image support only affects the chat. The user's tool selection also applies to WebMCP.
 export function modelTools(tools, mode, { supportsImages = defaultSupportsImages }, options) {
   const list = tools.list(mode, options);
@@ -349,6 +371,7 @@ export async function runAgent({
   callProgress = () => {},
   confirmMoreCalls,
   preview = () => {},
+  onIntermediate = () => preview(null),
   trace,
   onReasoning,
   notice = () => {},
@@ -366,7 +389,7 @@ export async function runAgent({
   const windowSize = contextCapacity(config);
   check(
     Number.isSafeInteger(windowSize) && windowSize >= 8192 && maxTokens < windowSize &&
-      (config.provider === "chatgpt" || (windowSize <= 512 * 1024 && Number.isInteger(windowSize / 1024))),
+      (config.provider === "chatgpt" || (windowSize <= (config.provider === "browser" && browserModels[model]?.ple ? 1024 : 512) * 1024 && Number.isInteger(windowSize / 1024))),
     "Choose a larger context or reduce max output.",
   );
   check(reasoning === "server" || allowedReasoning(config).includes(reasoning), "Invalid reasoning level");
@@ -376,24 +399,28 @@ export async function runAgent({
   const available = new Set(catalog.map(t => t.name));
   const browser = protocol === "minicpm";
   const fullThinking = browser && config.miniThinking && config.miniPreserve === "full";
-  const replayScope = fullThinking && browserModels[model]?.ple ? JSON.stringify([mode, [...available]]) : undefined;
-  const router = routeTools(catalog, config.toolRouter, history.at(-1)?.content, browser ? previousRoute ?? [] : undefined);
+  const replayScope = fullThinking && browserModels[model]?.ple ? JSON.stringify([mode, config.toolRouter, [...available]]) : undefined;
+  const router = routeTools(catalog, config.toolRouter, history.at(-1)?.content, browser || config.toolRouter === "hybridCache" ? previousRoute ?? [] : undefined);
   const canCapture = available.has("capture_chart");
   const fence = "data_" + randomId();
   const role = rolePrompts(config.rolePrompts)[mode] || roleDefault(mode);
-  let specs, exposed, system;
+  let specs, exposed, system, deferred;
   function refreshTools() {
-    specs = router.list().map(functionSpec);
-    exposed = new Set(specs.map(t => t.function.name));
+    const selected = router.list();
+    specs = (router.native ?? selected).map(functionSpec);
+    deferred = router.native ? selected.filter(t => router.deferred(t.name)) : [];
+    exposed = new Set(selected.map(t => t.name));
     exposed.delete("load_tools");
     onRoute([...exposed]);
-    system = role + (role === roleDefault(mode) ? " " : "\n\n") + automaticInstructions(exposed, config, browser ? null : fence) +
+    system = role + (role === roleDefault(mode) ? " " : "\n\n") + automaticInstructions(router.native ? available : exposed, config, browser || router.native ? null : fence, mode) +
+      (router.native ? ' Call native tools directly. For additional tools use call_tool with {"name":"tool_name","arguments":{}} only after their schemas appear in the conversation.' : "") +
       (router.load ? " Before reporting a missing capability, check load_tools and request relevant groups. Only use tools after their schemas appear." : "");
   }
   refreshTools();
   // Keep the latest prompt and trim only complete earlier turns.
   const warnIndicators = indicatorWarnings(notice);
   let prompt = history.at(-1);
+  const promptSchemas = new Set();
   // Reuse only bounded excerpts of past AI results in this request, under
   // a fresh data fence. Never replay calls, raw code, images or approvals.
   if (prompt && recoveredResults.length) {
@@ -435,13 +462,29 @@ export async function runAgent({
   if (prompt) {
     const previous = history.slice(0, -1);
     // Managed conversations have already been compacted. Never trim away their protected tail.
-    const retained = config.autoCompact
+    let retained = config.autoCompact
       ? previous
-      : recentHistory(previous, windowSize, maxTokens, summary + prompt.content);
+      : recentHistory(previous, windowSize, maxTokens, summary + prompt.content + schemaBlock(deferred));
+    const entries = retained;
+    if (deferred.length) {
+      const remaining = new Map(deferred.map(t => [t.name, t]));
+      retained = retained.map(entry => {
+        const names = schemaPositions.get(entry);
+        if (!names) return entry;
+        const here = names.map(name => remaining.get(name)).filter(Boolean);
+        here.forEach(t => remaining.delete(t.name));
+        return here.length ? { ...entry, content: entry.content + schemaBlock(here) } : entry;
+      });
+      if (remaining.size) {
+        for (const name of remaining.keys()) promptSchemas.add(name);
+        schemaPositions.set(history.at(-1), [...promptSchemas]);
+        prompt = { ...prompt, content: prompt.content + schemaBlock([...remaining.values()]) };
+      }
+    }
     if (fullThinking) {
       const used = new TextEncoder().encode(JSON.stringify([messages, retained, prompt, specs])).length;
       const budget = Math.min(windowSize * 0.75, (windowSize - maxTokens - 512) * 3 - used);
-      messages.push(...withReasoning(retained, model, budget, retained, replayScope), prompt);
+      messages.push(...withReasoning(retained, model, budget, entries, replayScope), prompt);
     } else messages.push(...retained, prompt);
   }
   let turnStart = messages.length - 1, compacted = false;
@@ -600,7 +643,7 @@ export async function runAgent({
       }
       return msg.content;
     }
-    preview(null);
+    onIntermediate(msg.content);
     check(Array.isArray(msg.tool_calls), tr("Invalid tool call list", "Некорректный список вызовов"));
     check(specs.length, tr("Tools disabled. Check the mode and AI → Tools.",
       "Инструменты отключены. Проверьте режим и раздел AI → Функции."));
@@ -644,7 +687,7 @@ export async function runAgent({
     for (const call of calls) {
       signal.throwIfAborted();
       callProgress(++used, limit);
-      let output, image;
+      let output, image, target = call.function.name, schemas = "";
       const loop = blocked ? null : guard.before(call.function);
       if (loop) {
         warn(loop);
@@ -653,17 +696,22 @@ export async function runAgent({
       if (blocked) output = { error: "Loop detected. Skipped this action. Change approach." };
       else
         try {
-          const { name, arguments: args } = call.function;
+          const { name, input } = resolveCall(call.function, router, exposed);
+          target = name;
           check(
             name !== "capture_chart" || canCapture,
             "Chart images unavailable. Use candle data instead.",
           );
           if (router.load && name === "load_tools") {
-            output = router.load(JSON.parse(args));
+            output = router.load(input);
+            if (router.native) {
+              const loaded = new Set(output.tools);
+              schemas = schemaBlock(catalog.filter(t => loaded.has(t.name) && router.deferred(t.name)));
+            }
           } else {
             check(available.has(name), "Tool unavailable: " + name);
             check(exposed.has(name), "Request the group via load_tools first: " + name);
-            output = await tools.execute(name, JSON.parse(args), { signal, mode });
+            output = await tools.execute(name, input, { signal, mode });
           }
           if ((name === "capture_chart" || name === "run_python") && output.image) {
             const { image: url, ...result } = output;
@@ -678,7 +726,7 @@ export async function runAgent({
           output = e.web ?? { error: e.message };
         }
       if (!blocked) {
-        if (["get_chart_context", "get_multi_timeframe"].includes(call.function.name))
+        if (["get_chart_context", "get_multi_timeframe"].includes(target))
           warnIndicators(output);
         const repeated = guard.after(output);
         if (repeated) {
@@ -689,7 +737,7 @@ export async function runAgent({
       messages.push({
         role: "tool",
         tool_call_id: call.id,
-        content: applySpotlighting(output, fence, call.function.name),
+        content: applySpotlighting(output, fence, target) + schemas,
         ...(image ? { image } : {}),
       });
     }
@@ -705,6 +753,8 @@ export async function runAgent({
       });
     const next = await compactToolRound({
       messages, turn: turnStart, batch, tools: finalizing ? [] : specs, config, signal, send,
+      // The current user prompt survives compaction with its own schemas.
+      schemas: schemaBlock(deferred.filter(t => !promptSchemas.has(t.name))),
       usage: usage?.total_tokens ?? (usage?.input_tokens ?? 0) + (usage?.cache_read_input_tokens ?? 0) + (usage?.output_tokens ?? 0),
       notify: error => notice(error
         ? tr("Could not summarize tool results: ", "Не удалось сжать результаты инструментов: ") + error.message

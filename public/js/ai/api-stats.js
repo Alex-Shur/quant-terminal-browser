@@ -55,18 +55,20 @@ export function apiMeter(report, clock = () => performance.now()) {
   };
 }
 
-export function renderStats(row, stats, previous = false) {
+export function renderStats(row, stats) {
   const number = value => value.toLocaleString(document.documentElement.lang || undefined, { maximumFractionDigits: 1 });
   const speed = value => value > 0 ? number(value) + " t/s" : "—";
   const tokens = stats.output ?? (stats.steps == null ? null : stats.steps + 1);
   row.hidden = false;
-  row.textContent = (previous ? tr("Previous call · ", "Прошлый вызов · ") : "") +
-    "pp " + speed(stats.pp) + " · tg " + (stats.estimated ? "≈" : "") + speed(stats.tg) +
-    " · cache " + (stats.cache == null ? "—" : number(stats.cache) + "%") +
+  row.textContent =
+    "pp " + speed(stats.pp) + (stats.previousPP ? "*" : "") + " · tg " + (stats.estimated ? "≈" : "") + speed(stats.tg) +
+    " · cache " + (stats.cache == null ? "—" : number(stats.cache) + "%") + (stats.previousCache ? "*" : "") +
     (tokens == null ? "" : " · " + (stats.estimatedTokens ? "≈" : "") + number(tokens) + tr(" tok", " ток."));
   row.title = tr("pp — prompt processing, tg — generation, cache — reused input tokens",
     "pp — обработка запроса, tg — генерация, cache — повторно использованные токены") +
     (stats.total && stats.cached != null ? " · " + stats.cached + " / " + stats.total : "") +
+    (stats.previousPP || stats.previousCache ? tr("\n* Last measured value. No new measurement yet.",
+      "\n* Последнее измеренное значение. Новых данных пока нет.") : "") +
     (stats.estimated ? tr("\n≈ includes latency and prompt processing", "\n≈ с учётом ожидания и обработки запроса") : "") +
     (stats.estimatedTokens ? tr("\nToken count estimated from the stream, including reasoning and tool arguments",
       "\nЧисло токенов оценено по потоку, включая рассуждения и аргументы инструментов") : "");
@@ -80,5 +82,18 @@ export function streamContext(prompt, stats) {
   return {
     used, capacity: prompt.capacity, percent: 100 * used / prompt.capacity,
     estimated: !stats.total || !!stats.estimatedTokens,
+  };
+}
+
+// Keep the last measured prompt values for display only. Never reuse token counts
+// or timings for context accounting or per-request totals.
+export function promptDisplay(last, sample) {
+  const pp = sample.pp > 0 ? sample.pp : null;
+  const cache = sample.cache;
+  return {
+    pp: pp ?? last?.pp,
+    cache: cache ?? last?.cache,
+    previousPP: pp == null && last?.pp != null,
+    previousCache: cache == null && last?.cache != null,
   };
 }

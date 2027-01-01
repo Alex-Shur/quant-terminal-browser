@@ -1,6 +1,7 @@
+import { routeTools } from "./tool-router.js";
 import { idleTimer } from "./runtime-settings.js";
 import { samplingEditor } from "./sampling.js";
-import { renderStats, streamContext } from "./api-stats.js";
+import { promptDisplay, renderStats, streamContext } from "./api-stats.js";
 import { thinkingView, thinkingCard } from "./thinking.js";
 import { grant } from "../../browser/pages.js";
 /**
@@ -18,7 +19,7 @@ import {
 } from "./chatgpt-model.js";
 import { guardFields, guardSettings } from "./guard.js";
 import { attachCollection, visibleGroups } from "./prompt-collection.js";
-import { artifacts } from "./artifacts.js";
+import { artifactMarkdown, artifacts } from "./artifacts.js";
 import { renderMarkdown, watchMarkdownWidth, helpLink } from "./markdown.js";
 import { openHowTo } from "../components/howto.js";
 import { copyBar, copyButton, tableText, translateCopies } from "./copy.js";
@@ -90,7 +91,7 @@ function decorateMarkdown(node) {
 }
 
 function chatMessage(text, cls = "", markdown = true, node = element("div", undefined, "ai-msg " + cls), reply = false) {
-  if (markdown) renderMarkdown(node, text, decorateMarkdown);
+  if (markdown) renderMarkdown(node, reply ? artifactMarkdown(text) : text, decorateMarkdown);
   else node.textContent = text;
   if (reply) artifacts(node);
   // Use the original message, without controls or the model's chart snapshot.
@@ -155,8 +156,8 @@ function attachFieldHelp(form, webHints, tr) {
       "Лимит токенов на один ответ модели, включая рассуждения, если сервер их учитывает. По умолчанию 32 768.",
     ),
     toolRouter: tr(
-      "Hybrid selects tools locally for each message. The model can load more groups with load_tools. All tools sends the full enabled set for the role.",
-      "Гибридный режим подбирает функции локально для каждого сообщения. Модель может запросить группы через load_tools. В режиме «Все функции» сразу передаётся весь разрешённый набор роли.",
+      "Hybrid selects tools locally for each message. Hybrid Cache keeps native tools fixed and sends extra schemas in chat for use via call_tool. Both modes support load_tools. All tools sends the full enabled set for the role.",
+      "Гибридный режим подбирает функции локально для каждого сообщения. Hybrid Cache сохраняет базовый набор и добавляет схемы в переписку для вызова через call_tool. Оба режима поддерживают load_tools. В режиме «Все функции» сразу передаётся весь разрешённый набор роли.",
     ),
     steps: tr(
       `Tool calls per message (1–${maxSteps}, default ${defaultSteps}). Each call counts separately. If more calls are needed, you can double the limit for this message or stop tool calls.`,
@@ -234,6 +235,7 @@ function attachFieldHelp(form, webHints, tr) {
     const header = element("div", undefined, "ai-label");
     label.replaceWith(wrapper);
     header.append(label);
+    if (field.type === "checkbox") header.prepend(field);
     wrapper.append(header, ...Array.from(label.children));
     addHelp(header, field, label.firstChild.textContent);
   }
@@ -922,7 +924,7 @@ function buildPanel(root, tr) {
       '" required></label></div>',
     "<label>" + tr("Tool router", "Подбор функций") +
       '<select class="in" name="toolRouter"><option value="hybrid">' +
-      tr("Hybrid", "Гибридный") + '</option><option value="all">' +
+      tr("Hybrid", "Гибридный") + '</option><option value="hybridCache">Hybrid Cache</option><option value="all">' +
       tr("All tools", "Все функции") + "</option></select></label>",
     '<p id="aiChatContextNote" hidden></p>',
     '<small id="aiTemperature">' + tr("Temperature set by server", "Температуру задаёт сервер") + "</small>",
@@ -1016,6 +1018,15 @@ function buildPanel(root, tr) {
     "<h3>" + tr("Chart analysis", "Анализ графика") + '</h3><p id="aiIntro"></p></div></div>' +
       '<button class="btn small" id="aiEarlier" hidden>' + tr("Show older messages", "Показать более ранние сообщения") +
       '</button></div>',
+    '<div id="aiMemory" class="ai-memory">' +
+      '<div class="ai-status">' +
+      '<span id="aiActivity" aria-hidden="true" hidden></span>' +
+      '<div id="aiState" role="status"></div></div>' +
+      '<div class="ai-counts"><small id="aiUsage"></small><small id="aiGpuStats" hidden></small><small id="aiCallCount" hidden></small>' +
+      '<button type="button" class="btn small" id="aiEject" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 3 2 15h20zM2 18h20v3H2z"/></svg></button>' +
+      '</div><progress id="aiMeter" max="100" value="0" aria-label="' +
+      tr("Context usage", "Заполнение контекста") +
+      '"></progress></div>',
     '<form id="aiCompose"><div id="aiCommands" role="listbox" hidden aria-label="' +
       tr("Chat commands", "Команды чата") +
       '"></div><div id="aiPendingProvider" hidden><small role="status"></small>' +
@@ -1024,20 +1035,15 @@ function buildPanel(root, tr) {
       '<button type="button" class="btn small" id="aiKeepProvider"></button></div></div>' +
       '<small id="aiPlan" hidden>' + tr("Using ChatGPT plan", "План ChatGPT") +
       ' · <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">' +
-      tr("Manage usage", "Управление лимитами") + '</a></small>' +
-      '<div class="ai-memory"><div class="ai-counts"><small id="aiUsage"></small><small id="aiGpuStats" hidden></small><small id="aiCallCount" hidden></small>' +
-      '<button type="button" class="btn small" id="aiEject" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 3 2 15h20zM2 18h20v3H2z"/></svg></button>' +
-      '</div><progress id="aiMeter" max="100" value="0" aria-label="' +
-      tr("Context usage", "Заполнение контекста") +
-      '"></progress></div><div class="ai-status">' +
-      '<span id="aiActivity" aria-hidden="true" hidden></span>' +
-      '<div id="aiState" role="status"></div></div>',
+      tr("Manage usage", "Управление лимитами") + '</a></small>',
     '<textarea class="in" id="aiPrompt" rows="3" maxlength="16000" aria-controls="aiCommands" aria-autocomplete="list" required placeholder="' +
       tr("Ask about the chart or type /", "Спросите о графике или введите /") +
       '"></textarea>',
-    '<div class="ai-row"><select id="aiMode" class="in" aria-label="' +
+    '<div class="ai-compose-footer"><small id="aiRouteCount"></small>' +
+      '<button type="button" class="btn small" id="aiRouterBadge" aria-controls="aiConfig"></button>' +
+      '<select id="aiMode" class="in" aria-label="' +
       tr("Mode", "Режим") +
-      '"></select><span class="spacer"></span><button class="btn primary" id="aiSend"></button></div><small id="aiHint"></small></form>',
+      '"></select><small id="aiHint"></small><button class="btn primary" id="aiSend"></button></div></form>',
   ].join("");
   attachFieldHelp(root.querySelector("#aiSections"), {
     ...webForm.hints, ...protection.hints, ...miniHints(tr),
@@ -1288,7 +1294,7 @@ export function assistantPanel(app, api, restored) {
   } catch {
     /* session only */
   }
-  if (config.toolRouter !== "all") config.toolRouter = "hybrid";
+  if (!["all", "hybridCache"].includes(config.toolRouter)) config.toolRouter = "hybrid";
   config.pythonEnabled = config.pythonEnabled === true;
   if (!Number.isInteger(config.pythonTimeout) || config.pythonTimeout < 5 || config.pythonTimeout > 180)
     config.pythonTimeout = 60;
@@ -1318,14 +1324,15 @@ export function assistantPanel(app, api, restored) {
     for (const [key, value] of Object.entries(values)) {
       if (key === "chatgpt" || key === "miniRuntime" || key === "samplingProfiles") continue;
       const field = controls.namedItem(key);
-      if (field) field.value = value;
+      if (field?.type === "checkbox") field.checked = String(value) === "true";
+      else if (field) field.value = value;
       else console.warn("AI settings field unavailable:", key);
     }
   }
   applyFields(config);
   showRoute();
   config.rolePrompts = savedPrompts;
-  const mini = attachMini(q, controls, miniProfiles);
+  const mini = attachMini(q, controls, miniProfiles, app.toast.bind(app));
   const sampler = samplingEditor(q("Sampling"), tr, () => ({
     provider: controls.provider.value, protocol: controls.protocol.value,
     model: mini.selected() ? controls.miniModel.value : controls.model.value,
@@ -1343,14 +1350,21 @@ export function assistantPanel(app, api, restored) {
     update();
     setStatus(q("State"), () => tr("WebGPU model unloaded", "Модель WebGPU выгружена"));
   };
-  let statsModel;
+  let statsModel, lastPrompt;
   const statsKey = () => JSON.stringify([config.provider, config.protocol, config.base, config.model]);
   function sendApi(options, body, signal, receive, activity, onSample) {
-    statsModel = statsKey();
+    const key = statsKey();
+    if (statsModel !== key) lastPrompt = null;
+    statsModel = key;
     const row = q("GpuStats");
-    renderStats(row, {});
+    function display(stats) {
+      if (config.provider !== "local") return renderStats(row, stats);
+      lastPrompt = promptDisplay(lastPrompt, stats);
+      renderStats(row, { ...stats, ...lastPrompt });
+    }
+    display({});
     return request(options, body, signal, receive, activity, stats => {
-      renderStats(row, stats);
+      display(stats);
       onSample?.(stats);
     });
   }
@@ -1594,7 +1608,7 @@ export function assistantPanel(app, api, restored) {
   const tools = terminalTools(
     app,
     api,
-    (event, signal) => approval(event, signal, sandboxNetwork(app.active), config.pythonTimeout),
+    (event, signal) => approval(event, signal, event.chart ? sandboxNetwork(app.active) : undefined, config.pythonTimeout),
     report,
     client,
     sandboxNetwork,
@@ -1611,7 +1625,7 @@ export function assistantPanel(app, api, restored) {
       jsNetwork: networkConfirmed && controls.jsNetwork.value === "true",
     };
     const available = modelTools(tools, role, options).map((tool) => tool.name);
-    return automaticInstructions(new Set(available), options);
+    return automaticInstructions(new Set(available), options, undefined, role);
   });
   config.candleLimit = tools.setCandleLimit(config.candleLimit);
   controls.candleLimit.value = config.candleLimit;
@@ -1661,7 +1675,7 @@ export function assistantPanel(app, api, restored) {
       updateGroups();
     }
     q("Catalog").hidden = next !== "tools";
-    stream.hidden = q("Compose").hidden = next !== "chat";
+    stream.hidden = q("Memory").hidden = q("Compose").hidden = next !== "chat";
     if (next === "chat") showPendingProvider();
     q("Setup").classList.toggle("primary", next === "config");
     q("Setup").setAttribute("aria-expanded", String(next === "config"));
@@ -1696,12 +1710,23 @@ export function assistantPanel(app, api, restored) {
     q("Meter").classList.toggle("ai-full", percent >= config.compactPercent);
   }
   function updateToolCount() {
-    const count = modelTools(tools, mode.value, config).length;
-    const names = config.toolRouter === "hybrid" && lastRoute;
+    const catalog = modelTools(tools, mode.value, config);
+    const count = catalog.length;
+    const names = config.toolRouter !== "all" && lastRoute;
+    const visible = names || routeTools(catalog, config.toolRouter).list()
+      .filter(tool => tool.name !== "load_tools").map(tool => tool.name);
+    q("RouteCount").textContent = visible.length + "/" + count;
+    q("RouteCount").title = (names ? tr("Last request", "Последний запрос") : tr("Initial selection", "Начальный набор")) +
+      "\n" + visible.join(", ");
+    const badge = q("RouterBadge");
+    badge.textContent = config.toolRouter === "hybridCache" ? "Hybrid Cache" :
+      config.toolRouter === "all" ? tr("All", "Все") : "Hybrid";
+    badge.title = tr("Open tool router settings", "Настроить подбор функций");
+    badge.disabled = !!busy || q("Sections").inert;
     q("Tools").textContent = tr("Tools ", "Функции ") + (names ? names.length + "/" : "") + count;
     q("Tools").title = names
-      ? tr("Hybrid · last request", "Гибридный · последний запрос") + "\n" + names.join(", ")
-      : config.toolRouter === "all" ? tr("All tools", "Все функции") : tr("Hybrid", "Гибридный");
+      ? badge.textContent + tr(" · last request", " · последний запрос") + "\n" + names.join(", ")
+      : config.toolRouter === "all" ? tr("All tools", "Все функции") : badge.textContent;
   }
 
   function renderCatalog() {
@@ -1806,14 +1831,14 @@ export function assistantPanel(app, api, restored) {
     updateMeter();
     q("Plan").hidden = config.provider !== "chatgpt" || !chatGPT.connected();
     updateToolCount();
-    q("Hint").textContent = hints[mode.selectedIndex];
+    mode.title = q("Hint").textContent = hints[mode.selectedIndex];
     const unloaded = config.protocol === "minicpm" && !mini.ready();
     eject.hidden = config.protocol !== "minicpm" || !mini.ready();
     eject.disabled = !!busy;
     idle(!busy && !eject.hidden ? config.miniRuntime?.idle : 0);
     eject.title = tr("Unload WebGPU model from memory", "Выгрузить модель WebGPU из памяти");
     eject.setAttribute("aria-label", eject.title);
-    if (config.protocol === "minicpm") statsModel = null;
+    if (config.protocol === "minicpm" || statsModel !== statsKey()) statsModel = null;
     if (unloaded || (config.protocol !== "minicpm" && statsModel !== statsKey())) q("GpuStats").hidden = true;
     q("Intro").textContent = unloaded
       ? tr("Load the model in settings · ", "Загрузите модель в настройках · ") + browserModels[config.model].label
@@ -1889,7 +1914,8 @@ export function assistantPanel(app, api, restored) {
       append(card);
     } else {
       const cls = { user: "ai-user", notice: "ai-notice", error: "down" }[role];
-      const block = chatMessage(text, cls, role === "user" || role === "reply", undefined, role === "reply");
+      const assistant = role === "reply" || role === "intermediate";
+      const block = chatMessage(text, cls, role === "user" || assistant, undefined, assistant);
       if (role === "user") messageActions(block, entry, resend, !!busy);
       append(block);
     }
@@ -2153,6 +2179,8 @@ export function assistantPanel(app, api, restored) {
       undefined, label, tr("Cancel", "Отмена")),
   }, restored);
   function activate(session) {
+    statsModel = lastPrompt = null;
+    if (config.protocol !== "minicpm") q("GpuStats").hidden = true;
     revokeAccess("AI");
     client.clear();
     transcript = chatTranscript(session?.entries);
@@ -2183,6 +2211,12 @@ export function assistantPanel(app, api, restored) {
       show("config");
     }
   };
+  q("RouterBadge").onclick = () => {
+    show("config");
+    controls.toolRouter.closest("details").open = true;
+    controls.toolRouter.focus();
+    controls.toolRouter.scrollIntoView({ block: "nearest" });
+  };
   q("Tools").onclick = () => show(screen === "tools" ? "chat" : "tools");
   mode.onchange = () => {
     lastRoute = null;
@@ -2201,6 +2235,7 @@ export function assistantPanel(app, api, restored) {
     for (const name of Object.keys(miniDefaults)) {
       const field = controls.namedItem(name);
       if (!field || field.disabled) data[name] = config[name] ?? "";
+      else if (field.type === "checkbox") data[name] = String(field.checked);
     }
     return activeModel({
       ...data,
@@ -2705,6 +2740,18 @@ export function assistantPanel(app, api, restored) {
       transcript.entries.push({ role: "thinking", text, ms });
       append(card, false);
     }) : null;
+    function commitReply(role, reply) {
+      clearTimeout(paint);
+      paint = null;
+      pending = "";
+      if (partial?.isConnected) {
+        const stick = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 48;
+        transcript.message(role, reply);
+        partial.classList.remove("ai-streaming");
+        append(chatMessage(reply, "", true, partial, true), stick);
+        partial = null;
+      } else appendMessage(role, reply);
+    }
     function preview(chunk) {
       if (chunk === null) {
         clearTimeout(paint);
@@ -2782,6 +2829,12 @@ export function assistantPanel(app, api, restored) {
         tools,
         signal: busy.signal,
         preview,
+        onIntermediate(content) {
+          // A tool round is visible in the transcript but does not complete the user turn.
+          const text = typeof content === "string" && content.trim() ? content : pending;
+          if (text.trim()) commitReply("intermediate", text);
+          else preview(null);
+        },
         trace,
         notice: (message) => appendMessage("notice", message),
         confirmMoreCalls,
@@ -2798,8 +2851,6 @@ export function assistantPanel(app, api, restored) {
             : tr("Thinking… ", "Обработка… ") + config.model);
         },
       });
-      clearTimeout(paint);
-      pending = "";
       const full = [...turn, { role: "assistant", content: reply }];
       if (reasoning || replayTurn) rememberReasoning(full.at(-1), config.model, reasoning, replayTurn);
       conversation = {
@@ -2809,13 +2860,7 @@ export function assistantPanel(app, api, restored) {
           ? full
           : recentHistory(full, contextCapacity(config), config.maxTokens, conversation.summary),
       };
-      if (partial?.isConnected) {
-        const stick = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 48;
-        transcript.message("reply", reply);
-        partial.classList.remove("ai-streaming");
-        append(chatMessage(reply, "", true, partial, true), stick);
-        partial = null;
-      } else appendMessage("reply", reply);
+      commitReply("reply", reply);
       updateMeter();
       // The completed turn is committed even if the separate summary request fails.
       if (shouldCompact(conversation, config)) {

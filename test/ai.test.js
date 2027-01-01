@@ -1668,7 +1668,8 @@ test("the prompt collection persists only edits and keeps disabled entries avail
   const groups = readCollection();
   assert.deepEqual(collectionEdits(groups), []);
   assert.equal(groups.length, 10);
-  assert.equal(groups.flatMap(g => g.items).length, 65);
+  assert.equal(groups.flatMap(g => g.items).length, 66);
+  assert.ok(groups.flatMap(g => g.items).some(i => i.id === "portfolio-cashflow" && i.mode === "bonds"));
   const artifacts = groups.find(g => g.id === "artifacts");
   assert.equal(new Set(artifacts.items.map(item => item.id)).size, 10);
   assert.equal(artifacts.items.filter(item => item.mode === "bonds").length, 2);
@@ -2397,7 +2398,7 @@ test("Timeout aborts generation and Stop cancels the retry delay", async () => {
   assert.equal(stopped.requests.length, 1);
 });
 
-test("MiniCPM5 requires an accessible hardware adapter with shader-f16", async () => {
+test("Browser WebGPU requires an accessible hardware adapter with shader-f16", async () => {
   const { probeGPU } = await import("../public/gemma/models.js");
   const { miniGPUProblem } = await import("../public/js/ai/minicpm-model.js");
   const issue = async (requestAdapter, isSecureContext = true) => miniGPUProblem(
@@ -2465,32 +2466,28 @@ test("WebGPU migrates old output defaults and preserves explicit limits across m
 test("WebGPU KV cache preserves Auto and manual choices per model across backups", async () => {
   const { browserKVCache, browserProfile, browserProfiles, miniId } = await import("../public/js/ai/minicpm-model.js");
   const { portableAI } = await import("../public/js/terminal-backup.js");
-  const nan = "Nanbeige4.3-3B-Q6_K", gemma = "gemma-4-E4B-it-Q4_K_M";
+  const inkling = "Inkling-2-Mini-GSQ-RCO-IQ2_S", gemma = "gemma-4-E4B-it-Q4_K_M";
   for (const value of [undefined, "q5_0", "constructor", ["f16"], null]) {
-    assert.equal(browserProfile(nan, { miniKVCache: value }).miniKVCache, "auto");
-    assert.equal(browserKVCache(nan, value), "q4_0");
+    assert.equal(browserProfile(inkling, { miniKVCache: value }).miniKVCache, "auto");
+    assert.equal(browserKVCache(inkling, value), "q8_0");
   }
   assert.equal(browserKVCache(gemma, "auto"), "f16");
-  assert.equal(browserKVCache(miniId, "auto"), "q8_0");
+  const e2b = "gemma-4-E2B-it-Q4_K_M";
   const miniProfiles = browserProfiles({
-    [miniId]: { miniKVCache: "q4_0" }, [nan]: { miniKVCache: "f16" },
+    [e2b]: { miniKVCache: "q4_0" }, [inkling]: { miniKVCache: "f16" },
     [gemma]: { miniKVCache: "q8_0" }, "neutrino-2-packed": {},
   });
-  const restored = portableAI({ ...miniProfiles[nan], miniProfiles });
+  const restored = portableAI({ ...miniProfiles[inkling], miniProfiles });
   assert.equal(restored.miniKVCache, "f16");
   assert.equal(restored.miniProfiles["neutrino-2-packed"].miniKVCache, "auto");
-  assert.equal(restored.miniProfiles[miniId].miniKVCache, "q4_0");
+  assert.equal(restored.miniProfiles[e2b].miniKVCache, "q4_0");
   assert.equal(restored.miniProfiles[gemma].miniKVCache, "q8_0");
   assert.deepEqual(restored.miniProfiles, miniProfiles);
 });
 
 test("WebGPU KV memory estimates account for the context and sliding windows", async () => {
   const { kvCacheMiB, miniId } = await import("../public/js/ai/minicpm-model.js");
-  const nan = "Nanbeige4.3-3B-Q6_K", gemma = "gemma-4-E4B-it-Q4_K_M", neo = "neutrino-2-packed";
-  assert.equal(kvCacheMiB(miniId, 64, "auto"), 952);
-  assert.equal(kvCacheMiB(nan, 64), 3168);
-  assert.equal(kvCacheMiB(nan, 64, "q8_0"), 5984);
-  assert.equal(kvCacheMiB(nan, 128, "f16"), 22528);
+  const gemma = "gemma-4-E4B-it-Q4_K_M", neo = "neutrino-2-packed";
   assert.equal(kvCacheMiB(neo, 64), 1194.25);
   assert.equal(kvCacheMiB(neo, 64, "q4_0"), 632.25);
   assert.equal(kvCacheMiB(neo, 8, "f16"), 456);
@@ -2504,15 +2501,12 @@ test("WebGPU VRAM includes weights, working buffers, KV cache and optional visio
   const neo = "neutrino-2-packed", gemma = "gemma-4-E4B-it-Q4_K_M";
   // Reference GPU memory in MiB after warmup in Chrome, with vision disabled.
   const observed64k = {
-    [miniId]: 10508,
     "Inkling-2-Mini-GSQ-RCO-IQ2_S": 10390,
-    "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q2_MSE": 14251,
-    "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q1": 14251,
-    "MiniCPM5-15B-A2.5B-MIX-IQ3_XS": 7624,
+    "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q2_MSE": 14469,
+    "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q1": 14469,
     [gemma]: 4365,
     "gemma-4-E2B-it-Q4_K_M": 2105,
     [neo]: 7869,
-    "Nanbeige4.3-3B-Q6_K": 7078,
   };
   for (const id of Object.keys(browserModels)) {
     assert.ok(Math.abs(estimatedVramMiB(id, 64, "auto") - observed64k[id]) < 64, id);
@@ -2537,16 +2531,11 @@ test("WebGPU catalog keeps model-specific limits, sampling and tool templates", 
   const { activeModel, browserModels, browserProfile, browserProfiles, miniRequest } =
     await import("../public/js/ai/minicpm-model.js");
   const sizes = {
-    "MiniCPM5-15B-A2.5B-MIX-Q4_K_M": 9617339712, "MiniCPM5-15B-A2.5B-MIX-IQ3_XS": 6560175424,
-    "Nanbeige4.3-3B-Q6_K": 3722832480,
     "gemma-4-E4B-it-Q4_K_M": 4977171584,
     "gemma-4-E2B-it-Q4_K_M": 3106738272,
     "neutrino-2-packed": 5230669216,
   };
   const cacheTypes = {
-    "MiniCPM5-15B-A2.5B-MIX-Q4_K_M": "q8_0",
-    "MiniCPM5-15B-A2.5B-MIX-IQ3_XS": "q8_0",
-    "Nanbeige4.3-3B-Q6_K": "q4_0",
     "neutrino-2-packed": "q8_0",
   };
   for (const [miniModel, size] of Object.entries(sizes)) {
@@ -2558,7 +2547,7 @@ test("WebGPU catalog keeps model-specific limits, sampling and tool templates", 
     assert.ok(entry.url.endsWith("/" + miniModel + ext));
     const config = activeModel({ provider: "browser", miniModel });
     assert.equal(config.model, miniModel);
-    assert.equal(config.contextK, 64);
+    assert.equal(config.contextK, 128);
     const body = miniRequest({ messages: [], tools: [{}], max_tokens: config.maxTokens }, config.model);
     assert.equal(body.max_tokens, config.miniThinking ? 16384 : 8192);
     assert.equal(config.miniSource, "hf");
@@ -2567,12 +2556,6 @@ test("WebGPU catalog keeps model-specific limits, sampling and tool templates", 
     assert.equal(body.chat_template_kwargs.enable_thinking, config.miniThinking);
     const toggled = miniRequest({ messages: [] }, miniModel, false, !config.miniThinking);
     assert.equal(toggled.chat_template_kwargs.enable_thinking, !config.miniThinking);
-    if (miniModel.startsWith("MiniCPM")) {
-      assert.deepEqual([toggled.temperature, toggled.top_k, toggled.top_p, toggled.min_p, toggled.presence_penalty, toggled.repeat_penalty],
-        [0.7, 20, 0.8, 0, 1.5, 1]);
-      assert.deepEqual([body.temperature, body.top_p, body.min_p], [1, 0.95, 0]);
-      assert.equal(body.repeat_penalty, miniModel.endsWith("IQ3_XS") ? 1.05 : undefined);
-    }
     if (miniModel.startsWith("neutrino")) {
       assert.equal(config.supportsImages, false);
       assert.equal(activeModel({ provider: "browser", miniModel, miniVision: true }).supportsImages, true);
@@ -2591,11 +2574,6 @@ test("WebGPU catalog keeps model-specific limits, sampling and tool templates", 
     }
     if (miniModel.startsWith("gemma"))
       assert.deepEqual([body.temperature, body.top_p, body.top_k], [1, 0.95, 64]);
-    if (miniModel.startsWith("Nanbeige")) {
-      assert.equal(body.chat_template_kwargs.tool_call_format, "xml");
-      assert.equal(body.temperature, 1);
-      assert.equal(miniRequest({ messages: [] }, miniModel).temperature, 0.6);
-    }
     const profiles = browserProfiles({ [miniModel]: { miniContextK: 16, key: "secret" }, unknown: {} });
     assert.deepEqual(Object.keys(profiles), [miniModel]);
     assert.equal(profiles[miniModel].miniContextK, 16);
@@ -2606,7 +2584,7 @@ test("WebGPU catalog keeps model-specific limits, sampling and tool templates", 
   const removed = "LFM2.5-8B-A1B-Q4_K_M";
   assert.equal(Object.hasOwn(browserModels, removed), false);
   assert.deepEqual(browserProfiles({ [removed]: {} }), {});
-  assert.equal(activeModel({ provider: "browser", miniModel: removed }).model, "MiniCPM5-15B-A2.5B-MIX-Q4_K_M");
+  assert.equal(activeModel({ provider: "browser", miniModel: removed }).model, "gemma-4-E4B-it-Q4_K_M");
 });
 
 for (const variant of ["E2B", "E4B"]) test(`Gemma 4 ${variant} uses mmproj and binary chart images only when vision is on`, async () => {
@@ -2648,17 +2626,17 @@ for (const variant of ["E2B", "E4B"]) test(`Gemma 4 ${variant} uses mmproj and b
   }
 });
 
-test("MiniCPM5 runs locally with independent limits and text-only tool calls", async () => {
+test("Gemma runs locally with independent limits and text-only tool calls when Vision is off", async () => {
   const { activeModel, miniDefaults, miniId, miniWeights, miniRequest } =
     await import("../public/js/ai/minicpm-model.js");
-  const server = { ...miniDefaults, protocol: "openai", key: "secret", base: localBase,
+  const server = { ...miniDefaults, miniVision: false, protocol: "openai", key: "secret", base: localBase,
     model: "test", contextK: 256, maxTokens: 32768, streaming: true, supportsImages: true };
   const config = activeModel({ ...server, protocol: "minicpm" });
   assert.deepEqual(config, activeModel({ ...server, provider: "browser" }));
   assert.equal(config.provider, "browser");
   assert.equal(config.base, "");
   assert.ok(!Object.hasOwn(providers, "browser"));
-  assert.equal(config.contextK, 64);
+  assert.equal(config.contextK, 128);
   assert.equal(config.model, miniId);
   assert.equal(config.maxTokens, 16384);
   assert.equal(config.streaming, false);
@@ -2666,8 +2644,8 @@ test("MiniCPM5 runs locally with independent limits and text-only tool calls", a
   assert.equal(config.key, "");
   assert.equal(activeModel(server), server);
   assert.throws(() => modelRoute(config, {}), /browser only/);
-  assert.equal(miniWeights.size, 9617339712);
-  assert.ok(miniWeights.url.endsWith("/MiniCPM5-15B-A2.5B-MIX-Q4_K_M.gguf"));
+  assert.equal(miniWeights.size, 4977171584);
+  assert.ok(miniWeights.url.endsWith("/gemma-4-E4B-it-Q4_K_M.gguf"));
   const tools = [{ type: "function", function: { name: "get_chart_context" } }];
   const call = { id: "test", type: "function", function: { name: "get_chart_context", arguments: "{}" } };
   const request = miniRequest({ ...server, tools, max_tokens: 120, messages: [
@@ -2848,8 +2826,9 @@ test("bonds is independent of chart privileges and requires approval for persona
   // Reads that require consent must be denied before any browser storage access.
   const tools = terminalTools({}, {}, async () => false);
   const call = (name,args={}) => tools.execute(name,args,{mode:"bonds"});
-  assert.equal(tools.list("bonds").length,21);
+  assert.equal(tools.list("bonds").length,26);
   await assert.rejects(call("get_bond_accounts"), /denied/);
+  await assert.rejects(call("get_portfolio_cashflow"), /denied/);
   await assert.rejects(call("get_portfolio_performance", {account:""}), /denied/);
   await assert.rejects(call("get_portfolio_performance", {account:" "}), /Invalid/);
   await assert.rejects(call("search_funds", {limit:101}), /Invalid/);
@@ -2858,7 +2837,9 @@ test("bonds is independent of chart privileges and requires approval for persona
     await assert.rejects(call(name), /unavailable/);
   await assert.rejects(call("list_bond_proposals"), /denied/);
   await assert.rejects(call("save_bond_proposal",{name:"A",positions:[{secid:"A",quantity:1}]}), /denied/);
-  for (const name of ["run_python","run_javascript","get_chart_context","set_timeframe"]) {
+  await assert.rejects(call("run_javascript",{code:"return 1"}),/denied/);
+  await assert.rejects(call("run_javascript",{code:"return bars",barCount:1}),/Unknown argument barCount/);
+  for (const name of ["run_python","get_chart_context","set_timeframe"]) {
     await assert.rejects(call(name),/unavailable/);
   }
   await assert.rejects(tools.execute("get_bond_portfolio",{},{mode:"developer"}),/unavailable/);
@@ -3236,6 +3217,17 @@ test("WebGPU keeps a stable system and tool prefix with fresh chart fences", asy
   assert.ok(!(await turn("Привет")).tools.some(t => t.function.name === "web_search"));
 });
 
+test("JS calculations are ready on the first turn unless disabled or in chat", async () => {
+  const { routeTools } = await import("../public/js/ai/tool-router.js");
+  const { tools } = fixture();
+  const ready = mode => routeTools(tools.list(mode), "hybrid", "").list().some(t => t.name === "run_javascript");
+  assert.equal(ready("chat"), false);
+  for (const mode of ["analyst", "agent", "developer", "bonds"]) assert.ok(ready(mode));
+  tools.setEnabled("run_javascript", false);
+  assert.equal(ready("analyst"), false);
+  assert.equal(ready("bonds"), false);
+});
+
 test("WebGPU router bounds carryover and appends freshly permitted schemas without reordering", async () => {
   const { routeTools } = await import("../public/js/ai/tool-router.js");
   const { tools } = fixture();
@@ -3389,7 +3381,7 @@ test("Qwen4 reasoning levels select the template effort and matching sampling mo
   }
 });
 
-test("Qwen4 GGUF always loads PLE, only adds BF16 for Vision and supports up to 256k", async () => {
+test("Qwen4 GGUF always loads PLE, only adds BF16 for Vision and supports 256k on the default card", async () => {
   const { browserProfile, browserWeights, browserKVCache, kvCacheMiB } = await import("../public/js/ai/minicpm-model.js");
   const id = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q2_MSE";
   const [main, ple, projector] = browserWeights(id, true);
@@ -3421,7 +3413,7 @@ test("Qwen4 GGUF always loads PLE, only adds BF16 for Vision and supports up to 
   const manual = browserProfile(id, { ...previous, miniOutputOverride: 4096, miniBudget: 1024 });
   assert.equal(manual.miniMaxTokens, 4096);
   assert.equal(manual.miniBudget, 1024);
-  assert.deepEqual(["f16","q8_0","q4_0"].map(k => kvCacheMiB(id, 256, k)), [6400,3400,1800]);
+  assert.deepEqual(["f16","q8_0","q4_0"].map(k => kvCacheMiB(id, 256, k)), [7040,3740,1980]);
 });
 
 test("Removed WebGPU profiles fall back to the default model", async () => {
@@ -3433,12 +3425,13 @@ test("Removed WebGPU profiles fall back to the default model", async () => {
     assert.ok(!Object.hasOwn(browserModels, old));
     assert.equal(activeModel({provider: "browser", miniModel: old}).model, "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q2_MSE");
   }
-  for (const retired of ["MiniCPM5-15B-A2.5B-Tarkh-v2", "MiniCPM5-15B-A2.5B-Tarkh-v2-L"]) {
+  for (const retired of ["MiniCPM5-15B-A2.5B-MIX-Q4_K_M", "MiniCPM5-15B-A2.5B-MIX-IQ3_XS", "Nanbeige4.3-3B-Q6_K", "MiniCPM5-15B-A2.5B-Tarkh-v2", "MiniCPM5-15B-A2.5B-Tarkh-v2-L"]) {
     assert.ok(!Object.hasOwn(browserModels, retired));
-    assert.deepEqual(browserProfiles({ [retired]: { miniContextK: 256 } }), {});
-    const config = activeModel({ provider: "browser", miniModel: retired, miniContextK: 256 });
+    assert.deepEqual(browserProfiles({ [retired]: { miniContextK: 512 } }), {});
+    const config = activeModel({ provider: "browser", miniModel: retired, miniContextK: 512 });
     assert.equal(config.model, miniId);
-    assert.equal(config.contextK, 64);
+    if (retired.startsWith("MiniCPM5")) assert.equal(config.supportsImages, false);
+    assert.equal(config.contextK, 128);
   }
 });
 
@@ -3446,14 +3439,13 @@ test("WebGPU preserves reasoning only within the selected scope and model", asyn
   const { browserProfile, miniRequest, rememberReasoning, withReasoning, miniId } = await import("../public/js/ai/minicpm-model.js");
   const model = "gemma-4-E4B-it-Q4_K_M";
   assert.equal(browserProfile(model).miniPreserve, "tools");
-  assert.equal(browserProfile(miniId).miniPreserve, "full");
   for (const miniPreserve of ["off", "full"])
     assert.equal(browserProfile(miniId, { miniPreserve }).miniPreserve, miniPreserve);
   assert.equal(browserProfile(model, { miniPreserve: "invalid" }).miniPreserve, "tools");
   assert.equal(browserProfile(model, { miniPreserve: "off" }).miniPreserve, "off");
   const reply = { role: "assistant", content: "previous answer" };
   rememberReasoning(reply, model, "earlier");
-  assert.equal(withReasoning([reply], miniId, 100)[0].reasoning_content, undefined);
+  assert.equal(withReasoning([reply], "gemma-4-E2B-it-Q4_K_M", 100)[0].reasoning_content, undefined);
   assert.equal(withReasoning([reply], model, 2)[0].reasoning_content, undefined);
   assert.equal(withReasoning([structuredClone(reply)], model, 100)[0].reasoning_content, undefined);
   const messages = [
@@ -3464,23 +3456,12 @@ test("WebGPU preserves reasoning only within the selected scope and model", asyn
   ];
   const run = (mode, thinking = true) => miniRequest({ messages }, model, false, thinking, undefined, mode);
   const fields = request => request.messages.map(m => m.reasoning_content ?? "");
-  const nan = "Nanbeige4.3-3B-Q6_K";
-  assert.equal(browserProfile(nan).miniPreserve, "full");
-  assert.deepEqual(fields(miniRequest({ messages }, nan)), ["earlier", "", "current", ""]);
-  assert.deepEqual(fields(miniRequest({ messages }, nan, false, false)), ["", "", "", ""]);
+  const inkling = "Inkling-2-Mini-GSQ-RCO-IQ2_S";
+  assert.equal(browserProfile(inkling).miniPreserve, "full");
+  assert.deepEqual(fields(miniRequest({ messages }, inkling)), ["earlier", "", "current", ""]);
+  assert.deepEqual(fields(miniRequest({ messages }, inkling, false, false)), ["", "", "", ""]);
   for (const miniPreserve of ["off", "tools"])
-    assert.equal(browserProfile(nan, { miniPreserve }).miniPreserve, miniPreserve);
-  for (const variant of ["MIX-Q4_K_M", "MIX-IQ3_XS"]) {
-    const id = "MiniCPM5-15B-A2.5B-" + variant;
-    assert.equal(browserProfile(id).miniPreserve, "full");
-    assert.equal(browserProfile(id).miniThinking, true);
-    assert.equal(browserProfile(id, { miniThinking: false }).miniThinking, false);
-    assert.equal(browserProfile(id, { miniPreserve: "tools" }).miniPreserve, "tools");
-    const request = miniRequest({ messages }, id);
-    assert.equal(request.chat_template_kwargs.enable_thinking, true);
-    assert.equal(request.chat_template_kwargs.preserve_thinking, true);
-    assert.deepEqual(fields(request), ["earlier", "", "current", ""]);
-  }
+    assert.equal(browserProfile(inkling, { miniPreserve }).miniPreserve, miniPreserve);
   assert.deepEqual(fields(run()), ["", "", "current", ""]);
   assert.equal(run().chat_template_kwargs.preserve_thinking, true);
   const screenshot = { role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,YQ==" } }] };
@@ -3522,7 +3503,12 @@ test("Inkling IQ2_S defaults to 128K with 512 batches, quantized KV and an optio
     await import("../public/js/ai/minicpm-model.js");
   const id = "Inkling-2-Mini-GSQ-RCO-IQ2_S";
   const sample = miniRequest({ messages: [] }, id);
-  assert.deepEqual([sample.temperature, sample.top_p, sample.top_k, sample.min_p], [1, 1, 0, 0]);
+  assert.deepEqual(
+    [sample.temperature, sample.top_p, sample.top_k, sample.min_p, sample.repeat_penalty, sample.presence_penalty],
+    [1, 0.95, 0, 0.02, 1.05, 0.1],
+  );
+  const custom = miniRequest({ messages: [], overrides: { min_p: 0, repeat_penalty: 1 } }, id);
+  assert.deepEqual([custom.min_p, custom.repeat_penalty, custom.presence_penalty], [0, 1, 0.1]);
   const entry = browserModels[id];
   assert.deepEqual([entry.batch, entry.ubatch], [512, 512]);
   assert.equal(browserKVCache(id, "auto"), "q8_0");
@@ -3617,7 +3603,7 @@ test("Only Qwen4 Q1 and Q2-MSE use built-in MTP with two proposals", async () =>
   const { browserModels } = await import("../public/js/ai/minicpm-model.js");
   const enabled = [];
   for (const [id, model] of Object.entries(browserModels)) {
-    const options = runtimeOptions(null, model, "q8_0");
+    const options = runtimeOptions({vram:16}, model, "q8_0");
     if (options.spec_type) {
       enabled.push(id);
       assert.equal(options.spec_type, "draft-mtp");
@@ -3632,9 +3618,9 @@ test("WebGPU load options, quantized KV, seed zero and saved runtime profiles", 
   const { runtimeOptions, runtimeProfile } = await import("../public/js/ai/runtime-settings.js");
   const { browserProfile, browserProfiles, miniRequest } = await import("../public/js/ai/minicpm-model.js");
   const id = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q2_MSE";
-  const entry = { ple: {} };
+  const entry = { batch: 512, ubatch: 512 };
   assert.deepEqual(runtimeOptions(null, entry, "q8_0"), { n_batch: 512, n_ubatch: 512, flash_attn: true });
-  const rt = { batch: 256, ubatch: 128, seed: 0, threads: 6, flash: false, idle: 5 };
+  const rt = { vram: 16, batch: 256, ubatch: 128, seed: 0, threads: 6, flash: false, idle: 5 };
   const profile = browserProfile(id, { miniRuntime: rt });
   assert.deepEqual(browserProfiles({ [id]: profile })[id].miniRuntime, rt);
   const opts = runtimeOptions(rt, entry, "f16");
@@ -3728,4 +3714,303 @@ test("tool compaction preserves a parallel batch and original prompt without rep
     assert.equal(executed, 3);
     assert.equal(summaries, Number(autoCompact));
   }
+});
+
+test("Qwen4 VRAM and MTP profiles match wllama for cached and resident experts", async () => {
+  const { browserModels, browserProfile, browserKVCache, kvCacheMiB, estimatedVramMiB } = await import("../public/js/ai/minicpm-model.js");
+  const { runtimeOptions } = await import("../public/js/ai/runtime-settings.js");
+  const { qwen4Config } = await import("../public/js/ai/qwen4-config.js");
+  for (const [id, entry] of Object.entries(browserModels).filter(([, m]) => m.ple)) {
+    assert.equal(browserProfile(id).miniRuntime.vram, 16);
+    assert.deepEqual(runtimeOptions(null, entry, "auto"), qwen4Config(16, 128, true));
+    assert.equal(browserProfile(id, {miniRuntime: {vram: 12}}).miniRuntime.vram, 12);
+    assert.equal(runtimeOptions({vram:12}, entry, "auto").moe_cache_mib, 6144);
+    for (const vram of [12,16,20,24]) {
+      for (const k of [64,128,256,512,1024]) {
+        for (const mtp of [undefined, false, true]) {
+          const { miniRuntime, miniContextK } = browserProfile(id, {miniRuntime: {vram, mtp}, miniContextK: k});
+          if (k > 256 && vram < 24) { assert.equal(miniContextK,128); continue; }
+          assert.equal(miniContextK, k);
+          assert.equal(miniRuntime.mtp, mtp);
+          const kv = browserKVCache(id, "auto", k, miniRuntime);
+          const preset = qwen4Config(vram, k, mtp ?? (vram >= 16));
+          assert.equal(kv, preset.cache_type_k);
+          assert.deepEqual(runtimeOptions(miniRuntime, entry, kv, k), preset);
+          assert.ok(Number.isFinite(estimatedVramMiB(id, k, "auto", null, miniRuntime)));
+        }
+      }
+    }
+    const cached = { vram: 12, mtp: true };
+    const options = runtimeOptions(cached, entry, "auto", 128);
+    assert.equal(options.spec_type, "draft-mtp");
+    assert.equal(options.moe_cache_mib, 5376);
+    assert.equal(options.n_batch, 256);
+    assert.equal(options.n_ubatch, 256);
+    assert.equal(kvCacheMiB(id, 128, "auto", cached), 1870);
+    assert.equal(kvCacheMiB(id, 1024, "auto", {vram:24, mtp:true}), 7920);
+    assert.equal(estimatedVramMiB(id, 128, "auto", null, cached) / 1024, 10.57);
+    assert.equal(estimatedVramMiB(id, 256, "auto", null, {vram:16}) / 1024, 15.06);
+    assert.equal(estimatedVramMiB(id, 256, "auto", null, {vram:16, mtp:false}) / 1024, 14.30);
+    assert.equal(runtimeOptions({vram:12, mtp:"true"}, entry, "auto").spec_type, undefined);
+    const manual = runtimeOptions({vram:12,batch:128,threads:3},entry,"q8_0",256);
+    assert.equal(manual.n_threads,3);
+    assert.equal(manual.n_ubatch,128);
+    assert.equal(manual.cache_type_v,"q8_0");
+  }
+});
+
+test("Local LLM keeps only measured prefill and cache across partial samples", async () => {
+  const { promptDisplay } = await import("../public/js/ai/api-stats.js");
+  let previous = promptDisplay(null, { pp: 400, cache: 75, tg: 30, output: 100, total: 250 });
+  for (const sample of [{}, { pp: null, cache: null, tg: 40 }]) {
+    previous = promptDisplay(previous, sample);
+    assert.deepEqual(previous, { pp: 400, cache: 75, previousPP: true, previousCache: true });
+  }
+  previous = promptDisplay(previous, { cache: 0 });
+  assert.deepEqual(previous, { pp: 400, cache: 0, previousPP: true, previousCache: false });
+  previous = promptDisplay(previous, { pp: 320 });
+  assert.deepEqual(previous, { pp: 320, cache: 0, previousPP: false, previousCache: true });
+  assert.equal(promptDisplay(null, {}).cache, undefined);
+});
+
+test("Gemma WebGPU uses 1024/1024 by default and respects manual overrides", async () => {
+  const { browserModels } = await import("../public/js/ai/minicpm-model.js");
+  const { runtimeOptions } = await import("../public/js/ai/runtime-settings.js");
+  const models = Object.values(browserModels).filter(m => /Gemma/.test(m.label));
+  assert.equal(models.length, 2);
+  for (const model of models) {
+    const auto = runtimeOptions(null, model, model.kvCache ?? "f16");
+    assert.deepEqual([auto.n_batch, auto.n_ubatch], [1024, 1024], model.label);
+    const manual = runtimeOptions({ batch: 512, ubatch: 256 }, model, model.kvCache ?? "f16");
+    assert.deepEqual([manual.n_batch, manual.n_ubatch], [512, 256]);
+  }
+});
+
+test("bond tools search actual coupon dates and batch ISS payments without chart or web search", async t => {
+  const { routeTools } = await import("../public/js/ai/tool-router.js");
+  const tools = terminalTools({}, {}, async () => assert.fail("public ISS data"));
+  const names = routeTools(tools.list("bonds"), "hybrid", "").list().map(t => t.name);
+  for (const name of ["search_bonds_by_coupon", "get_bonds_cashflow"]) {
+    assert.ok(names.includes(name));
+    await assert.rejects(tools.execute(name, {}, {mode:"agent"}), /unavailable/);
+  }
+  const search = args => tools.execute("search_bonds_by_coupon", args, { mode: "bonds" });
+  const batch = args => tools.execute("get_bonds_cashflow", args, { mode: "bonds" });
+  await assert.rejects(search({}), /Provide months/);
+  await assert.rejects(search({months:[13]}), /Invalid/);
+  await assert.rejects(search({from:"2027-02-29"}), /Invalid payment date/);
+  await assert.rejects(batch({secids:["A"], from:"2027-02-01", to:"2027-01-31"}), /Invalid payment date/);
+  await assert.rejects(batch({secids:Array(21).fill("A")}), /Invalid/);
+  const hits = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    const u = new URL(url);
+    assert.equal(u.hostname, "iss.moex.com");
+    if (u.pathname.endsWith("/securities.json")) return Response.json({
+      securities: {columns:["SECID","BOARDID","SHORTNAME","MATDATE","FACEUNIT"],
+        data:["A","B","B"].map((id,i)=>[id,"T"+i,"ОФЗ "+id,"2034-01-01","SUR"])},
+      marketdata: {columns:[],data:[]},
+    });
+    const id = u.pathname.split("/").pop().split(".")[0];
+    const start = Number(u.searchParams.get("start"));
+    hits.push(id);
+    if (id === "BAD") return new Response("", {status:404});
+    const result = {};
+    for (const type of ["coupons","amortizations"]) {
+      const coupon = type === "coupons";
+      const items = id === "NONE" ? [] : !coupon ? [["2027-03-01",1000,"SUR"]] :
+        id === "B" ? [["2027-03-01",null,"SUR"],["2027-09-01",25,"SUR"]] : [["2027-04-02",10,"SUR"]];
+      result[type] = {columns:[coupon ? "coupondate":"amortdate","value","faceunit"],data:items.slice(start,start+1)};
+      result[type+".cursor"] = {columns:["INDEX","TOTAL","PAGESIZE"],data:[[start,items.length,1]]};
+    }
+    return Response.json(result);
+  });
+  const args = {query:"ОФЗ", months:[3,9], matchAll:true, from:"2027-03-01", to:"2027-09-01", limit:1};
+  const page = await search(args);
+  assert.deepEqual([page.candidates,page.nextOffset,page.bonds.length], [2,1,0]);
+  const last = await search({...args,offset:page.nextOffset});
+  assert.equal(last.nextOffset,null);
+  assert.deepEqual(last.bonds[0].couponMonths,[3,9]);
+  assert.equal(last.bonds[0].matchingCount,2);
+  assert.equal((await search({from:args.from,to:args.from})).bonds[0].secid,"B");
+  assert.equal((await search({...args,to:"2027-05-01",limit:2})).bonds.length,0);
+  hits.length = 0;
+  const result = await batch({secids:["b","B","BAD","NONE","A"],from:args.from,to:"2027-03-01"});
+  assert.equal(hits.filter(id=>id==="B").length,2);
+  assert.equal(result.errors[0].secid,"BAD");
+  assert.deepEqual(result.noSchedule,["NONE"]);
+  assert.deepEqual(result.payments.map(p=>[p.secid,p.type,p.amount,p.currency]),
+    [["A","amortizations",1000,"RUB"],["B","coupons",null,"RUB"],["B","amortizations",1000,"RUB"]]);
+  const coupons = {secids:["B"],type:"coupons",from:args.from,limit:1};
+  assert.equal((await batch(coupons)).nextOffset,1);
+  assert.equal((await batch({...coupons,offset:1})).payments[0].date,"2027-09-01");
+});
+
+test("bond income builder uses whole lots, accrued interest, settlement and positive coupons only", async t => {
+  const { routeTools } = await import("../public/js/ai/tool-router.js");
+  const tools = terminalTools({}, {}, async () => assert.fail("draft must not access private data"));
+  const names = routeTools(tools.list("bonds"), "hybrid", "").list().map(t => t.name);
+  for (const name of ["get_portfolio_cashflow","build_bond_income_portfolio"]) assert.ok(names.includes(name));
+  const run = args => tools.execute("build_bond_income_portfolio", args, { mode:"bonds" });
+  await assert.rejects(run({budget:0}), /Invalid/);
+  await assert.rejects(run({budget:5000,from:"2090-01-01",to:"2091-02-01",years:1}), /either years or to/);
+  const ids = ["A","B","C","D","E","F","UNKNOWN","NODATA","USD","OTHER"];
+  t.mock.method(globalThis, "fetch", async url => {
+    const u = new URL(url);
+    assert.equal(u.hostname, "iss.moex.com");
+    if (u.pathname.endsWith("/securities.json")) return Response.json({
+      securities:{columns:["SECID","BOARDID","SHORTNAME","MATDATE","SETTLEDATE","FACEUNIT","CURRENCYID","FACEVALUE","ACCRUEDINT","PREVPRICE","LOTSIZE"],
+        data:ids.map(id=>[id,"TQOB",id==="OTHER"?"Corporate":"ОФЗ "+id,"2092-01-01","2089-12-31",id==="USD"?"USD":"SUR","RUB",1000,10,99,2])},
+      marketdata:{columns:[],data:[]},
+    });
+    const id = u.pathname.split("/").pop().split(".")[0];
+    const dates = id==="NODATA" ? [] : id==="UNKNOWN" ? [1,2,3,4,5,6,7,8,9,10,11,12] :
+      [ids.indexOf(id)+1, ids.indexOf(id)+7];
+    const coupons = dates.map(m=>["2090-"+String(m).padStart(2,"0")+"-01",id==="UNKNOWN"?null:30,"RUB"]);
+    const principal = id==="NODATA" ? [] : [["2090-02-02",100,"RUB"]];
+    const cursor = n => ({columns:["INDEX","TOTAL","PAGESIZE"],data:[[0,n,100]]});
+    return Response.json({
+      coupons:{columns:["coupondate","value","faceunit"],data:coupons}, "coupons.cursor":cursor(coupons.length),
+      amortizations:{columns:["amortdate","value","faceunit"],data:principal}, "amortizations.cursor":cursor(principal.length),
+    });
+  });
+  const base = {budget:27000,from:"2090-01-01",years:1};
+  const monthly = await run(base);
+  assert.equal(monthly.coverage,"monthly");
+  assert.equal(monthly.to,"2090-12-31");
+  assert.equal(monthly.scanned,8);
+  assert.deepEqual(monthly.noSchedule,["NODATA"]);
+  assert.deepEqual(monthly.unknownCoupons,["UNKNOWN"]);
+  assert.equal(monthly.positions.length,6);
+  assert.ok(monthly.positions.every(p=>p.quantity%2===0 && p.quantity>0));
+  assert.equal(monthly.spent,26000);
+  assert.equal(monthly.cash,1000);
+  assert.equal(monthly.calendar.totals[0].coupons,1560);
+  assert.equal(monthly.calendar.totals[0].principal,2600);
+  const quarterly = await run({...base,maxIssues:2});
+  assert.equal(quarterly.coverage,"quarterly");
+  assert.equal(quarterly.missingMonths.length,8);
+  assert.deepEqual(quarterly.monthsWithoutPublishedCoupons,quarterly.missingMonths);
+  assert.deepEqual(quarterly.missingQuarters,[]);
+  const partial = await run({...base,secids:["A","UNKNOWN","BAD"]});
+  assert.deepEqual(partial.excludedSecids,["BAD"]);
+  assert.equal(partial.coverage,"partial");
+  assert.ok(partial.missingMonths.includes("2090-02"));
+  const empty = await run({...base,budget:1999});
+  assert.equal(empty.cash,1999);
+  assert.deepEqual(empty.positions,[]);
+  assert.equal(empty.missingMonths.length,12);
+});
+
+test("portfolio calendars separate currencies, paginate rows and exclude unsettled proposals", async () => {
+  const {calendarSource,calendarReport} = await import("../public/js/ai/bond-income.js");
+  const positions = [{secid:"X",board:"B",quantity:2},{secid:"Y",board:"B",quantity:4}];
+  const state = {positions:[...positions,{asset:"fund",secid:"F"}],proposals:[{name:"Example",id:"a",positions}]};
+  const schedules = new Map([
+    ["X",[{type:"coupons",date:"2090-01-05",amount:10,currency:"RUB"},
+      {type:"coupons",date:"2090-04-05",amount:null,currency:"RUB"}]],
+    ["Y",[{type:"amortizations",date:"2090-02-05",amount:50,currency:"USD"}]],
+  ]);
+  const range = {from:"2090-01-01",to:"2090-12-31"};
+  const source = calendarSource(state,{},[]);
+  assert.equal(source.positions.length,2);
+  const report = calendarReport(source.positions,schedules,range,{groupBy:"year",limit:1});
+  assert.equal(report.rows[0].period,"2090");
+  assert.equal(report.nextOffset,1);
+  assert.deepEqual(report.totals.map(t=>[t.currency,t.coupons,t.principal]),[["RUB",20,0],["USD",0,200]]);
+  const plan = calendarSource(state,{proposalId:"a"},[{secid:"X",board:"B",settlement:"2090-01-05"}]);
+  assert.deepEqual(plan.missingSettlement,["Y"]);
+  const future = calendarReport(plan.positions,schedules,range,{},plan.settlements);
+  assert.equal(future.rowCount,1);
+  assert.equal(future.rows[0].unknownCoupons,1);
+  assert.equal(future.rows[0].coupons,0);
+});
+
+test("every WebGPU model retains extended contexts and has a finite VRAM estimate", async () => {
+  const { browserModels, browserProfile, estimatedVramMiB } = await import("../public/js/ai/minicpm-model.js");
+  const { qwenOptions } = await import("../public/js/ai/runtime-settings.js");
+  for (const id of Object.keys(browserModels)) {
+    assert.equal(browserProfile(id).miniContextK, 128, id);
+    assert.equal(browserProfile(id, { miniContextK: 64 }).miniContextK, 64, id);
+  }
+  for (const miniContextK of [160, 192, 224, 256]) {
+    for (const id of Object.keys(browserModels)) {
+      assert.equal(browserProfile(id, { miniContextK }).miniContextK, miniContextK, id);
+      for (const cache of ["auto", "f16", "q8_0", "q4_0"])
+        assert.ok(Number.isFinite(estimatedVramMiB(id, miniContextK, cache)), id + " " + cache);
+    }
+    for (const vram of [12, 16, 20, 24]) {
+      const options = qwenOptions({ vram }, miniContextK);
+      assert.equal(options.n_ctx, miniContextK * 1024);
+      assert.equal(options.cache_type_k, vram < 20 ? "q4_0" : "q8_0");
+    }
+  }
+});
+
+test("Hybrid Cache keeps native schemas fixed and dispatches only after loading", async () => {
+  for (const protocol of ["openai", "anthropic", "minicpm"]) {
+    const { tools } = fixture();
+    tools.setEnabled("web_fetch", false);
+    const executed = [], requests = [];
+    tools.execute = async (name, args) => { executed.push([name, args]); return {ok:true}; };
+    const web = { name:"web_search", arguments:{ query:"example" } };
+    const batches = [
+      [["load_tools",{groups:["web"]}],["call_tool",web]],
+      [["call_tool",{name:"web_fetch",arguments:{}}],["web_search",web.arguments]],
+      [["call_tool",web]],
+    ];
+    await runAgent({
+      config:{ protocol, model:"test", mode:"analyst", toolRouter:"hybridCache" },
+      tools, history:[{role:"user",content:"Привет"}],signal:new AbortController().signal,
+      send:async (_,body)=>{
+        const batch=batches[requests.length];
+        requests.push(structuredClone(body));
+        if (protocol==="anthropic") return {content:batch
+          ? batch.map(([name,input],i)=>({type:"tool_use",id:"id"+i,name,input})) : [{type:"text",text:"ok"}]};
+        return {choices:[{message:batch ? {tool_calls:batch.map(([name,input],i)=>({
+          id:"id"+i,function:{name,arguments:JSON.stringify(input)}
+        }))} : {content:"ok"}}]};
+      },
+    });
+    assert.deepEqual(executed,[["web_search",web.arguments]]);
+    const names=requests[0].tools.map(t=>t.name??t.function.name);
+    assert.ok(names.includes("call_tool") && names.includes("load_tools") && !names.includes("web_search"));
+    for (const r of requests) {
+      assert.deepEqual(r.tools,requests[0].tools);
+      assert.equal(r.system??r.messages[0].content,requests[0].system??requests[0].messages[0].content);
+    }
+    assert.match(JSON.stringify(requests[1].messages),/Loaded tool schemas/);
+  }
+});
+
+test("Hybrid Cache appends local schemas once and keeps them on their original turn", async () => {
+  const {tools}=fixture();
+  const history=[], requests=[];
+  let previousRoute;
+  for (const content of ["Новости", "Сравни свечи 5m и 1h"]) {
+    history.push({role:"user",content});
+    await runAgent({
+      config:{protocol:"openai",model:"test",mode:"analyst",toolRouter:"hybridCache"},
+      tools, history,previousRoute,onRoute:names=>{previousRoute=names;},signal:new AbortController().signal,
+      send:async (_,body)=>{requests.push(body);return {choices:[{message:{content:"ok"}}]};},
+    });
+    history.push({role:"assistant",content:"ok"});
+  }
+  assert.deepEqual(requests[0].tools,requests[1].tools);
+  assert.deepEqual(requests[0].messages,requests[1].messages.slice(0,2));
+  assert.match(requests[1].messages[1].content,/web_search/);
+  assert.doesNotMatch(requests[1].messages.at(-1).content,/web_search/);
+  assert.match(requests[1].messages.at(-1).content,/get_multi_timeframe/);
+  assert.equal(history[0].content,"Новости");
+});
+
+test("standalone HTML replies are fenced without changing their source or surrounding prose", async () => {
+  const { artifactMarkdown } = await import("../public/js/ai/artifacts.js");
+  const doc = '<!DOCTYPE html>\n<html lang="ru"><body>\n~~~\n</body></html>';
+  assert.equal(artifactMarkdown("Готово\n" + doc + "\nКонец"), "Готово\n~~~~html\n" + doc + "\n~~~~\n\nКонец");
+  const chart = '<html>\n<head><title>ОФЗ</title></head><body><svg></svg></body></html>';
+  for (const space of ["", " "])
+    assert.equal(artifactMarkdown("Теперь график:" + space + chart + "\nКонец"),
+      "Теперь график:\n~~~html\n" + chart + "\n~~~\n\nКонец");
+  for (const text of ["Пример:<html> и </html>", "~~~html\n" + doc + "\n~~~", "Use <html> and </html>", "<html>partial", "<script>1</script>"])
+    assert.equal(artifactMarkdown(text), text);
 });

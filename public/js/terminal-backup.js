@@ -99,7 +99,7 @@ function validView(view) {
 }
 function validChat(chat) {
   const validEntry = e => object(e) && (e.role
-    ? ["user","reply","notice","summary","error","thinking"].includes(e.role) && string(e.text)
+    ? ["user","reply","intermediate","notice","summary","error","thinking"].includes(e.role) && string(e.text)
     : string(e.name) && string(e.origin) && object(e.args) && Object.hasOwn(e, "output") &&
       (!e.output?.image || /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/]+=*$/.test(e.output.image)));
   const c = chat?.conversation;

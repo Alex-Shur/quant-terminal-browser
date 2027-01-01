@@ -1291,6 +1291,7 @@ try {
   browser = await chromium.launch({ executablePath: process.env.QT_TEST_CHROMIUM || undefined });
   await checkCandleArchive(browser);
   await checkCallIncrease(browser, url);
+  await (await import("./test-ai-intermediate.js")).checkIntermediateReply(browser, url);
   await (await import("./test-chat-resume.js")).checkChatResume(browser, url);
   const page = await browser.newPage({
     viewport: { width: 1280, height: 800 },

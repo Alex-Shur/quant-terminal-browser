@@ -209,9 +209,15 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.markets:
                 meta += b'<meta name="qt-local-preview" content="moex">'
             data = data.replace(b"<head>", b"<head>" + meta, 1)
-        if (path in ("gemma.html", "gemma/worker.js", "js/ai/minicpm-worker.js")
+        # Sandboxed frames have an opaque origin in Firefox. Only these static
+        # bootstrap documents need CORP opt-in, never API or user data.
+        sandbox = path in ("js/ai/artifact-frame.html", "js/ai/sandbox-frame.html",
+                           "js/ai/python-frame.html", "js/strategy-frame.html")
+        if (sandbox or path in ("gemma.html", "gemma/worker.js", "js/ai/minicpm-worker.js")
                 or (isolated and file == ROOT / "index.html")):
             headers = {"Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp"}
+        if sandbox:
+            headers["Cross-Origin-Resource-Policy"] = "cross-origin"
         mime = MIME.get(file.suffix) or mimetypes.guess_type(file.name)[0] or "application/octet-stream"
         self.reply(200, data, mime, headers)
 
