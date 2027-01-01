@@ -23,7 +23,7 @@ import { localBase, modelBase, loopbackHost, providerProtocol } from "./model-ur
 export { localBase, modelBase };
 export const localModel = "deepseek-v4.1-flash";
 export const contextSize = 256 * 1024;
-export const defaultMaxTokens = 65536;
+export const defaultMaxTokens = 32768;
 export const defaultSteps = 64;
 export { maxSteps };
 export const defaultReasoning = "high";

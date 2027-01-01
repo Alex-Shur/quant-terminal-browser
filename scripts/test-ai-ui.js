@@ -448,7 +448,7 @@ export async function checkAssistant(page) {
   await expand("model");
   assert.equal(await page.inputValue('[name="base"]'), "http://127.0.0.1:8080/v1");
   assert.equal(await page.inputValue('[name="model"]'), "deepseek-v4.1-flash");
-  assert.equal(await page.inputValue('[name="maxTokens"]'), "65536");
+  assert.equal(await page.inputValue('[name="maxTokens"]'), "32768");
   assert.equal(await page.inputValue('[name="contextK"]'), "256");
   assert.equal(await page.inputValue('[name="steps"]'), "64");
   assert.equal(await page.getAttribute('[name="steps"]', "max"), "512");
@@ -592,7 +592,7 @@ export async function checkAssistant(page) {
   await page.selectOption('[name="miniContextK"]', "128");
   assert.match(await page.innerText("#aiMiniMemorySummary"), /128K/);
   assert.equal(await page.inputValue('[name="miniContextK"]'), "128");
-  assert.equal(await page.inputValue('[name="miniMaxTokens"]'), "16384");
+  assert.equal(await page.inputValue('[name="miniMaxTokens"]'), "32768");
   const modelSelect = page.locator('[name="miniModel"]');
   const kvCache = page.locator('[name="miniKVCache"]');
   const kvSize = page.locator("#aiMiniKVSize");
@@ -631,7 +631,7 @@ export async function checkAssistant(page) {
     assert.ok((await page.textContent("#aiMiniRating")).startsWith(modelLabels[i].slice(0, 5) + " / 5"));
     descriptions.add(await page.textContent("#aiMiniDescription"));
     assert.equal(await thinking.inputValue(), "true");
-    assert.equal(await outputLimit.inputValue(), id.startsWith("Qwen4") ? "65536" : "16384");
+    assert.equal(await outputLimit.inputValue(), "32768");
     const url = new URL(await download.getAttribute("href"));
     assert.equal(url.origin, "https://huggingface.co");
     const ext = ".gguf";
@@ -698,9 +698,9 @@ export async function checkAssistant(page) {
   assert.equal(await effort.inputValue(), "medium");
   assert.equal(await effort.locator("option").count(), 7);
   await effort.selectOption("none");
-  assert.equal(await outputLimit.inputValue(), "8192");
-  await effort.selectOption("high");
   assert.equal(await outputLimit.inputValue(), "16384");
+  await effort.selectOption("high");
+  assert.equal(await outputLimit.inputValue(), "32768");
   assert.match(await page.textContent("#aiMiniMode"), /high/);
   assert.equal(await kvCache.inputValue(), "auto");
   assert.match(await kvSize.textContent(), /64k ≈ 1\s?194,25 МиБ/);
@@ -709,9 +709,9 @@ export async function checkAssistant(page) {
   await modelSelect.selectOption(e2b);
   assert.equal(await kvCache.inputValue(), "q8_0");
   await thinking.selectOption("false");
-  assert.equal(await outputLimit.inputValue(), "8192");
-  await thinking.selectOption("true");
   assert.equal(await outputLimit.inputValue(), "16384");
+  await thinking.selectOption("true");
+  assert.equal(await outputLimit.inputValue(), "32768");
   await page.selectOption('[name="miniContextK"]', "16");
   assert.match(await kvSize.textContent(), /16k ≈ 57,38 МиБ/);
   assert.equal(await vram.textContent(), "Требуется VRAM ≈ 1,7 ГиБ");
@@ -719,7 +719,7 @@ export async function checkAssistant(page) {
   assert.match(await kvSize.textContent(), /16k ≈ 108 МиБ/);
   assert.equal(await outputLimit.inputValue(), "8192");
   await page.selectOption('[name="miniContextK"]', "64");
-  assert.equal(await outputLimit.inputValue(), "16384");
+  assert.equal(await outputLimit.inputValue(), "32768");
   assert.equal(await outputLimit.getAttribute("max"), "65535");
   await page.selectOption('[name="miniContextK"]', "128");
   assert.equal(await outputLimit.getAttribute("max"), "65536");
@@ -736,7 +736,7 @@ export async function checkAssistant(page) {
   assert.equal(await outputLimit.inputValue(), "23000");
   await outputLimit.fill("");
   await outputLimit.blur();
-  assert.equal(await outputLimit.inputValue(), "16384");
+  assert.equal(await outputLimit.inputValue(), "32768");
   await modelSelect.selectOption(gemmaId);
   const vision = page.locator('[name="miniVision"]');
   await page.locator("#aiMiniAdvanced > summary").click();
@@ -1422,7 +1422,7 @@ export async function checkAssistant(page) {
     const tool = posts[0].tools.find((t) => t.function.name === name);
     assert.equal(tool.function.parameters.properties.limit.maximum, 4200);
   }
-  assert.ok(posts.every((p) => p.max_tokens === 65536 && p.stream === true));
+  assert.ok(posts.every((p) => p.max_tokens === 32768 && p.stream === true));
   assert.ok(posts.every((p) => p.reasoning_effort === "xhigh" && !("temperature" in p)));
   assert.equal(posts[1].messages.at(-1).role, "tool");
   assert.ok(posts[1].messages.at(-1).content.includes(await page.evaluate(() => app.active.cfg.symbol)));

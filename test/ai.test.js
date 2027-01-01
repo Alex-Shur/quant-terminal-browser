@@ -1437,7 +1437,7 @@ test("model client supports multi-step tool calling and bounded outputs", async 
   assert.equal(await runAgent({ config, history: [], tools, signal, send }), "done");
   assert.equal(requests[1].messages.at(-1).tool_call_id, "t1");
   assert.ok(requests.every((r) => r.reasoning_effort === "high" && !("temperature" in r)));
-  assert.ok(requests.every((r) => r.max_tokens === 65536));
+  assert.ok(requests.every((r) => r.max_tokens === 32768));
   assert.match(requests[1].messages.at(-1).content, /MOEX:SBER/);
   assert.ok(!requests[0].tools.some((t) => t.function.name === "add_indicator"));
   assert.ok(applyTokenLimit("a".repeat(9000)).length < 8100);
@@ -1573,7 +1573,7 @@ test("DeepSeek base URLs, previous turns and Messages tool results with chart im
     requests.every(
       (b) =>
         b.output_config.effort === "high" &&
-        b.max_tokens === 65536 &&
+        b.max_tokens === 32768 &&
         b.thinking.type === "adaptive" &&
         !("temperature" in b) &&
         !("reasoning_effort" in b),
@@ -2424,7 +2424,9 @@ test("Neutrino uses only the requested HF projector and keeps the local source a
   assert.equal(browserProfile(id, { miniSource: "file" }).miniSource, "file");
   assert.equal(browserProfile(id).miniProjector, "Q8_0");
   const [base] = browserWeights(id, false);
-  assert.ok(base.url.endsWith("/neutrino-2-packed.gguf"));
+  const repo = "https://huggingface.co/shurenberg23/Neutrino-2-GGUF/resolve/";
+  assert.equal(base.url, repo + "018760ad692fe6d42f5f08b7dd4ca7379a74658a/neutrino-2-packed.gguf");
+  const vision = repo + "e46a18d06103b83a066ded3bcf13d3b03342f135/";
   for (const [variant, size] of [["Q8_0", 345911072], ["BF16", 641805760]]) {
     const saved = browserProfiles({ [id]: { miniVision: true, miniProjector: variant } })[id];
     assert.equal(saved.miniProjector, variant);
@@ -2433,7 +2435,7 @@ test("Neutrino uses only the requested HF projector and keeps the local source a
     assert.equal(files.length, 2);
     assert.equal(files[0], base);
     assert.equal(files[1].size, size);
-    assert.equal(files[1].url, new URL("mmproj-" + variant + ".gguf", base.url).href);
+    assert.equal(files[1].url, vision + "mmproj-" + variant + ".gguf");
   }
   assert.equal(browserProfile(id, { miniProjector: "invalid" }).miniProjector, "Q8_0");
   assert.deepEqual(browserWeights(id, true, "invalid"), browserWeights(id, true, "Q8_0"));
@@ -2444,15 +2446,15 @@ test("WebGPU migrates old output defaults and preserves explicit limits across m
   const { activeModel, browserProfile, browserProfiles, miniId } = await import("../public/js/ai/minicpm-model.js");
   const id = "neutrino-2-packed";
   const old = { miniContextK: 64, miniMaxTokens: 8192 };
-  assert.equal(browserProfiles({ [id]: old })[id].miniMaxTokens, 16384);
-  assert.equal(browserProfile(miniId, old).miniMaxTokens, 16384);
-  assert.equal(browserProfile(miniId, { ...old, miniThinking: false }).miniMaxTokens, 8192);
+  assert.equal(browserProfiles({ [id]: old })[id].miniMaxTokens, 32768);
+  assert.equal(browserProfile(miniId, old).miniMaxTokens, 32768);
+  assert.equal(browserProfile(miniId, { ...old, miniThinking: false }).miniMaxTokens, 16384);
   assert.equal(browserProfile(id, { ...old, miniMaxTokens: 12000 }).miniMaxTokens, 12000);
-  for (const [miniContextK, expected] of [[8, 2048], [16, 8192], [32, 16384], [64, 16384], [128, 16384]]) {
+  for (const [miniContextK, expected] of [[8, 2048], [16, 8192], [32, 16384], [64, 32768], [128, 32768]]) {
     const config = activeModel({ provider: "browser", miniModel: id, miniContextK });
     assert.equal(config.maxTokens, expected);
     assert.ok(config.maxTokens < miniContextK * 1024);
-    assert.equal(activeModel({ ...config, miniEffort: "none" }).maxTokens, Math.min(8192, expected));
+    assert.equal(activeModel({ ...config, miniEffort: "none" }).maxTokens, Math.min(16384, expected));
   }
   const short = browserProfile(id, { miniOutputOverride: 32768, miniContextK: 8 });
   assert.equal(short.miniMaxTokens, 2048);
@@ -2460,7 +2462,7 @@ test("WebGPU migrates old output defaults and preserves explicit limits across m
   assert.equal(browserProfile(id, { miniOutputOverride: 8192 }).miniMaxTokens, 8192);
   assert.equal(browserProfile(id, { miniOutputOverride: 40000 }).miniMaxTokens, 40000);
   assert.equal(browserProfile(id, { miniContextK: 128, miniOutputOverride: 65536 }).miniMaxTokens, 65536);
-  assert.equal(browserProfile(id, { miniContextK: 128, miniOutputOverride: 65537 }).miniMaxTokens, 16384);
+  assert.equal(browserProfile(id, { miniContextK: 128, miniOutputOverride: 65537 }).miniMaxTokens, 32768);
 });
 
 test("WebGPU KV cache preserves Auto and manual choices per model across backups", async () => {
@@ -2551,7 +2553,7 @@ test("WebGPU catalog keeps model-specific limits, sampling and tool templates", 
     assert.equal(config.model, miniModel);
     assert.equal(config.contextK, 128);
     const body = miniRequest({ messages: [], tools: [{}], max_tokens: config.maxTokens }, config.model);
-    assert.equal(body.max_tokens, config.miniThinking ? 16384 : 8192);
+    assert.equal(body.max_tokens, config.miniThinking ? 32768 : 16384);
     assert.equal(config.miniSource, "hf");
     assert.equal(activeModel({ ...config, miniSource: "file" }).miniSource, "file");
     assert.equal(config.miniThinking, true);
@@ -2568,7 +2570,7 @@ test("WebGPU catalog keeps model-specific limits, sampling and tool templates", 
       assert.equal(browserProfile(miniModel, { miniEffort: "invalid" }).miniEffort, "medium");
       for (const level of ["none", "minimal", "low", "medium", "high", "xhigh", "max"]) {
         const profile = activeModel({ ...config, miniEffort: level });
-        assert.equal(profile.maxTokens, level === "none" ? 8192 : 16384);
+        assert.equal(profile.maxTokens, level === "none" ? 16384 : 32768);
         const req = miniRequest({ messages: [] }, miniModel, true, profile.miniThinking, profile.miniEffort);
         assert.deepEqual(req.chat_template_kwargs, { enable_thinking: level !== "none", ...(level !== "none" && { preserve_thinking: true }), reasoning_effort: level });
       }
@@ -2612,7 +2614,7 @@ for (const variant of ["E2B", "E4B"]) test(`Gemma 4 ${variant} uses mmproj and b
       send: async (_, body) => {
         const request = miniRequest(body, config.model, config.miniVision);
         assert.equal(request.cache_prompt, true);
-        assert.equal(request.max_tokens, 16384);
+        assert.equal(request.max_tokens, 32768);
         assert.equal(request.tools.some(t => t.function.name === "capture_chart"), miniVision);
         if (++turns === 1 && miniVision)
           return { choices: [{ message: { tool_calls: [{ id: "c", function: { name: "capture_chart", arguments: "{}" } }] } }] };
@@ -2640,7 +2642,7 @@ test("Gemma runs locally with independent limits and text-only tool calls when V
   assert.ok(!Object.hasOwn(providers, "browser"));
   assert.equal(config.contextK, 128);
   assert.equal(config.model, miniId);
-  assert.equal(config.maxTokens, 16384);
+  assert.equal(config.maxTokens, 32768);
   assert.equal(config.streaming, false);
   assert.equal(config.supportsImages, false);
   assert.equal(config.key, "");
@@ -3369,6 +3371,8 @@ test("Qwen4 reasoning levels select the template effort and matching sampling mo
   for (const id of qwenVariants) {
     assert.deepEqual(browserModels[id].efforts, ["off", "low", "high", "xhigh"]);
     assert.equal(browserProfile(id).miniEffort, "high");
+    assert.equal(browserProfile(id).miniMaxTokens, 32768);
+    assert.equal(browserProfile(id, { miniThinking: false }).miniMaxTokens, 32768);
     assert.equal(browserProfile(id, { miniThinking: false }).miniEffort, "off");
     for (const level of browserModels[id].efforts) {
       const p = browserProfile(id, { miniEffort: level });
@@ -3405,11 +3409,11 @@ test("Qwen4 GGUF always loads PLE, only adds BF16 for Vision and supports 256k o
   assert.equal(browserProfile(id, {miniContextK:512}).miniContextK, 128);
   const defaults = browserProfile(id);
   assert.equal(defaults.miniBudget, 8192);
-  assert.equal(defaults.miniMaxTokens, 65536);
+  assert.equal(defaults.miniMaxTokens, 32768);
   const previous = { miniContextK: 64, miniBudget: 0, miniOutputOverride: 0, miniMaxTokens: 16384 };
   assert.deepEqual(browserProfile(id, previous), defaults);
   const small = browserProfile(id, { ...defaults, miniContextK: 64, miniBudget: 0 });
-  assert.equal(small.miniMaxTokens, 16384);
+  assert.equal(small.miniMaxTokens, 32768);
   assert.deepEqual(browserProfile(id, small), small);
   const manual = browserProfile(id, { ...previous, miniOutputOverride: 4096, miniBudget: 1024 });
   assert.equal(manual.miniMaxTokens, 4096);

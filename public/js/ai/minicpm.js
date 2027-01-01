@@ -62,8 +62,8 @@ export const miniHints = (tr) => ({
     "Auto uses the recommended format for this model. Lower precision saves memory but can affect accuracy. The VRAM estimate already includes the KV cache. Changing the format reloads the model on save.",
     "Auto выбирает рекомендуемый формат для этой модели. Снижение точности экономит память и может влиять на ответы. KV-кеш уже включён в оценку VRAM. При смене формата модель перезагрузится после сохранения.",
   ),
-  miniMaxTokens: tr("Includes reasoning. Auto uses 16,384 tokens with Thinking and 8,192 without, less for small contexts. Clear the field to restore auto.",
-    "Включает рассуждения. Автоматически — 16 384 с Thinking и 8 192 без него, меньше для короткого контекста. Очистите поле для возврата к автоматическому лимиту."),
+  miniMaxTokens: tr("Includes reasoning. Auto uses 32,768 tokens for Qwen4 or with Thinking and 16,384 otherwise, less for small contexts. Clear the field to restore auto.",
+    "Включает рассуждения. Автоматически — 32 768 для Qwen4 или с Thinking, в остальных случаях 16 384, меньше для короткого контекста. Очистите поле для возврата к автоматическому лимиту."),
 });
 
 export function miniFields(tr) {

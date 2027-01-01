@@ -20,7 +20,7 @@ function qwenModel(id, folder, size, rating, ud) {
       : { url: qwenRepo + "mmproj-Qwen4-35B-A3B-BF16.gguf", size: 902822048 },
     kvCache: "q8_0", thinking: true, threads: 6, batch: 512, ubatch: 512,
     efforts: ["off", "low", "high", "xhigh"], effort: "high", effortOff: "off",
-    defaultContextK: 128, defaultBudget: 8192, defaultOutput: 65536,
+    defaultContextK: 128, defaultBudget: 8192, defaultOutput: 32768,
     category: ["Tools and Vision", "Инструменты и Vision"],
     description: ud?.description ?? [
       "14/14 calculations correct. PLE uses " + ram + " GiB of RAM. May mix languages.",
@@ -31,8 +31,10 @@ function qwenModel(id, folder, size, rating, ud) {
 const inkling = "Inkling-2-Mini-GSQ-RCO-IQ2_S";
 const inklingRepo = "https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF/resolve/8b0c21abbd86a247864dfe7053506a0cd05441bb/";
 const neutrino = "neutrino-2-packed";
-const neutrinoRepo = "https://huggingface.co/shurenberg23/Neutrino-2-GGUF/resolve/" +
-  "e46a18d06103b83a066ded3bcf13d3b03342f135/";
+const neutrinoRepo = "https://huggingface.co/shurenberg23/Neutrino-2-GGUF/resolve/";
+const neutrinoWeights = neutrinoRepo + "018760ad692fe6d42f5f08b7dd4ca7379a74658a/";
+// Keep the existing Vision URLs so cached projectors remain usable.
+const neutrinoVision = neutrinoRepo + "e46a18d06103b83a066ded3bcf13d3b03342f135/";
 const e2b = gguf.E2B.name + "-Q4_K_M";
 const prefill1024 = { batch: 1024, ubatch: 1024 };
 const [e2bWeights, e2bProjector] = ggufFiles("E2B", true);
@@ -60,14 +62,14 @@ export const browserModels = {
     projector: { url: inklingRepo + "mmproj-Inkling-2-Mini-BF16.gguf", size: 641806176 },
   },
   [neutrino]: {
-    url: neutrinoRepo + neutrino + ".gguf",
+    url: neutrinoWeights + neutrino + ".gguf",
     efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
     label: "Neutrino 2", thinking: true, effort: "medium", size: 5230669216, rating: 4.3,
     category: ["Multimodal", "Мультимодальная"],
     description: ["Medium effort test: 14 of 14 calculations correct, one extra tool call.",
       "В тесте на уровне Medium верны 14 из 14 расчётов. Один лишний вызов инструмента."],
-    projector: { url: neutrinoRepo + "mmproj-Q8_0.gguf", size: 345911072 },
-    alternateProjector: { url: neutrinoRepo + "mmproj-BF16.gguf", size: 641805760 },
+    projector: { url: neutrinoVision + "mmproj-Q8_0.gguf", size: 345911072 },
+    alternateProjector: { url: neutrinoVision + "mmproj-BF16.gguf", size: 641805760 },
     // Bound the WASM compute buffer for the hybrid model at 64k and 128k.
     ubatch: 128,
     kvCache: "q8_0",
@@ -191,7 +193,8 @@ export function browserOutputLimit(contextK, thinking, override = 0, model = min
   const output = browserModels[model]?.defaultOutput;
   if (output && output < contextK * 1024) return output;
   if (contextK === 8) return 2048;
-  return thinking && contextK >= 32 ? 16384 : miniDefaults.miniMaxTokens;
+  if (contextK === 16) return 8192;
+  return thinking && contextK > 32 ? 32768 : 16384;
 }
 
 // Keep optional history out of saved messages, exports, summaries and other providers.
