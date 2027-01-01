@@ -610,11 +610,13 @@ export async function checkAssistant(page) {
   const neutrino = "neutrino-2-packed";
   const qwen = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q2_MSE";
   const modelNames = [
-    qwen, "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q1", gemmaId, "Inkling-2-Mini-GSQ-RCO-IQ2_S", neutrino, e2b];
+    qwen, "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q1", gemmaId, "Inkling-2-Mini-GSQ-RCO-IQ2_S", neutrino, e2b,
+    "Qwen4-35B-A3B-UD-IQ1_S", "Qwen4-35B-A3B-UD-IQ2_XXS"];
   assert.equal(await modelSelect.inputValue(), gemmaId);
   const modelLabels = [
     "★ 4.6 Qwen4-35B-A3B (IQ2-S  ple=Q2-MSE) - 19,15 ГБ", "★ 4.4 Qwen4-35B-A3B (IQ2-S  ple=Q1) - 16,27 ГБ", "★ 4.5 Gemma 4 E4B - 4,98 ГБ",
-    "★ 4.5 Inkling 2 Mini IQ2_S - 8,98 ГБ", "★ 4.3 Neutrino 2 - 5,23 ГБ", "★ 4.0 Gemma 4 E2B - 3,11 ГБ"];
+    "★ 4.5 Inkling 2 Mini IQ2_S - 8,98 ГБ", "★ 4.3 Neutrino 2 - 5,23 ГБ", "★ 4.0 Gemma 4 E2B - 3,11 ГБ",
+    "★ 4.5 Qwen4-35B-A3B (UD-IQ1_S) - 13,25 ГБ", "★ 4.6 Qwen4-35B-A3B (UD-IQ2_XXS) - 15,28 ГБ"];
   assert.deepEqual(await modelSelect.locator("option").allTextContents(),
     [...modelLabels].sort((a, b) => parseFloat(b.slice(2)) - parseFloat(a.slice(2))));
   const thinking = page.locator('[name="miniThinking"]');
@@ -1469,6 +1471,7 @@ export async function checkAssistant(page) {
   await menu.locator('[data-command="/reasoning low"]').hover();
   assert.equal(await menu.locator('[aria-selected="true"] code').textContent(), "low");
   await prompt.press("Enter");
+  assert.ok(await page.isVisible(".ai-context #aiActiveModel + #aiLevelLabel #aiLevel"));
   assert.equal(await page.inputValue("#aiLevel"), "low");
   await prompt.fill("/rea");
   await prompt.press("Enter");
@@ -2099,6 +2102,8 @@ export async function checkAssistant(page) {
   await page.click("#aiSave");
   assert.ok(await page.isHidden("#aiPendingProvider"));
   assert.match(await page.innerText("#aiIntro"), /ChatGPT .*oauth-fixture/);
+  assert.equal(await page.textContent("#aiActiveModel"), "oauth-fixture");
+  assert.equal(await page.getAttribute("#aiActiveModel", "title"), "oauth-fixture");
   assert.match((await page.innerText("#aiUsage")).replace(/\D/g, ""), /872000/);
   const savedOAuth = await page.evaluate(() => JSON.parse(localStorage.getItem("qt-ai-local-v1")));
   assert.equal(savedOAuth.chatgpt.mode, "maximum");

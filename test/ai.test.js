@@ -2499,11 +2499,13 @@ test("WebGPU KV memory estimates account for the context and sliding windows", a
 test("WebGPU VRAM includes weights, working buffers, KV cache and optional vision", async () => {
   const { browserModels, estimatedVramMiB, miniId } = await import("../public/js/ai/minicpm-model.js");
   const neo = "neutrino-2-packed", gemma = "gemma-4-E4B-it-Q4_K_M";
-  // Reference GPU memory in MiB after warmup in Chrome, with vision disabled.
+  // Reference GPU memory in MiB (UD estimates use measured buffer deltas) after warmup in Chrome, with vision disabled.
   const observed64k = {
     "Inkling-2-Mini-GSQ-RCO-IQ2_S": 10390,
     "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q2_MSE": 14469,
     "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q1": 14469,
+    "Qwen4-35B-A3B-UD-IQ1_S": 12060,
+    "Qwen4-35B-A3B-UD-IQ2_XXS": 13989,
     [gemma]: 4365,
     "gemma-4-E2B-it-Q4_K_M": 2105,
     [neo]: 7869,
@@ -3364,8 +3366,7 @@ test("Qwen4 WebGPU uses the model card sampling parameters with and without thin
 
 test("Qwen4 reasoning levels select the template effort and matching sampling mode", async () => {
   const { browserModels, browserProfile, miniRequest } = await import("../public/js/ai/minicpm-model.js");
-  for (const variant of ["Q1", "Q2_MSE"]) {
-    const id = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_" + variant;
+  for (const id of qwenVariants) {
     assert.deepEqual(browserModels[id].efforts, ["off", "low", "high", "xhigh"]);
     assert.equal(browserProfile(id).miniEffort, "high");
     assert.equal(browserProfile(id, { miniThinking: false }).miniEffort, "off");
@@ -3598,7 +3599,7 @@ test("local sampling survives backup and only opted-in parameters reach the API"
   assert.deepEqual(await send({ samplingProfiles: {} }), { model: "m" });
 });
 
-test("Only Qwen4 Q1 and Q2-MSE use built-in MTP with two proposals", async () => {
+test("Only Qwen4 variants use built-in MTP with two proposals", async () => {
   const { runtimeOptions } = await import("../public/js/ai/runtime-settings.js");
   const { browserModels } = await import("../public/js/ai/minicpm-model.js");
   const enabled = [];
@@ -3611,7 +3612,7 @@ test("Only Qwen4 Q1 and Q2-MSE use built-in MTP with two proposals", async () =>
       assert.ok(!("spec_draft_model" in options));
     } else assert.ok(!("spec_draft_n_max" in options));
   }
-  assert.deepEqual(enabled.sort(), ["Q1", "Q2_MSE"].map(s => "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_" + s));
+  assert.deepEqual(enabled.sort(), qwenVariants);
 });
 
 test("WebGPU load options, quantized KV, seed zero and saved runtime profiles", async () => {
@@ -3749,8 +3750,9 @@ test("Qwen4 VRAM and MTP profiles match wllama for cached and resident experts",
     assert.equal(kvCacheMiB(id, 128, "auto", cached), 1870);
     assert.equal(kvCacheMiB(id, 1024, "auto", {vram:24, mtp:true}), 7920);
     assert.equal(estimatedVramMiB(id, 128, "auto", null, cached) / 1024, 10.57);
-    assert.equal(estimatedVramMiB(id, 256, "auto", null, {vram:16}) / 1024, 15.06);
-    assert.equal(estimatedVramMiB(id, 256, "auto", null, {vram:16, mtp:false}) / 1024, 14.30);
+    const delta = id.endsWith("UD-IQ1_S") ? -2408.71 : id.endsWith("UD-IQ2_XXS") ? -479.68 : 0;
+    assert.ok(Math.abs(estimatedVramMiB(id, 256, "auto", null, {vram:16}) - (15.06 * 1024 + delta)) < 1);
+    assert.ok(Math.abs(estimatedVramMiB(id, 256, "auto", null, {vram:16, mtp:false}) - (14.30 * 1024 + delta)) < 1);
     assert.equal(runtimeOptions({vram:12, mtp:"true"}, entry, "auto").spec_type, undefined);
     const manual = runtimeOptions({vram:12,batch:128,threads:3},entry,"q8_0",256);
     assert.equal(manual.n_threads,3);
@@ -4023,5 +4025,74 @@ test("Buddy send shortcut applies to drafts and edits without submitting newline
     assert.ok(!isSubmitKey({ ...event, ctrlKey: !event.ctrlKey }, sendKey));
     for (const key of ["shiftKey", "altKey", "metaKey", "isComposing"])
       assert.ok(!isSubmitKey({ ...event, [key]: true }, sendKey));
+  }
+});
+
+test("API rates skip metadata, hidden reasoning and delayed usage, preferring server measurements", async () => {
+  let now = 0;
+  const { apiMeter } = await import("../public/js/ai/api-stats.js");
+  let final;
+  const meter = apiMeter(stats => { final = stats; }, () => now);
+  function finish(data) { meter.finish(data); return final; }
+  now = 100;
+  meter.sample({}, { role: "assistant", content: "" });
+  now = 2000;
+  meter.sample({}, { content: "a" });
+  now = 4000;
+  meter.sample({}, { tool_calls: [{ function: { arguments: "123456" } }] });
+  now = 8000;
+  const usage = { prompt_tokens: 1000, prompt_tokens_details: { cached_tokens: 200 },
+    completion_tokens: 111, completion_tokens_details: { reasoning_tokens: 10 } };
+  meter.sample({ usage }, {});
+  const stats = finish({ usage });
+  assert.deepEqual([stats.pp, stats.tg, stats.cache, stats.output], [400, 50, 20, 111]);
+  assert.ok(stats.estimatedPP && stats.streamRate && stats.estimated);
+  const unknown = finish({ usage: { prompt_tokens: 1000, completion_tokens: 101 } });
+  assert.deepEqual([unknown.pp, unknown.cache, unknown.tg], [500, null, 50]);
+  const measured = finish({ usage: { ...usage, prompt_time: 1, completion_time: 1 } });
+  assert.deepEqual([measured.pp, measured.tg, measured.cache], [800, 111, 20]);
+  assert.ok(!measured.estimatedPP && !measured.estimated);
+});
+
+test("Buffered replies fall back to whole-request speed and streamed reasoning counts once", async () => {
+  let now = 0;
+  const { apiMeter } = await import("../public/js/ai/api-stats.js");
+  let final;
+  const meter = apiMeter(stats => { final = stats; }, () => now);
+  function finish(data) { meter.finish(data); return final; }
+  const usage = { prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 200,
+    completion_tokens: 41, completion_tokens_details: { reasoning_tokens: 10 } };
+  now = 1000;
+  meter.sample({}, { reasoning_content: "a" });
+  now = 2000;
+  const one = finish({ usage });
+  assert.equal(one.tg, 20.5);
+  assert.ok(one.estimated && !one.streamRate);
+  now = 3000;
+  meter.sample({}, { content: "abc" });
+  const reply = finish({ usage });
+  assert.deepEqual([reply.pp, reply.tg, reply.cache], [200, 20, 0]);
+});
+
+const qwenVariants = [
+  "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q1", "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q2_MSE",
+  "Qwen4-35B-A3B-UD-IQ1_S", "Qwen4-35B-A3B-UD-IQ2_XXS",
+];
+
+test("Qwen4 UD defaults to High with Full history and loads its own shards and Vision", async () => {
+  const { browserProfile, browserWeights } = await import("../public/js/ai/minicpm-model.js");
+  for (const [quant, bytes] of [["IQ1_S", 10373881952], ["IQ2_XXS", 12396617824]]) {
+    const id = "Qwen4-35B-A3B-UD-" + quant;
+    const profile = browserProfile(id);
+    assert.equal(profile.miniThinking, true);
+    assert.equal(profile.miniEffort, "high");
+    assert.equal(profile.miniPreserve, "full");
+    assert.equal(profile.miniContextK, 128);
+    const files = browserWeights(id, false);
+    assert.deepEqual(files.map(f => f.size), [bytes, 2880064704]);
+    files.forEach((f, i) => assert.ok(f.url.endsWith('/' + quant + '/' + id + '-0000' + (i + 1) + '-of-00002.gguf')));
+    const projector = browserWeights(id, true)[2];
+    assert.ok(projector.url.endsWith("/mmproj-BF16.gguf"));
+    assert.equal(projector.size, 902822144);
   }
 });

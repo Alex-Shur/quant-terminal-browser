@@ -56,7 +56,7 @@ export const miniHints = (tr) => ({
     "Для снимков графиков и рисунков Python нужен mmproj. Отключите изображения, чтобы загрузить только текстовую модель."),
   miniProjector: tr("Only the selected vision projector is downloaded. Q8 uses less space. Switching reuses the cached text model.",
     "Скачивается только выбранный модуль изображений. Q8 занимает меньше места. При смене модуля модель берётся из кеша."),
-  aiMiniProjector: tr("Qwen4 uses mmproj-Qwen4-35B-A3B-BF16.gguf. Inkling uses mmproj-Inkling-2-Mini-BF16.gguf. Gemma uses mmproj-F16.gguf. Neutrino accepts mmproj-Q8_0.gguf or mmproj-BF16.gguf.", "Для Qwen4 — mmproj-Qwen4-35B-A3B-BF16.gguf, для Inkling — mmproj-Inkling-2-Mini-BF16.gguf, для Gemma — mmproj-F16.gguf, для Neutrino — mmproj-Q8_0.gguf или mmproj-BF16.gguf."),
+  aiMiniProjector: tr("Qwen4 UD uses mmproj-BF16.gguf. Qwen4 GSQ-RCO uses mmproj-Qwen4-35B-A3B-BF16.gguf. Inkling uses mmproj-Inkling-2-Mini-BF16.gguf. Gemma uses mmproj-F16.gguf. Neutrino accepts mmproj-Q8_0.gguf or mmproj-BF16.gguf.", "Для Qwen4 UD — mmproj-BF16.gguf, для Qwen4 GSQ-RCO — mmproj-Qwen4-35B-A3B-BF16.gguf, для Inkling — mmproj-Inkling-2-Mini-BF16.gguf, для Gemma — mmproj-F16.gguf, для Neutrino — mmproj-Q8_0.gguf или mmproj-BF16.gguf."),
   miniContextK: tr("A smaller context uses less GPU memory.", "Меньший контекст экономит видеопамять."),
   miniKVCache: tr(
     "Auto uses the recommended format for this model. Lower precision saves memory but can affect accuracy. The VRAM estimate already includes the KV cache. Changing the format reloads the model on save.",

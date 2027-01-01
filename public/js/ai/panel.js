@@ -833,9 +833,11 @@ function buildPanel(root, tr) {
     '<div class="ai-row ai-context"><button class="btn small" id="aiSessions" aria-expanded="false" aria-controls="aiDrawer" title="' +
       tr("Chat sessions", "Сессии чата") + '">' + icon("history") + tr("Chats", "Чаты") + '</button>' +
       '<span id="aiTemporaryBadge" hidden>' + tr("Temporary", "Временный") + '</span>' +
-      '<span id="aiChart"></span><span class="spacer"></span><span id="aiNetBadge" class="ai-risk" hidden>' +
+      '<span id="aiChart"></span><span id="aiNetBadge" class="ai-risk" hidden>' +
       tr("JS online", "JS · сеть") +
-      '</span><span id="aiWebBadge" hidden>WebMCP</span></div>',
+      '</span><span id="aiWebBadge" hidden>WebMCP</span>' +
+      '<div class="ai-model-level"><span id="aiActiveModel" dir="auto"></span>' +
+      '<label id="aiLevelLabel"><span></span><select id="aiLevel"></select></label></div></div>',
     '<div id="aiDrawer" hidden><aside aria-labelledby="aiSessionsTitle"><div class="ai-row">' +
       '<b id="aiSessionsTitle">' + tr("Chat sessions", "Сессии чата") + '</b><span class="spacer"></span>' +
       '<button class="btn small" id="aiSessionsNew" title="' + newChat + '">' + icon("plus") + tr("New", "Новый") +
@@ -1048,7 +1050,6 @@ function buildPanel(root, tr) {
       '<div class="ai-status">' +
       '<span id="aiActivity" aria-hidden="true" hidden></span>' +
       '<div id="aiState" role="status"></div></div>' +
-      '<label id="aiLevelLabel"><span></span><select id="aiLevel"></select></label>' +
       '<div class="ai-counts"><small id="aiUsage"></small><small id="aiGpuStats" hidden></small><small id="aiCallCount" hidden></small>' +
       '<button type="button" class="btn small" id="aiEject" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 3 2 15h20zM2 18h20v3H2z"/></svg></button>' +
       '</div><progress id="aiMeter" max="100" value="0" aria-label="' +
@@ -1523,7 +1524,8 @@ export function assistantPanel(app, api, restored) {
   const levelSelect = q("Level");
   function refreshLevel() {
     const label = q("LevelLabel");
-    label.hidden = !!busy || currentLevel() == null;
+    label.hidden = currentLevel() == null;
+    levelSelect.disabled = !!busy;
     if (label.hidden) return;
     label.firstElementChild.textContent = tr("Reasoning ·", "Рассуждения ·");
     levelSelect.title = tr("Choose reasoning level", "Выбрать уровень рассуждений");
@@ -1893,6 +1895,10 @@ export function assistantPanel(app, api, restored) {
     eject.setAttribute("aria-label", eject.title);
     if (config.protocol === "minicpm" || statsModel !== statsKey()) statsModel = null;
     if (unloaded || (config.protocol !== "minicpm" && statsModel !== statsKey())) q("GpuStats").hidden = true;
+    const modelName = config.protocol === "minicpm" ? browserModels[config.model].label : config.model;
+    const activeModelLabel = q("ActiveModel");
+    activeModelLabel.textContent = activeModelLabel.title = modelName || "";
+    activeModelLabel.hidden = !modelName;
     q("Intro").textContent = unloaded
       ? tr("Load the model in settings · ", "Загрузите модель в настройках · ") + browserModels[config.model].label
       : config.model

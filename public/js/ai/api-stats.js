@@ -1,3 +1,4 @@
+import { streamRates } from "./stream-rates.js";
 import { generationStats } from "./generation.js";
 import { tr } from "./web-client.js";
 
@@ -5,11 +6,8 @@ const count = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
 
 // Estimates are for display only. Context accounting uses the original API usage.
 export function apiMeter(report, clock = () => performance.now()) {
-  const started = clock(), encoder = new TextEncoder();
-  let last = started, bytes = 0;
-  function add(text) {
-    if (typeof text === "string" && text) bytes += encoder.encode(text).length;
-  }
+  const started = clock(), rates = streamRates(started);
+  let last = started;
   function update({ timings = {}, usage = {} }, now) {
     const stats = generationStats(timings);
     const cached = stats.cached ?? count(usage.prompt_tokens_details?.cached_tokens) ??
@@ -25,8 +23,7 @@ export function apiMeter(report, clock = () => performance.now()) {
     if (total && cached != null && cached <= total)
       Object.assign(stats, { total, cached, cache: 100 * cached / total });
     const output = count(timings.predicted_n) || count(usage.completion_tokens) || count(usage.output_tokens);
-    stats.estimatedTokens = !output && bytes > 0;
-    stats.output = output || (bytes ? Math.ceil(bytes / 3) : null);
+    stats.output = output;
     if (!stats.pp && usage.prompt_time > 0 && stats.cache != null)
       stats.pp = (total - cached) / usage.prompt_time;
     if (!stats.tg && output && usage.completion_time > 0) stats.tg = output / usage.completion_time;
@@ -34,19 +31,12 @@ export function apiMeter(report, clock = () => performance.now()) {
       stats.tg = 1000 * stats.output / (now - started);
       stats.estimated = true;
     }
-    report(stats);
+    report(rates.apply(stats, usage, now - started));
   }
   return {
     sample(data, delta) {
-      add(delta.content);
-      add(delta.text);
-      add(delta.partial_json);
-      const reasoning = delta.reasoning_content ?? delta.reasoning ?? delta.thinking;
-      if (reasoning) add(reasoning);
-      else if (Array.isArray(delta.reasoning_details))
-        for (const part of delta.reasoning_details) add(part?.text);
-      for (const call of delta.tool_calls || []) add(call.function?.arguments);
       const now = clock();
+      rates.observe(delta, now);
       if (now - last < 3000) return;
       last = now;
       update(data, now);
@@ -61,7 +51,7 @@ export function renderStats(row, stats) {
   const tokens = stats.output ?? (stats.steps == null ? null : stats.steps + 1);
   row.hidden = false;
   row.textContent =
-    "pp " + speed(stats.pp) + (stats.previousPP ? "*" : "") + " · tg " + (stats.estimated ? "≈" : "") + speed(stats.tg) +
+    "pp " + (stats.estimatedPP ? "≈" : "") + speed(stats.pp) + (stats.previousPP ? "*" : "") + " · tg " + (stats.estimated ? "≈" : "") + speed(stats.tg) +
     " · cache " + (stats.cache == null ? "—" : number(stats.cache) + "%") + (stats.previousCache ? "*" : "") +
     (tokens == null ? "" : " · " + (stats.estimatedTokens ? "≈" : "") + number(tokens) + tr(" tok", " ток."));
   row.title = tr("pp — prompt processing, tg — generation, cache — reused input tokens",
@@ -69,7 +59,10 @@ export function renderStats(row, stats) {
     (stats.total && stats.cached != null ? " · " + stats.cached + " / " + stats.total : "") +
     (stats.previousPP || stats.previousCache ? tr("\n* Last measured value. No new measurement yet.",
       "\n* Последнее измеренное значение. Новых данных пока нет.") : "") +
-    (stats.estimated ? tr("\n≈ includes latency and prompt processing", "\n≈ с учётом ожидания и обработки запроса") : "") +
+    (stats.estimatedPP ? tr("\npp ≈ includes network and queue time. Unknown cache is not deducted.",
+      "\npp ≈ включает сеть и очередь. Без данных о кеше учитывается весь ввод.") : "") +
+    (stats.streamRate ? tr("\ntg ≈ between the first and last output fragments", "\ntg ≈ между первым и последним фрагментами ответа")
+      : stats.estimated ? tr("\ntg ≈ includes latency and prompt processing", "\ntg ≈ с учётом ожидания и обработки запроса") : "") +
     (stats.estimatedTokens ? tr("\nToken count estimated from the stream, including reasoning and tool arguments",
       "\nЧисло токенов оценено по потоку, включая рассуждения и аргументы инструментов") : "");
 }
@@ -92,6 +85,7 @@ export function promptDisplay(last, sample) {
   const cache = sample.cache;
   return {
     pp: pp ?? last?.pp,
+    ...((pp == null ? last?.estimatedPP : sample.estimatedPP) && { estimatedPP: true }),
     cache: cache ?? last?.cache,
     previousPP: pp == null && last?.pp != null,
     previousCache: cache == null && last?.cache != null,

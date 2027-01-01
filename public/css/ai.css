@@ -69,6 +69,22 @@
   font: 12px var(--mono);
   color: var(--highlight);
 }
+.ai-model-level {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+#aiActiveModel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  color: var(--muted);
+}
 #aiSessions,
 #aiDrawer .btn {
   display: inline-flex;
@@ -819,6 +835,8 @@
 }
 #aiLevelLabel {
   display: inline-flex;
+  flex: none;
+  font-family: var(--sans, sans-serif);
   align-items: center;
   gap: 4px;
   color: var(--muted);
@@ -837,7 +855,10 @@
   padding: 2px 0;
   border: none;
 }
-#aiLevel:hover {
+#aiLevel:disabled {
+  cursor: default;
+}
+#aiLevel:enabled:hover {
   text-decoration: underline;
 }
 #aiLevel option {

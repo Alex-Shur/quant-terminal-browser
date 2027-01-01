@@ -134,9 +134,8 @@ async function fetchModel(config, body, signal, receive, activity, meter) {
   // Some Responses streams arrive labelled application/json by the relay.
   // Keep the model list and non-2xx errors on the regular JSON path.
   if (res.ok && oauth && body) return readResponses(res.body, text => {
-    meter?.sample({}, { content: text });
     receive?.(text);
-  }, activity);
+  }, activity, meter?.sample);
   if (res.ok && body?.stream && res.headers.get("content-type")?.includes("text/event-stream"))
     return readModelStream(res.body, config.protocol === "anthropic", receive, activity, meter?.sample);
   const result = await res.json().catch(() => null);

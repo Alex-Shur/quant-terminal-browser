@@ -5,18 +5,24 @@ const qwen = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q2_MSE";
 const qwenQ1 = "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-PLE_Q1";
 const oldQwen = "Qwen4-35B-A3B-Tarkh-v2";
 const qwenRepo = "https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/resolve/1f196cdcc5aa980c4d1f6e91452da6897c043a77/";
-function qwenModel(id, folder, size, rating, ram) {
-  const url = qwenRepo + folder + "/" + id;
+const udRepo = "https://huggingface.co/smalinin/Qwen4-35B-A3B-mobile-GGUF/resolve/dacc755e1ea6890dbaa28123c987370a11f985ee/";
+const iq1s = "Qwen4-35B-A3B-UD-IQ1_S";
+const iq2xxs = "Qwen4-35B-A3B-UD-IQ2_XXS";
+function qwenModel(id, folder, size, rating, ud) {
+  const ram = +(size / 2**30).toFixed(2);
+  const url = (ud ? udRepo : qwenRepo) + folder + "/" + id;
   return {
-    label: "Qwen4-35B-A3B (IQ2-S  ple=" + (id === qwen ? "Q2-MSE" : "Q1") + ")", rating,
-    url: url + "-00001-of-00002.gguf", size: 13386391840,
+    label: ud ? "Qwen4-35B-A3B (UD-" + folder + ")" : "Qwen4-35B-A3B (IQ2-S  ple=" + (id === qwen ? "Q2-MSE" : "Q1") + ")", rating,
+    url: url + "-00001-of-00002.gguf", size: ud?.bytes ?? 13386391840,
+    gpuWeightsMiB: ud?.gpuWeightsMiB ?? 12291.53,
     ple: { url: url + "-00002-of-00002.gguf", size },
-    projector: { url: qwenRepo + "mmproj-Qwen4-35B-A3B-BF16.gguf", size: 902822048 },
+    projector: ud ? { url: udRepo + "mmproj-BF16.gguf", size: 902822144 }
+      : { url: qwenRepo + "mmproj-Qwen4-35B-A3B-BF16.gguf", size: 902822048 },
     kvCache: "q8_0", thinking: true, threads: 6, batch: 512, ubatch: 512,
     efforts: ["off", "low", "high", "xhigh"], effort: "high", effortOff: "off",
     defaultContextK: 128, defaultBudget: 8192, defaultOutput: 65536,
     category: ["Tools and Vision", "Инструменты и Vision"],
-    description: [
+    description: ud?.description ?? [
       "14/14 calculations correct. PLE uses " + ram + " GiB of RAM. May mix languages.",
       "Верны 14 из 14 расчётов. Для PLE нужно " + String(ram).replace(".", ",") + " ГиБ ОЗУ. Может смешивать языки.",
     ],
@@ -77,8 +83,22 @@ export const browserModels = {
     description: ["Compact model with Vision. Lost the previous closing price when calculating profit.",
       "Компактная модель с Vision. При расчёте прибыли потеряла цену предыдущего закрытия."],
   },
-  [qwen]: qwenModel(qwen, "Q2-MSE", 5760129216, 4.6, 5.36),
-  [qwenQ1]: qwenModel(qwenQ1, "Q1_0", 2880064704, 4.4, 2.68),
+  [qwen]: qwenModel(qwen, "Q2-MSE", 5760129216, 4.6),
+  [qwenQ1]: qwenModel(qwenQ1, "Q1_0", 2880064704, 4.4),
+  [iq1s]: qwenModel(iq1s, "IQ1_S", 2880064704, 4.5, {
+    bytes: 10373881952, gpuWeightsMiB: 9882.82,
+    description: [
+      "14/14 calculations correct. Made extra quote requests and occasionally mixed languages.",
+      "Верны 14 из 14 расчётов. Были лишние запросы котировок и смешение языков.",
+    ],
+  }),
+  [iq2xxs]: qwenModel(iq2xxs, "IQ2_XXS", 2880064704, 4.6, {
+    bytes: 12396617824, gpuWeightsMiB: 11811.85,
+    description: [
+      "14/14 calculations correct. One extra tool call. May mix languages.",
+      "Верны 14 из 14 расчётов. Один лишний вызов инструмента. Может смешивать языки.",
+    ],
+  }),
 };
 export const miniWeights = browserModels[miniId];
 export const miniDefaults = { miniModel: miniId, miniSource: "hf", miniCacheLocal: false, miniBudget: 0, miniContextK: 128, miniRuntime: null, miniKVCache: "auto", miniMaxTokens: 8192, miniOutputOverride: null, miniVision: true, miniProjector: "Q8_0", miniThinking: null, miniPreserve: null, miniStreamSeconds: 3, miniEffort: "" };
@@ -97,7 +117,7 @@ export function kvCacheMiB(id, contextK, choice, runtime) {
   // Both K and V. Only full-attention layers scale with context.
   // The fixed terms include the sliding window and the padded microbatch.
   let fp16;
-  if (id === qwen || id === qwenQ1) {
+  if (browserModels[id]?.ple) {
     // MTP adds one KV/indexer layer to the ten main layers.
     fp16 = (qwenOptions(runtime, contextK).spec_type ? 27.5 : 25) * contextK;
   }
@@ -136,6 +156,8 @@ export function estimatedVramMiB(id, contextK, choice, imageProjector, runtime) 
          256: reference === "q4_0" ? [14.30, 15.06] : [15.86, 16.68],
          512: [19.23, 20.84], 1024: [19.95, 21.80]};
     base = measured[k][Number(mtp)] * 1024 - kvCacheMiB(id, k, reference, runtime);
+    // Adjust the resident weight buffer only. The expert cache has its own fixed budget.
+    if (!options.moe_experts_in_ram) base += browserModels[id].gpuWeightsMiB - browserModels[qwenQ1].gpuWeightsMiB;
     if (imageProjector) base += 248;
   }
   if (id === inkling) {
@@ -206,7 +228,7 @@ export function withReasoning(history, model, budget, entries = history, scope) 
 
 function thinkingHistory(model, mode) {
   if (["off", "tools", "full"].includes(mode)) return mode;
-  return [inkling, qwen, qwenQ1].includes(model) ? "full" : "tools";
+  return [inkling, qwen, qwenQ1, iq1s, iq2xxs].includes(model) ? "full" : "tools";
 }
 
 export const budgetPresets = [4096, 8192, 16384, 32768, 49152];
@@ -252,7 +274,7 @@ export function browserProfile(id, data) {
     miniRuntime: runtimeProfile(data?.miniRuntime),
     miniKVCache: cacheChoice(data?.miniKVCache),
     miniStreamSeconds,
-    ...((miniModel === qwen || miniModel === qwenQ1) && { miniQwenLimits: true }),
+    ...(entry.ple && { miniQwenLimits: true }),
     miniBudget: normalizeBudget(migrateQwen && !data.miniBudget ? entry.defaultBudget : data?.miniBudget ?? entry.defaultBudget),
     miniPreserve: thinkingHistory(miniModel, data?.miniPreserve),
     miniThinking, miniEffort, miniOutputOverride,
@@ -352,7 +374,7 @@ export function sampling(model, thinking) {
     repeat_penalty: 1.05, presence_penalty: 0.1,
   };
   if (model === neutrino) return { temperature: 0.6, top_p: 0.95, repeat_penalty: 1 };
-  if (model === qwen || model === qwenQ1) return {
+  if (browserModels[model]?.ple) return {
     temperature: thinking ? 1 : 0.7,
     top_p: thinking ? 0.95 : 0.8,
     top_k: 20,

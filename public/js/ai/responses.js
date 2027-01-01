@@ -41,7 +41,7 @@ export function responsesBody({ model, messages, tools, reasoning_effort }) {
   return body;
 }
 
-export async function readResponses(body, receive = () => {}, activity) {
+export async function readResponses(body, receive = () => {}, activity, sample) {
   if (!body) throw generationError(tr("Empty ChatGPT response", "Пустой ответ ChatGPT"), false);
   let lastEvent = "";
   for await (const raw of events(body, { allowJSON: true })) {
@@ -56,7 +56,12 @@ export async function readResponses(body, receive = () => {}, activity) {
     if (typeof event.type === "string" && /^response\.[a-z._]{1,80}$/.test(event.type))
       lastEvent = event.type;
     if (event.type?.endsWith(".delta") && event.delta) activity?.();
-    if (event.type === "response.output_text.delta") receive(event.delta);
+    if (event.type === "response.output_text.delta") {
+      sample?.({}, { content: event.delta });
+      receive(event.delta);
+    } else if (event.type === "response.function_call_arguments.delta") {
+      sample?.({}, { partial_json: event.delta });
+    }
     if (event.error || ["response.failed", "response.incomplete", "error"].includes(event.type)) {
       const error = event.response?.error || event.error || event;
       throw generationError(

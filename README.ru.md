@@ -108,9 +108,11 @@ google-chrome \
 
 **[Qwen4-35B-A3B GSQ-RCO IQ2_S](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF)** доступна в двух вариантах. [Q2-MSE](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/tree/main/Q2-MSE) занимает 19,15 ГБ на диске и использует 5,36 ГиБ ОЗУ для PLE. Для [Q1](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/tree/main/Q1_0) нужно 16,27 ГБ на диске и 2,68 ГиБ ОЗУ для PLE.
 
-При выборе Hugging Face файлы загружаются автоматически. Для локальной загрузки укажите две части GGUF из одной папки. В первом поле выберите файл с окончанием `00001-of-00002.gguf`, во втором — `00002-of-00002.gguf`. Для Vision дополнительно выберите [mmproj-Qwen4-35B-A3B-BF16.gguf](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/blob/main/mmproj-Qwen4-35B-A3B-BF16.gguf). Файлы Tarkh несовместимы с этими профилями.
+**Qwen4-35B-A3B UD** доступна в вариантах [IQ1_S](https://huggingface.co/smalinin/Qwen4-35B-A3B-mobile-GGUF/tree/main/IQ1_S) (13,25 ГБ) и [IQ2_XXS](https://huggingface.co/smalinin/Qwen4-35B-A3B-mobile-GGUF/tree/main/IQ2_XXS) (15,28 ГБ). По умолчанию рассуждения включены на уровне High, история рассуждений сохраняется в режиме Full. Для Vision используйте [mmproj-BF16.gguf](https://huggingface.co/smalinin/Qwen4-35B-A3B-mobile-GGUF/blob/main/mmproj-BF16.gguf) из репозитория UD.
 
-В разделе **Память и контекст → Профиль VRAM** выберите объём видеопамяти, доступный для Qwen4. По умолчанию выбран **Стандарт · 16 ГиБ** с контекстом 128K. Этот профиль подходит для 64–256K. Ранее сохранённые настройки сохраняют приоритет. В режиме Auto для обеих моделей действуют профили wllama.
+При выборе Hugging Face файлы загружаются автоматически. Для локальной загрузки укажите две части GGUF из одной папки. В первом поле выберите файл с окончанием `00001-of-00002.gguf`, во втором — `00002-of-00002.gguf`. Для Vision с GSQ-RCO дополнительно выберите [mmproj-Qwen4-35B-A3B-BF16.gguf](https://huggingface.co/smalinin/Qwen4-35B-A3B-GSQ-RCO-mobile-GGUF/blob/main/mmproj-Qwen4-35B-A3B-BF16.gguf). Файлы Tarkh несовместимы с этими профилями.
+
+В разделе **Память и контекст → Профиль VRAM** выберите объём видеопамяти, доступный для Qwen4. По умолчанию выбран **Стандарт · 16 ГиБ** с контекстом 128K. Этот профиль подходит для 64–256K. Ранее сохранённые настройки сохраняют приоритет. В режиме Auto для всех четырёх вариантов действуют профили wllama.
 
 | VRAM | Размещение экспертов при MTP в режиме Авто | KV-кеш в режиме Auto |
 |---|---|---|
