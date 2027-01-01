@@ -33,7 +33,7 @@ export function portableAI(source) {
   const result = pick(source, [...profileKeys, ...Object.keys(guardSettings()), ...Object.keys(webDefaults),
     ...Object.keys(miniDefaults), "provider", "steps", "candleLimit", "autoCompact", "compactPercent",
     "summaryTokens", "keepMessages", "pythonEnabled", "pythonTimeout", "pythonExtra", "jsDomains",
-    "saveHistory", "showThinking", "toolRouter", "rolePrompts", "collection", "disabledTools", "defaultsVersion"]);
+    "saveHistory", "showThinking", "sendKey", "toolRouter", "rolePrompts", "collection", "disabledTools", "defaultsVersion"]);
   const validate = (profile, provider) => {
     check(Object.hasOwn(providers, provider) && (!profile.model || string(profile.model)), "AI");
     if (profile.base) modelBase(profile.base, provider);

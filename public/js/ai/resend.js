@@ -14,7 +14,12 @@ export function originalCommand(entry) {
   if (entry.command.trim().split(/\s+/)[0].toLowerCase() === name) return name;
 }
 
-export function messageActions(block, entry, resend, busy) {
+export function isSubmitKey(event, sendKey) {
+  return event.key === "Enter" && !event.shiftKey && !event.altKey && !event.metaKey &&
+    !event.isComposing && (sendKey === "enter" ? !event.ctrlKey : event.ctrlKey);
+}
+
+export function messageActions(block, entry, resend, busy, sendKey) {
   const command = originalCommand(entry);
   if (entry.role !== "user" && !command) return;
   const text = command ? entry.command : entry.text;
@@ -56,7 +61,7 @@ export function messageActions(block, entry, resend, busy) {
     submit.className = "btn small primary";
     cancel.textContent = tr("Cancel", "Отмена");
     submit.textContent = tr("Resend", "Отправить заново");
-    submit.title = "Ctrl+Enter";
+    submit.title = sendKey() === "enter" ? "Enter" : "Ctrl+Enter";
     const wasOpen = block.open;
     if (command) block.open = true;
     block.classList.add("ai-editing");
@@ -75,7 +80,7 @@ export function messageActions(block, entry, resend, busy) {
     editor.onkeydown = event => {
       event.stopPropagation();
       if (event.isComposing) return;
-      if (event.key === "Escape" || (event.key === "Enter" && event.ctrlKey)) {
+      if (event.key === "Escape" || (event.target === area && isSubmitKey(event, sendKey()))) {
         event.preventDefault();
         if (!event.repeat) (event.key === "Escape" ? cancel : submit).click();
       }

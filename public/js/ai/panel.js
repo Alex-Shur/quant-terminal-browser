@@ -24,7 +24,7 @@ import { renderMarkdown, watchMarkdownWidth, helpLink } from "./markdown.js";
 import { openHowTo } from "../components/howto.js";
 import { copyBar, copyButton, tableText, translateCopies } from "./copy.js";
 import { chatTranscript } from "./chat-export.js";
-import { messageActions, originalCommand } from "./resend.js";
+import { isSubmitKey, messageActions, originalCommand } from "./resend.js";
 import { attachSessions } from "./chat-sessions.js";
 import { download } from "../api.js";
 import { terminalTools, defaultCandleLimit, maxCandleLimit } from "./tools.js";
@@ -118,6 +118,10 @@ function attachFieldHelp(form, webHints, tr) {
     base: tr(
       "Local accepts localhost or a private IP. Cloud presets have fixed addresses. Custom needs an HTTPS API base URL. Editing it clears the key.",
       "Local принимает localhost или частный IP. У облачных сервисов адрес фиксирован. Для Custom нужен базовый HTTPS-адрес API. Изменение адреса очистит ключ.",
+    ),
+    sendKey: tr(
+      "Choose how to send messages and edits. With Enter selected, use Shift + Enter for a new line.",
+      "Выберите клавиши для отправки сообщений и правок. В режиме Enter используйте Shift + Enter для новой строки.",
     ),
     connection: tr(
       "Auto uses the local terminal proxy for cloud providers and local /v1 when available. Direct requires browser access. Proxy requires the local server.",
@@ -552,7 +556,7 @@ function attachPromptSizing(prompt) {
   };
 }
 
-function attachCommands(prompt, setPrompt, menu, state, levels, currentLevel) {
+function attachCommands(prompt, setPrompt, menu, state, levels, currentLevel, sendKey) {
   let selected = 0;
   const commands = () => [
     ["/compress", tr("Summarize older messages", "Сжать старые сообщения")],
@@ -567,24 +571,31 @@ function attachCommands(prompt, setPrompt, menu, state, levels, currentLevel) {
     menu.hidden = true;
     prompt.removeAttribute("aria-activedescendant");
   }
-  function highlight(index) {
+  function highlight(index, scroll = true) {
     const items = menu.children;
     selected = (index + items.length) % items.length;
-    for (const item of items) item.setAttribute("aria-selected", item === items[selected]);
-    prompt.setAttribute("aria-activedescendant", items[selected].id);
-    items[selected].scrollIntoView({ block: "nearest" });
+    const active = items[selected];
+    for (const item of items) item.setAttribute("aria-selected", item === active);
+    prompt.setAttribute("aria-activedescendant", active.id);
+    // Keep scrolling inside the list, without moving the chat or the page.
+    if (!scroll) return;
+    if (active.offsetTop < menu.scrollTop) menu.scrollTop = active.offsetTop;
+    else if (active.offsetTop + active.offsetHeight > menu.scrollTop + menu.clientHeight)
+      menu.scrollTop = active.offsetTop + active.offsetHeight - menu.clientHeight;
   }
   function choose(item, completeOnly = false) {
+    if (!item || menu.hidden || prompt.disabled) return;
+    const command = item.dataset.command;
     close();
-    setPrompt(item.dataset.command);
-    prompt.focus();
-    if (prompt.value === "/reasoning") openLevels();
-    else if (["/search", "/fetch", "/tables", "/js", "/python"].includes(prompt.value)) startCommand(prompt.value);
-    else if (!completeOnly) prompt.form.requestSubmit();
+    if (command === "/reasoning") return openLevels();
+    if (["/search", "/fetch", "/tables", "/js", "/python"].includes(command)) return startCommand(command);
+    setPrompt(command);
+    prompt.focus({ preventScroll: true });
+    if (!completeOnly) prompt.form.requestSubmit();
   }
   function startCommand(name) {
     setPrompt(name + " ");
-    prompt.focus();
+    prompt.focus({ preventScroll: true });
     state.textContent =
       name === "/python"
         ? "/python --bars=100 print(df.tail())"
@@ -600,7 +611,7 @@ function attachCommands(prompt, setPrompt, menu, state, levels, currentLevel) {
   function suggest() {
     close();
     const text = prompt.value.trimStart().toLowerCase();
-    if (!text.startsWith("/")) return;
+    if (prompt.disabled || !text.startsWith("/")) return;
     const levelMatch = text.match(/^\/reasoning[ \t]+(\S*)$/);
     const current = currentLevel();
     if (levelMatch && current === null) return;
@@ -621,17 +632,23 @@ function attachCommands(prompt, setPrompt, menu, state, levels, currentLevel) {
       item.setAttribute("role", "option");
       item.dataset.command = levelMatch ? "/reasoning " + value : value;
       item.append(element("code", value), element("span", description));
+      const index = menu.childElementCount;
+      item.onpointermove = (e) => {
+        if (e.pointerType === "mouse" && (e.movementX || e.movementY) && selected !== index)
+          highlight(index, false);
+      };
       item.onclick = () => choose(item);
       if (levelMatch && value === current) active = menu.childElementCount;
       menu.append(item);
     }
     menu.hidden = false;
+    menu.scrollTop = 0;
     highlight(active);
   }
   function openLevels() {
     setPrompt("/reasoning ");
-    prompt.focus();
-    suggest();
+    if (document.activeElement === prompt) suggest();
+    else prompt.focus({ preventScroll: true });
   }
   menu.onmousedown = (e) => e.preventDefault();
   prompt.onblur = close;
@@ -641,8 +658,14 @@ function attachCommands(prompt, setPrompt, menu, state, levels, currentLevel) {
     suggest();
   };
   prompt.onkeydown = (e) => {
-    if (e.isComposing || e.shiftKey) return;
-    if (e.key === "Enter" && (!e.ctrlKey || e.altKey || e.metaKey)) return;
+    if (e.isComposing || e.shiftKey || e.altKey || e.metaKey) return;
+    // A held key must not also select a level in the newly opened submenu.
+    const submit = isSubmitKey(e, sendKey());
+    if (e.repeat && (submit || (!menu.hidden && ["Enter", "Tab"].includes(e.key)) || e.key === "Escape")) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     if (!menu.hidden && ["ArrowUp", "ArrowDown", "Escape", "Enter", "Tab"].includes(e.key)) {
       e.preventDefault();
       e.stopPropagation();
@@ -652,7 +675,7 @@ function attachCommands(prompt, setPrompt, menu, state, levels, currentLevel) {
         prompt.dispatchEvent(new Event("input", { bubbles: true }));
       } else if (e.key === "Enter" || e.key === "Tab") choose(menu.children[selected], e.key === "Tab");
       else highlight(selected + (e.key === "ArrowUp" ? -1 : 1));
-    } else if (e.key === "Enter") {
+    } else if (submit) {
       e.preventDefault();
       prompt.form.requestSubmit();
     }
@@ -832,6 +855,9 @@ function buildPanel(root, tr) {
     '<div id="aiTfAccess" aria-live="polite"></div>',
     '<div id="aiDrawAccess" aria-live="polite"></div>',
     '<form id="aiConfig" novalidate hidden><div id="aiSections" class="ai-scroll">',
+    '<label>' + tr("Send message", "Отправка") +
+      '<select class="in" name="sendKey"><option value="ctrlEnter">Ctrl + Enter</option>' +
+      '<option value="enter">Enter</option></select></label>',
     settingsGroup("model", "layers-2", tr("Model and provider", "Модель и провайдер")),
     "<label>" + tr("Provider", "Провайдер") + '<select class="in" name="provider">' +
       Object.entries(providerChoices).map(([id, p]) => '<option value="' + id + '">' + p.name + "</option>").join("") +
@@ -1022,6 +1048,7 @@ function buildPanel(root, tr) {
       '<div class="ai-status">' +
       '<span id="aiActivity" aria-hidden="true" hidden></span>' +
       '<div id="aiState" role="status"></div></div>' +
+      '<label id="aiLevelLabel"><span></span><select id="aiLevel"></select></label>' +
       '<div class="ai-counts"><small id="aiUsage"></small><small id="aiGpuStats" hidden></small><small id="aiCallCount" hidden></small>' +
       '<button type="button" class="btn small" id="aiEject" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 3 2 15h20zM2 18h20v3H2z"/></svg></button>' +
       '</div><progress id="aiMeter" max="100" value="0" aria-label="' +
@@ -1236,6 +1263,7 @@ export function assistantPanel(app, api, restored) {
     model: localModel,
     supportsImages: defaultSupportsImages,
     maxTokens: defaultMaxTokens,
+    sendKey: "ctrlEnter",
     toolRouter: "hybrid",
     steps: defaultSteps,
     candleLimit: defaultCandleLimit,
@@ -1294,6 +1322,7 @@ export function assistantPanel(app, api, restored) {
   } catch {
     /* session only */
   }
+  if (config.sendKey !== "enter") config.sendKey = "ctrlEnter";
   if (!["all", "hybridCache"].includes(config.toolRouter)) config.toolRouter = "hybrid";
   config.pythonEnabled = config.pythonEnabled === true;
   if (!Number.isInteger(config.pythonTimeout) || config.pythonTimeout < 5 || config.pythonTimeout > 180)
@@ -1483,18 +1512,41 @@ export function assistantPanel(app, api, restored) {
   };
   const setPrompt = attachPromptSizing(prompt);
   const gpuLevels = () => browserModels[config.miniModel].efforts ?? ["on", "off"];
-  const commands = attachCommands(
-    prompt,
-    setPrompt,
-    q("Commands"),
-    q("State"),
-    () => config.protocol === "minicpm"
-      ? gpuLevels().map(value => ({ value, text: value }))
-      : reasoningOptions(config),
-    () => config.protocol === "minicpm"
-      ? config.miniEffort || (config.miniThinking ? "on" : "off")
-      : config.reasoning,
-  );
+  const levels = () => config.protocol === "minicpm"
+    ? gpuLevels().map(value => ({ value, text: value === "xhigh" ? "XHigh" : value[0].toUpperCase() + value.slice(1) }))
+    : reasoningOptions(config);
+  const currentLevel = () => config.protocol === "minicpm"
+    ? config.miniEffort || (config.miniThinking ? "on" : "off")
+    : config.reasoning;
+  const sendKey = () => config.sendKey;
+  const commands = attachCommands(prompt, setPrompt, q("Commands"), q("State"), levels, currentLevel, sendKey);
+  const levelSelect = q("Level");
+  function refreshLevel() {
+    const label = q("LevelLabel");
+    label.hidden = !!busy || currentLevel() == null;
+    if (label.hidden) return;
+    label.firstElementChild.textContent = tr("Reasoning ·", "Рассуждения ·");
+    levelSelect.title = tr("Choose reasoning level", "Выбрать уровень рассуждений");
+    levelSelect.replaceChildren(...levels().map(({ text, value }) => new Option(text, value)));
+    levelSelect.value = currentLevel();
+  }
+  levelSelect.onchange = () => {
+    if (!busy) changeLevel(levelSelect.value);
+  };
+  function changeLevel(level) {
+    if (config.protocol === "minicpm") {
+      config = activeModel({ ...config, miniEffort: level, miniThinking: level === "on" });
+      const profile = browserProfile(config.miniModel, config);
+      miniProfiles[config.miniModel] = profile;
+      mini.setReasoning(profile);
+    } else {
+      config.reasoning = level;
+      if (profiles[config.provider]) profiles[config.provider].reasoning = level;
+      if (!providerChanged()) controls.reasoning.value = level;
+    }
+    saveSettings();
+    refreshLevel();
+  }
   function saveSettings() {
     try {
       localStorage.setItem(
@@ -1827,6 +1879,7 @@ export function assistantPanel(app, api, restored) {
   }
 
   function update() {
+    refreshLevel();
     showPendingProvider();
     updateMeter();
     q("Plan").hidden = config.provider !== "chatgpt" || !chatGPT.connected();
@@ -1851,7 +1904,10 @@ export function assistantPanel(app, api, restored) {
       ? tr("Stop", "Стоп")
       : config.model ? tr("Send", "Отправить") : tr("Set up", "Настроить");
     send.setAttribute("aria-label", label);
-    send.title = !busy && config.model ? label + " (Ctrl+Enter)" : label;
+    const enter = sendKey() === "enter";
+    send.title = !busy && config.model ? label + (enter ? " (Enter)" : " (Ctrl+Enter)") : label;
+    if (busy) send.removeAttribute("aria-keyshortcuts");
+    else send.setAttribute("aria-keyshortcuts", enter ? "Enter" : "Control+Enter");
     send.classList.toggle("ai-stop", !!busy);
     if (busy || config.model) send.innerHTML = icon(busy ? "stop" : "send");
     else send.textContent = label;
@@ -1860,6 +1916,7 @@ export function assistantPanel(app, api, restored) {
     q("Earlier").disabled = !!busy;
     showActivity();
     stream.setAttribute("aria-busy", String(!!busy));
+    if (busy) commands.close();
     prompt.disabled = !!busy;
     for (const button of stream.querySelectorAll(".ai-read, .ai-message-action")) button.disabled = !!busy;
     for (const editor of stream.querySelectorAll(".ai-message-editor")) editor.inert = !!busy;
@@ -1916,7 +1973,7 @@ export function assistantPanel(app, api, restored) {
       const cls = { user: "ai-user", notice: "ai-notice", error: "down" }[role];
       const assistant = role === "reply" || role === "intermediate";
       const block = chatMessage(text, cls, role === "user" || assistant, undefined, assistant);
-      if (role === "user") messageActions(block, entry, resend, !!busy);
+      if (role === "user") messageActions(block, entry, resend, !!busy, sendKey);
       append(block);
     }
   }
@@ -2008,7 +2065,7 @@ export function assistantPanel(app, api, restored) {
         (error ? "× " : "✓ ") + label + " · " +
         (search ? args.query : error ? args.url : new URL(out.url).hostname);
       if (error) summary.classList.add("down");
-      messageActions(row, entry, resend, !!busy);
+      messageActions(row, entry, resend, !!busy, sendKey);
       const actions = element("div", undefined, "ai-row ai-web-actions");
       if (error) {
         const message = out.message || out.error;
@@ -2115,7 +2172,7 @@ export function assistantPanel(app, api, restored) {
       const failed = error || out.isError;
       summary.textContent = (failed ? "× " : "✓ ") + language + " · " + origin;
       if (failed) summary.classList.add("down");
-      messageActions(row, entry, resend, !!busy);
+      messageActions(row, entry, resend, !!busy, sendKey);
       if (out.barCount !== undefined) info.textContent = sandboxInfo(args, out.barCount);
       appendOutput(
         row, failed ? "Error" : "Output",
@@ -2627,23 +2684,9 @@ export function assistantPanel(app, api, restored) {
         state.textContent = tr("Choose a level with /reasoning", "Выберите уровень через /reasoning");
         return;
       }
-      if (gpu) {
-        config = activeModel({ ...config, miniEffort: choice, miniThinking: choice === "on" });
-        const profile = browserProfile(config.miniModel, config);
-        miniProfiles[config.miniModel] = profile;
-        mini.setReasoning(profile);
-        saveSettings();
-        setPrompt("");
-        state.textContent = tr("Reasoning · ", "Рассуждения · ") + choice;
-        return;
-      }
-      config.reasoning = level;
-      if (profiles[config.provider]) profiles[config.provider].reasoning = level;
-      if (!providerChanged()) controls.reasoning.value = level;
-      saveSettings();
+      state.textContent = "";
+      changeLevel(choice);
       setPrompt("");
-      state.textContent =
-        tr("Reasoning · ", "Рассуждения · ") + reasoningOptions(config).find(o => o.value === level).text;
       return;
     }
     if (name !== "/compress" || level) {

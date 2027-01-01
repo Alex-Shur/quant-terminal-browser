@@ -4014,3 +4014,14 @@ test("standalone HTML replies are fenced without changing their source or surrou
   for (const text of ["Пример:<html> и </html>", "~~~html\n" + doc + "\n~~~", "Use <html> and </html>", "<html>partial", "<script>1</script>"])
     assert.equal(artifactMarkdown(text), text);
 });
+
+test("Buddy send shortcut applies to drafts and edits without submitting newlines or IME input", async () => {
+  const { isSubmitKey } = await import("../public/js/ai/resend.js");
+  for (const sendKey of ["ctrlEnter", "enter"]) {
+    const event = { key: "Enter", ctrlKey: sendKey === "ctrlEnter" };
+    assert.ok(isSubmitKey(event, sendKey));
+    assert.ok(!isSubmitKey({ ...event, ctrlKey: !event.ctrlKey }, sendKey));
+    for (const key of ["shiftKey", "altKey", "metaKey", "isComposing"])
+      assert.ok(!isSubmitKey({ ...event, [key]: true }, sendKey));
+  }
+});

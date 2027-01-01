@@ -232,6 +232,17 @@
   overflow-anchor: none;
   overscroll-behavior: contain;
 }
+#aiSections > .ai-field:has(#ai-sendKey) {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 10px;
+}
+#ai-sendKey {
+  width: 100%;
+  min-width: 0;
+}
 .qt-ai .ai-section {
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -806,6 +817,33 @@
   align-items: center;
   gap: 8px;
 }
+#aiLevelLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+#aiLevelLabel[hidden] {
+  display: none;
+}
+#aiLevel {
+  field-sizing: content;
+  font: inherit;
+  color: var(--highlight);
+  background: transparent;
+  cursor: pointer;
+  padding: 2px 0;
+  border: none;
+}
+#aiLevel:hover {
+  text-decoration: underline;
+}
+#aiLevel option {
+  background: var(--input);
+  color: var(--text);
+}
 #aiActivity {
   flex: none;
   white-space: pre;
@@ -897,6 +935,7 @@
   box-shadow: var(--shadow);
 }
 #aiCommands [role="option"] {
+  user-select: none;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -912,7 +951,7 @@
   color: var(--highlight);
   font: 600 13px var(--mono);
 }
-#aiCommands [role="option"]:is([aria-selected="true"], :hover) {
+#aiCommands [role="option"][aria-selected="true"] {
   background: var(--accent-soft);
   color: var(--text);
 }
